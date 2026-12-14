@@ -337,18 +337,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		}
 	}
 	if (need_lighting) {
-		// Half-Lambert soft wrap modulated by real-time 3x3 PCF directional shadows
-		// so cast shadows shift surfaces smoothly into a cool periwinkle shadow tint.
+		// The ramp colors the terminator. Apply PCF visibility to direct light
+		// separately so even a flat part of the ramp receives cast shadows.
 		let ndl_raw = dot(n, l);
 		let shadow_vis = sample_directional_shadow(in.world_pos, n);
 		let half_lambert = clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0);
-		let shadowed_ndl = mix(0.18, half_lambert, shadow_vis);
-		let ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(shadowed_ndl, 0.5)).rgb;
+		let ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(half_lambert, 0.5)).rgb;
 		let shadow_blend = mix(shadow_tint, vec3<f32>(1.0), ramp);
 
 		// Hemisphere sky + meadow ground bounce ambient light.
 		let hemi = mix(scene.ambient_ground.rgb, scene.ambient_sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-		let lit_diff = albedo.rgb * (shadow_blend * scene.light_color.rgb + hemi);
+		let lit_diff = albedo.rgb * (shadow_blend * scene.light_color.rgb * shadow_vis + hemi);
 
 		// Optional soft stepped specular highlight (masked by directional shadow visibility).
 		var lit_spec = vec3<f32>(0.0);

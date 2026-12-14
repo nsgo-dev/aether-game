@@ -1612,6 +1612,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 
 // sceneFrame is what buildScene hands to encodeScene: the camera, the lighting and the flags of the finished draw lists (r.envDraws, r.charDraws, r.shadowCasters, the trails and the particles).
 type sceneFrame struct {
+	movingCaster  bool
 	rs            renderSettings
 	cam           *scene3d.Camera
 	focus         math3d.Vec3
@@ -1758,6 +1759,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 	}
 
 	const shadowHalfBox = float32(36.0)
+	var movingCaster bool
 
 	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky around the player.
 	if snap.Zone != protocol.ZoneHub {
@@ -1798,6 +1800,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			shBox := shadowHalfBox + p.radius
 			if p.draw.CastsShadow && dx >= -shBox && dx <= shBox && dz >= -shBox && dz <= shBox && len(r.shadowCasters) < 64 {
 				r.shadowCasters = append(r.shadowCasters, shadowCaster{mesh: p.draw.Mesh, transform: xf})
+				movingCaster = movingCaster || p.motion != 0
 			}
 			if p.maxDistSq > 0 && dx*dx+dz*dz > p.maxDistSq {
 				continue
@@ -2963,6 +2966,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 	// The draw lists are complete: everything after this only encodes them into render passes.
 	r.stats = frameStats{build: time.Since(buildStart)}
 	return sceneFrame{
+		movingCaster:  movingCaster,
 		rs:            rs,
 		cam:           cam,
 		focus:         focus,
@@ -2976,12 +2980,82 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 	}, nil
 }
 
+// Reuse a stationary hub shadow map until a nearby caster moves or the
+// daylight changes. Pace small changes at half rate to limit per-caster
+// buffer writes on Metal (https://github.com/nsgo-dev/nsgo/issues/3572).
+func (r *toonRenderer) needsShadowPass(sf sceneFrame) bool {
+	if !r.shadowValid || r.lastShadowZone != sf.zone || (sf.zone == protocol.ZoneDungeon && r.lastShadowWing != sf.wing) || r.prevShadOff != r.shadowsOff {
+		return true
+	}
+	if r.shadowsOff {
+		return false
+	}
+	dx, dz := sf.focus.X-r.lastShadowFocusX, sf.focus.Z-r.lastShadowFocusZ
+	movedSq := dx*dx + dz*dz
+	if movedSq > 4 {
+		return true
+	}
+	if r.shadowTick%2 != 0 {
+		return false
+	}
+	if sf.zone == protocol.ZoneDungeon || sf.movingCaster || movedSq > 0.12 {
+		return true
+	}
+	// Compare against the last rendered map so small clock steps accumulate.
+	// A 0.01 radian change moves a 13 m silhouette about one shadow texel.
+	prev := r.shadowMap.Uniforms()
+	return prev.LightDirection.Sub(sf.wb.sunDir).LenSq() > 0.01*0.01 ||
+		math.Abs(float64(prev.Strength-sf.wb.shadowStrength)) > 0.01
+}
+
+func (r *toonRenderer) encodeShadows(dev *gpu.Device, target render3d.ShadowPassTarget, sf sceneFrame) error {
+	r.shadowTick++
+	if !r.needsShadowPass(sf) {
+		return nil
+	}
+	focus := sf.focus
+	shadowCfg := render3d.DefaultDirectionalShadowConfig()
+	shadowCfg.Direction = sf.wb.sunDir
+	shadowCfg.Target = math3d.Vec3{X: focus.X, Y: 0, Z: focus.Z}
+	shadowCfg.OrthoSize = 68.0
+	shadowCfg.DepthRange = 130.0
+	shadowCfg.Resolution = r.shadowMap.Resolution()
+	shadowCfg.DepthBias = 0.0022
+	shadowCfg.NormalBias = 0.06
+	shadowCfg.PCFKernel = render3d.ShadowFilterPCF3x3
+	shadowCfg.Strength = sf.wb.shadowStrength
+	if r.shadowsOff {
+		shadowCfg.Strength = 0.0
+	}
+	shadowCfg.TexelSnap = true
+	if _, err := r.shadowMap.Update(dev, shadowCfg); err != nil {
+		return err
+	}
+	shadowPass := r.shadowMap.BeginShadowPass(dev, target)
+	if shadowPass == nil {
+		return fmt.Errorf("begin directional shadow pass")
+	}
+	if !r.shadowsOff {
+		for _, sc := range r.shadowCasters {
+			r.shadowMap.DrawCaster(shadowPass, sc.mesh, sc.transform)
+		}
+		r.stats.draws.shadow = len(r.shadowCasters)
+	}
+	shadowPass.End()
+	r.shadowValid = true
+	r.prevShadOff = r.shadowsOff
+	r.lastShadowZone = sf.zone
+	r.lastShadowWing = sf.wing
+	r.lastShadowFocusX = focus.X
+	r.lastShadowFocusZ = focus.Z
+	return nil
+}
+
 // encodeScene records the shadow, scene, post and present passes of the draw lists buildScene filled, submits the frame and fills r.stats.draws.
 func (r *toonRenderer) encodeScene(frame *gpu.Frame, sf sceneFrame) error {
 	dev := frame.Device()
 	w, h := frame.Size()
-	rs, cam, focus, wb, atmo, charLight, hasTrails, showParticles := sf.rs, sf.cam, sf.focus, sf.wb, sf.atmo, sf.charLight, sf.hasTrails, sf.showParticles
-	sunDir := wb.sunDir
+	rs, cam, wb, atmo, charLight, hasTrails, showParticles := sf.rs, sf.cam, sf.wb, sf.atmo, sf.charLight, sf.hasTrails, sf.showParticles
 
 	// Player graphics settings (ui_config_settings.go): bloom/SSAO stages and the render scale. A scaled scene only renders when the FXAA present pass upsamples it to the window; the direct swapchain path keeps full size.
 	_ = r.postStack.SetBloom(rs.Bloom, render3d.BloomConfig{})
@@ -3007,52 +3081,8 @@ func (r *toonRenderer) encodeScene(frame *gpu.Frame, sf sceneFrame) error {
 		}
 	}
 
-	// Real-time 512x512 3x3 PCF Directional Shadow Map pass.
-	// Skip shadow re-render while stationary in Hub (static casters) and pace moving/dungeon
-	// shadow updates to every 2nd frame to minimize per-caster WriteBuffer MTLBuffer churn
-	// on macOS Metal (https://github.com/nsgo-dev/nsgo/issues/3572).
-	r.shadowTick++
-	movedDistSq := (focus.X-r.lastShadowFocusX)*(focus.X-r.lastShadowFocusX) + (focus.Z-r.lastShadowFocusZ)*(focus.Z-r.lastShadowFocusZ)
-	needShadowPass := !r.shadowValid || r.lastShadowZone != sf.zone || (sf.zone == protocol.ZoneDungeon && r.lastShadowWing != sf.wing) || r.prevShadOff != r.shadowsOff || (!r.shadowsOff && movedDistSq > 4.0)
-	if !needShadowPass && !r.shadowsOff {
-		if sf.zone == protocol.ZoneDungeon {
-			needShadowPass = r.shadowTick%2 == 0
-		} else if movedDistSq > 0.12 && r.shadowTick%2 == 0 {
-			needShadowPass = true
-		}
-	}
-	if needShadowPass {
-		shadowCfg := render3d.DefaultDirectionalShadowConfig()
-		shadowCfg.Direction = sunDir
-		shadowCfg.Target = math3d.Vec3{X: focus.X, Y: 0, Z: focus.Z}
-		shadowCfg.OrthoSize = 68.0
-		shadowCfg.DepthRange = 130.0
-		shadowCfg.Resolution = r.shadowMap.Resolution()
-		shadowCfg.DepthBias = 0.0022
-		shadowCfg.NormalBias = 0.06
-		shadowCfg.PCFKernel = render3d.ShadowFilterPCF3x3
-		shadowCfg.Strength = wb.shadowStrength
-		if r.shadowsOff {
-			shadowCfg.Strength = 0.0
-		}
-		shadowCfg.TexelSnap = true
-		if _, err := r.shadowMap.Update(dev, shadowCfg); err != nil {
-			return err
-		}
-		shadowPass := r.shadowMap.BeginShadowPass(dev, frame)
-		if !r.shadowsOff {
-			for _, sc := range r.shadowCasters {
-				r.shadowMap.DrawCaster(shadowPass, sc.mesh, sc.transform)
-			}
-			r.stats.draws.shadow = len(r.shadowCasters)
-		}
-		shadowPass.End()
-		r.shadowValid = true
-		r.prevShadOff = r.shadowsOff
-		r.lastShadowZone = sf.zone
-		r.lastShadowWing = sf.wing
-		r.lastShadowFocusX = focus.X
-		r.lastShadowFocusZ = focus.Z
+	if err := r.encodeShadows(dev, frame, sf); err != nil {
+		return err
 	}
 	shadowGroup := r.shadowMap.BindGroup()
 
