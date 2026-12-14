@@ -356,3 +356,115 @@ func TestStrideCoalescedUpdate(t *testing.T) {
 		t.Errorf("fresh snapshots inherited the previous movement cadence, speed %.3f", a.sampleSpeed)
 	}
 }
+
+func TestStrideGapRecovery(t *testing.T) {
+	for _, hz := range []int{20, 30, 60, 120} {
+		dt := 1 / float32(hz)
+		for _, speed := range []float32{1.65, 4.2, 7.5} {
+			var a peerAnimState
+			var p protocol.PlayerSnapshot
+			for i := 0; i <= hz; i++ {
+				p.Z = speed * float32(i) * dt
+				a.trackMotion(p, protocol.ZoneHub, float32(i)*dt, dt, false)
+			}
+			for _, tc := range []struct {
+				gap, next float32
+				caughtUp  bool
+			}{{dt, dt, true}, {dt * 1.5, dt * .5, true}, {dt, dt, false}} {
+				b, q := a, p
+				b.trackMotion(q, protocol.ZoneHub, 1+tc.gap, tc.gap, false)
+				if b.sampleSpeed != 0 || b.smoothSpeed >= a.smoothSpeed {
+					t.Fatalf("%d Hz: missed first braking frame", hz)
+				}
+				distance := speed * tc.next
+				want := b.smoothSpeed + (speed-b.smoothSpeed)*float32(1-math.Exp(-20*float64(tc.next)))
+				if tc.caughtUp {
+					distance += speed * tc.gap
+					want = speed
+				}
+				q.Z += distance
+				b.trackMotion(q, protocol.ZoneHub, 1+tc.gap+tc.next, tc.next, false)
+				if math.Abs(float64(b.sampleSpeed-speed)) > .002 || math.Abs(float64(b.smoothSpeed-want)) > .002 {
+					t.Errorf("%d Hz %+v: sample %.3f filtered %.3f, want %.3f %.3f", hz, tc, b.sampleSpeed, b.smoothSpeed, speed, want)
+				}
+			}
+		}
+	}
+}
+
+func TestFootstepAcrossStrideGap(t *testing.T) {
+	raw, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, resume := range []int{0, 1, 2} {
+		var a peerAnimState
+		var r toonRenderer
+		var p protocol.PlayerSnapshot
+		const dt = float32(1.0 / 60)
+		a.trackMotion(p, protocol.ZoneDungeon, 0, dt, false)
+		a.vrmAnim = toonchar.NewVRMAnimator(avatar.Rig)
+		crossed := false
+		for i := 1; i < 180; i++ {
+			now := float32(i) * dt
+			a.vrmAnim.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Speed: 7.5, Time: now})
+			strike := i > 60 && a.steps.phase < .5 && a.vrmAnim.StepPhase() >= .5
+			if !strike {
+				p.Z += .125
+			}
+			a.trackMotion(p, protocol.ZoneDungeon, now, dt, false)
+			r.stepSound = sfx.EventSound{}
+			r.localFootstep(&a, p, protocol.ZoneDungeon, false, now)
+			if !strike {
+				continue
+			}
+			if r.stepSound.Volume != 0 {
+				t.Fatal("strike while stationary")
+			}
+			p.Z += .125 * float32(resume)
+			a.trackMotion(p, protocol.ZoneDungeon, now+dt, dt, false)
+			a.vrmAnim.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Speed: a.smoothSpeed, Time: now + dt})
+			r.localFootstep(&a, p, protocol.ZoneDungeon, false, now+dt)
+			if (r.stepSound.Volume > 0) != (resume == 2) {
+				t.Errorf("resumed %d frames of travel: volume %.3f", resume, r.stepSound.Volume)
+			}
+			r.stepSound = sfx.EventSound{}
+			r.localFootstep(&a, p, protocol.ZoneDungeon, false, now+dt)
+			if r.stepSound.Volume != 0 {
+				t.Fatal("duplicate after gap")
+			}
+			crossed = true
+			break
+		}
+		if !crossed {
+			t.Fatal("no strike after warmup")
+		}
+	}
+}
+
+func TestStrideSwitchToSnapshots(t *testing.T) {
+	for _, hz := range []int{40, 60, 120} {
+		var a peerAnimState
+		var p protocol.PlayerSnapshot
+		dt := 1 / float32(hz)
+		for i := 0; i <= hz*2; i++ {
+			p.Z = 7.5 * float32(i) * dt
+			if i > hz {
+				p.Z = .375 * float32(i*20/hz)
+			}
+			a.trackMotion(p, protocol.ZoneHub, float32(i)*dt, dt, false)
+			if i > hz && i%(hz/20) == 0 && math.Abs(float64(a.sampleSpeed-7.5)) > .002 {
+				t.Errorf("%d Hz: snapshot speed %.3f at frame %d", hz, a.sampleSpeed, i)
+				break
+			}
+			if i > hz+hz/2 && math.Abs(float64(a.smoothSpeed-7.5)) > .01 {
+				t.Errorf("%d Hz: filter did not settle, speed %.3f at frame %d", hz, a.smoothSpeed, i)
+				break
+			}
+		}
+	}
+}

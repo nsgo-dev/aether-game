@@ -79,8 +79,15 @@ func (c *stepClock) cross(phase float32) string {
 
 func (r *toonRenderer) localFootstep(a *peerAnimState, p protocol.PlayerSnapshot, zone uint8, airborne bool, now float32) {
 	c := &a.steps
-	if airborne || p.MountID != 0 || p.MoveMode > protocol.MoveModeSprint || p.Flags&(protocol.PlayerFlagDown|protocol.PlayerFlagGliding|protocol.PlayerFlagDashing) != 0 || a.sampleSpeed <= .35 || a.smoothSpeed <= .35 {
+	if airborne || p.MountID != 0 || p.MoveMode > protocol.MoveModeSprint || p.Flags&(protocol.PlayerFlagDown|protocol.PlayerFlagGliding|protocol.PlayerFlagDashing) != 0 || a.smoothSpeed <= .35 {
 		c.tracking = false
+		return
+	}
+	if a.sampleSpeed <= .35 {
+		// Keep the last phase for one frame so a coalesced update can still cross the strike.
+		if a.gapDT == 0 {
+			c.tracking = false
+		}
 		return
 	}
 	var side string
