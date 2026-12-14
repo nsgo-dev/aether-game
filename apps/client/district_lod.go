@@ -27,6 +27,15 @@ func buildingRelief(name string) districtRelief {
 		for i := -5; i <= 5; i++ {
 			place(float32(i)*.548, 0, 0, 0)
 		}
+	case "tea_pavilion":
+		r.kit, r.mid, r.near = "pavilion", 32, 15
+		place(0, 0, 0, 0)
+		place(0, 0, 0, math.Pi)
+	case "hill_pagoda":
+		r.kit, r.mid, r.near = "pagoda", 42, 17
+		for i := range 4 {
+			place(0, 0, 0, float32(i)*math.Pi/2)
+		}
 	case "vermilion_gate":
 		r.kit, r.mid, r.near = "crest", 25, 13
 		for _, s := range []float32{-1, 1} {

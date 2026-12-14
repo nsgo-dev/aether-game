@@ -53,6 +53,84 @@ def eaves():
     relief("eave_fine")
 
 
+def pavilion():
+    # One front lintel and one side balustrade. The opposite pair rotates around the pavilion centre.
+    box(2.45, 0.425, 0, 0.18, 0.14, 3.98, LACQUER)
+    box(2.45, 1.115, 0, 0.19, 0.055, 4.35, GOLD)
+    box(2.39, 3.55, 0, 0.31, 0.29, 4.1, SEA)
+    for i in range(-3, 4):
+        z = i * 0.54
+        box(2.45, 0.71, z, 0.11, 0.49, 0.09, OAK)
+    for i in (-1, 0, 1):
+        x = 2.39 * i
+        block((x, 3.26, 2.23), (0.53, 0.17, 0.38), BARK)
+        block((x, 3.43, 2.34), (0.79, 0.18, 0.27), PATINA)
+        for sign in SIDES:
+            shaft((x, 3.23, 2.34), (x + sign * 0.57, 3.69, 2.36), 0.065, 0.09, OAK, 6)
+    for sign in SIDES:
+        x = sign * 1.195
+        box(x, 3.14, 2.14, 1.98, 0.088, 0.12, BARK)
+        for j in (-3, -2, 2, 3):
+            box(x + j * 0.217, 3.265, 2.14, 0.062, 0.245, 0.08, PATINA)
+        hoop((x, 3.26, 2.226), (0, 0, 1), 0.21, 0.043, GOLD, 16, 6)
+        for y in (3.24, 3.48):
+            box(2.39, y, sign * 1.96, 0.71, 0.12, 0.44, BARK)
+        shaft((2.39, 3.15, sign * 1.98), (3.06, 3.7, sign * 1.98), 0.09, 0.14, OAK, 6)
+    relief("pavilion")
+    # Diamond fretwork between posts, with a pin at each crossing.
+    for i in range(6):
+        z = (i - 2.5) * 0.54
+        for sign in SIDES:
+            for dy in (-0.21, 0.21):
+                shaft((2.48, 0.7, z + sign * 0.27), (2.48, 0.7 + dy, z), 0.029, 0.029, PATINA, 4)
+        shaft((2.49, 0.7, z + 0.27), (2.53, 0.7, z + 0.27), 0.055, 0.041, GOLD, 8)
+    for sign in SIDES:
+        x = sign * 1.195
+        rosette(x, 3.26, 2.25, 0.19, 8, IVORY)
+        for j in range(4):
+            z = sign * (0.24 + 0.47 * j)
+            shaft((2.44, 3.69, z), (3.32, 3.665, z), 0.072, 0.088, BARK, 8)
+            shaft((3.31, 3.665, z), (3.35, 3.665, z), 0.083, 0.065, GOLD, 8)
+    for j in range(15):
+        x = (j - 7) * 0.44
+        shaft((x, 3.69, 2.21), (x, 3.65, 3.08), 0.062, 0.086, BARK, 8)
+        shaft((x, 3.65, 3.075), (x, 3.65, 3.13), 0.085, 0.066, GOLD, 8)
+    relief("pavilion_fine")
+
+
+def pagoda():
+    # Fit the two recessed shutters on each storey of one face of hill_pagoda.
+    for fine in (False, True):
+        for floor in range(4):
+            w, y = 3.1 - floor * 0.38, 1.42 + floor * 2.66
+            z = w * 0.88 + 0.08
+            for sign in SIDES:
+                x = sign * w * 0.39
+                span = w * 0.38
+                if fine:
+                    for i in (-3, -2, -1, 1, 2, 3):
+                        box(x + i * span / 8, y, z + 0.079, 0.028, 0.91, 0.035, BARK)
+                    for dy in (-0.34, -0.23, 0.23, 0.34):
+                        box(x, y + dy, z + 0.098, span, 0.031, 0.032, BARK)
+                    for side in SIDES:
+                        for dy in (-0.21, 0.21):
+                            shaft((x, y + dy, z + 0.13), (x + side * 0.18, y, z + 0.13), 0.029, 0.029, GOLD, 4)
+                    shaft((x, y, z + 0.11), (x, y, z + 0.18), 0.077, 0.05, BRASS, 8)
+                else:
+                    box(x, y, z + 0.021, span, 0.94, 0.06, IVORY)
+                    box(x, y, z + 0.078, 0.068, 0.98, 0.092, LACQUER)
+                    for side in SIDES:
+                        box(x + side * span / 2, y, z + 0.052, 0.073, 1.06, 0.135, LACQUER)
+                        box(x, y + side * 0.49, z + 0.062, span + 0.16, 0.081, 0.16, OAK)
+                    block((x, y - 0.574, z + 0.055), (span + 0.24, 0.097, 0.34), TILE)
+            if not fine:
+                for i in (-1, 0, 1):
+                    x = i * w * 0.75
+                    box(x, y + 0.56, z + 0.13, 0.37, 0.17, 0.31, BARK)
+                    box(x, y + 0.71, z + 0.18, 0.58, 0.14, 0.44, PATINA)
+        relief("pagoda_fine" if fine else "pagoda")
+
+
 def crest():
     # A chrysanthemum set in a lacquered roundel on the upper lintel.
     profile((0, 0, 0.276), (0, 0, 0.393), [(0, 0.178), (0.42, 0.199), (0.7, 0.194), (1, 0.17)], LACQUER, 20)
@@ -194,6 +272,8 @@ def balcony():
 
 if __name__ == "__main__":
     eaves()
+    pavilion()
+    pagoda()
     crest()
     casement()
     lotus()

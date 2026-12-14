@@ -307,7 +307,7 @@ func TestDistrictRelief(t *testing.T) {
 			t.Fatalf("relief %s exceeds the mobile source budget", file.Name())
 		}
 	}
-	for _, name := range []string{"canal_house", "vermilion_gate", "red_cabin", "timber_hall", "lotus_column", "white_villa", "azure_dome"} {
+	for _, name := range []string{"canal_house", "tea_pavilion", "hill_pagoda", "vermilion_gate", "red_cabin", "timber_hall", "lotus_column", "white_villa", "azure_dome"} {
 		t.Run(name, func(t *testing.T) {
 			kit := buildingRelief(name)
 			if kit.near <= 0 || kit.mid <= kit.near*1.1 || len(kit.transforms) == 0 {
@@ -325,6 +325,38 @@ func TestDistrictRelief(t *testing.T) {
 				}
 				if err := mesh.Validate(); err != nil {
 					t.Fatal(err)
+				}
+				if name == "tea_pavilion" {
+					for _, p := range mesh.Positions {
+						if p.Y < 2.7 && math.Abs(float64(p.X)) < 2.05 {
+							t.Fatalf("tier %d obstructs the pavilion aisle at %v", i, p)
+						}
+					}
+				}
+				if name == "hill_pagoda" {
+					// Both levels of detail must cover every facade on each of the four storeys.
+					var faces [4]uint8
+					for _, p := range mesh.Positions {
+						floor := int(p.Y / 2.66)
+						if floor < 0 || floor >= len(faces) {
+							t.Fatalf("unexpected pagoda height %v", p)
+						}
+						switch {
+						case p.Z > 1.7 && p.Z > p.X && p.Z > -p.X:
+							faces[floor] |= 1
+						case p.Z < -1.7 && -p.Z > p.X && -p.Z > -p.X:
+							faces[floor] |= 2
+						case p.X > 1.7 && p.X > p.Z && p.X > -p.Z:
+							faces[floor] |= 4
+						case p.X < -1.7 && -p.X > p.Z && -p.X > -p.Z:
+							faces[floor] |= 8
+						}
+					}
+					for floor, bits := range faces {
+						if bits != 15 {
+							t.Fatalf("tier %d storey %d facade mask = %04b", i, floor, bits)
+						}
+					}
 				}
 				total += len(mesh.Indices) / 3
 				if total > limit {
