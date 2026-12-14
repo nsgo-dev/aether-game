@@ -1385,8 +1385,8 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	st.Weapon = toonchar.WeaponStanceForKind(wear.weaponKind)
 	st.Offhand = toonchar.OffhandStanceForKind(wear.offhandKind)
 	var joints []math3d.Mat4
-	if distantLOD && anim.paletteReady && (uint64(r.shadowTick)+anim.lodSeed)%2 == 1 {
-		// 30Hz skinning LOD for distant NPCs/peers (>22-24m): skip CPU bone solve & Metal WriteBuffer on alternate frames.
+	if distantLOD && len(anim.lastJoints) != 0 && (uint64(r.shadowTick)+anim.lodSeed)%2 == 1 {
+		// Reuse the previous pose for distant actors on alternate frames. The group and its palette can still change.
 		anim.lodAccumDT += dt
 		joints = anim.lastJoints
 	} else {
@@ -1397,10 +1397,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 			height = r.supportHeight
 		}
 		joints = anim.vrmAnim.UpdateOnGround(stepDT, worldMat, st, height)
-		if err := anim.palette.Update(dev, joints); err != nil {
-			return nil
-		}
-		anim.paletteReady = true
+		anim.paletteDirty = true
 		anim.lastJoints = joints
 	}
 	start := len(r.charDraws)
@@ -1429,20 +1426,21 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 		wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobe, r.vrmWardrobeMats, wear, 0.0014, "world.wardrobe")
 		r.charDraws = appendVRMWardrobeDraws(r.charDraws, r.vrmWardrobe, wMats, anim.palette, wear, shielded, r.matShieldChar)
 	}
-	if len(joints) == toonchar.VRMJointCount && start < len(r.charDraws) {
-		r.vrmRanges = append(r.vrmRanges, vrmDrawRange{start: start, end: len(r.charDraws), joints: joints})
+	if start < len(r.charDraws) {
+		r.vrmRanges = append(r.vrmRanges, vrmDrawRange{start: start, end: len(r.charDraws), anim: anim})
 	}
 	return joints
 }
 
 type vrmDrawRange struct {
 	start, end int
-	joints     []math3d.Mat4
+	anim       *peerAnimState
 }
 
-// Draw one layer at a time so different irises stay below their highlights and do not prevent later shared layers from batching. Only the leading consecutive actors can share an instance draw starting at palette slot zero.
+// Preserve layer order within each actor. A gap or a different material ends the current run, but later actors can still batch at a nonzero slot.
 func (r *toonRenderer) packVRMLayers(group []vrmDrawRange) []toonchar.Draw {
 	out := r.vrmScratch[:0]
+	palette := group[0].anim.palette
 	for layer := 0; ; layer++ {
 		start := len(out)
 		for i, actor := range group {
@@ -1450,16 +1448,19 @@ func (r *toonRenderer) packVRMLayers(group []vrmDrawRange) []toonchar.Draw {
 				continue
 			}
 			d := r.charDraws[actor.start+layer]
-			if i > 0 && len(out) == start+1 {
-				first := &out[start]
-				other := d
-				other.SkinPalette = first.SkinPalette
-				other.VRMInstances = first.VRMInstances
-				if max(first.VRMInstances, 1) == uint32(i) && *first == other {
-					first.VRMInstances = uint32(i + 1)
-					continue
+			d.SkinPalette = palette
+			if len(out) > start {
+				prev := &out[len(out)-1]
+				n := max(1, prev.VRMInstances)
+				if prev.VRMFirst+n == uint32(i) {
+					d.VRMFirst, d.VRMInstances = prev.VRMFirst, prev.VRMInstances
+					if *prev == d {
+						prev.VRMInstances = n + 1
+						continue
+					}
 				}
 			}
+			d.VRMFirst, d.VRMInstances = uint32(i), 0
 			out = append(out, d)
 		}
 		if len(out) == start {
@@ -1470,7 +1471,7 @@ func (r *toonRenderer) packVRMLayers(group []vrmDrawRange) []toonchar.Draw {
 	return out
 }
 
-// Keep the leading actor in slot zero, so its unbatched layers and subsequent distant-LOD frames still read its own pose.
+// Only the leader's palette receives this group's poses. A follower keeps its own dirty flag until its own buffer is updated, even if it becomes a singleton during a skipped LOD tick.
 func (r *toonRenderer) batchVRMCharacters(dev *gpu.Device) error {
 	const stride = toonchar.VRMJointCount
 	const limit = render3d.MaxSkinJoints / stride
@@ -1483,20 +1484,25 @@ func (r *toonRenderer) batchVRMCharacters(dev *gpu.Device) error {
 		}
 		group := r.vrmRanges[i:next]
 		i = next
-		if len(group) < 2 {
+		leader := group[0].anim
+		if len(group) == 1 && !leader.paletteDirty {
+			continue
+		}
+		for j, actor := range group {
+			if len(actor.anim.lastJoints) != stride {
+				return fmt.Errorf("VRM pose has %d joints, want %d", len(actor.anim.lastJoints), stride)
+			}
+			copy(r.vrmJoints[j*stride:], actor.anim.lastJoints)
+		}
+		if err := leader.palette.Update(dev, r.vrmJoints[:len(group)*stride]); err != nil {
+			return err
+		}
+		leader.paletteDirty = false
+		if len(group) == 1 {
 			continue
 		}
 		start, end := group[0].start, group[len(group)-1].end
 		packed := r.packVRMLayers(group)
-		if len(packed) == end-start {
-			continue
-		}
-		for j, actor := range group {
-			copy(r.vrmJoints[j*stride:], actor.joints)
-		}
-		if err := draws[start].SkinPalette.Update(dev, r.vrmJoints[:len(group)*stride]); err != nil {
-			return err
-		}
 		write += copy(draws[write:], draws[read:start])
 		write += copy(draws[write:], packed)
 		read = end

@@ -152,7 +152,7 @@ type peerAnimState struct {
 	smoothSpeed    float32
 	smoothYawVel   float32
 	hasPrev        bool
-	paletteReady   bool
+	paletteDirty   bool
 	lodSeed        uint64
 	lastJoints     []math3d.Mat4
 	lodAccumDT     time.Duration
@@ -200,7 +200,8 @@ func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, 
 		a.gapDT = 0
 		a.lastCombined = false
 		a.vrmAnim = nil
-		a.paletteReady = false
+		a.lastJoints = nil
+		a.paletteDirty = false
 		a.lodAccumDT = 0
 		return p.Yaw
 	}

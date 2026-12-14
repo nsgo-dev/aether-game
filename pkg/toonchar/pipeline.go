@@ -132,7 +132,11 @@ const linearFilmicWGSL = filmicHeadWGSL + `return mapped;
 // SkinnedToonWGSL shades skinned meshes with cel bands, stepped specular, Fresnel rim lighting and optional face shadows for linear output.
 const SkinnedToonWGSL = linearFilmicWGSL + skinnedBodyWGSL
 
-const skinnedBodyWGSL = skinnedHeaderWGSL + `
+// Standalone shaders use the builtin. Renderer uses an instance-stepped attribute so backends that emulate firstInstance by shifting vertex buffers also select the correct pose.
+const builtinSlot = "@builtin(instance_index) instance: u32"
+const paletteSlot = "@location(5) instance: u32"
+const skinnedBodyWGSL = toonStart + builtinSlot + toonEnd
+const toonStart = skinnedHeaderWGSL + `
 struct SkinnedToonOut {
 	@builtin(position) clip: vec4<f32>,
 	@location(0) world_pos: vec3<f32>,
@@ -161,7 +165,8 @@ fn toon_quantize_band(ndl: f32, bands: f32, smoothness: f32) -> f32 {
 }
 
 @vertex
-fn vs_main(in: SkinnedVertexIn, @builtin(instance_index) instance: u32) -> SkinnedToonOut {
+fn vs_main(in: SkinnedVertexIn, `
+const toonEnd = `) -> SkinnedToonOut {
 	var out: SkinnedToonOut;
 	let joints = in.joints + vec4<u32>(instance * vrm_joint_count);
 	let world = skin_position(in.pos, joints, in.weights);
@@ -292,7 +297,8 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 
 // SkinnedToonOutlineWGSL extrudes skinned vertices outward along their skinned
 // world-space or clip-space normals for anime inverted-hull outlines.
-const SkinnedToonOutlineWGSL = skinnedHeaderWGSL + `
+const SkinnedToonOutlineWGSL = outlineStart + builtinSlot + outlineEnd
+const outlineStart = skinnedHeaderWGSL + `
 struct SkinnedOutlineOut {
 	@builtin(position) clip: vec4<f32>,
 	@location(0) color: vec4<f32>,
@@ -300,7 +306,8 @@ struct SkinnedOutlineOut {
 }
 
 @vertex
-fn vs_outline(in: SkinnedVertexIn, @builtin(instance_index) instance: u32) -> SkinnedOutlineOut {
+fn vs_outline(in: SkinnedVertexIn, `
+const outlineEnd = `) -> SkinnedOutlineOut {
 	var out: SkinnedOutlineOut;
 	let joints = in.joints + vec4<u32>(instance * vrm_joint_count);
 	let world_pos = skin_position(in.pos, joints, in.weights);
@@ -347,6 +354,8 @@ type Draw struct {
 	SkinPalette *render3d.GPUSkinPalette
 	// VRMInstances uses consecutive VRMJointCount blocks from SkinPalette. Zero keeps the ordinary single-mesh path.
 	VRMInstances uint32
+	// VRMFirst selects the first pose in a shared palette, including for single draws.
+	VRMFirst uint32
 	// FaceSDF switches the fragment shader to anime face SDF shadow mapping,
 	// reading the SDF threshold texture from Material's RampTexture slot.
 	FaceSDF     bool
@@ -381,6 +390,7 @@ type Renderer struct {
 
 	toonPipe    *gpu.Pipeline
 	outlinePipe *gpu.Pipeline
+	poseSlots   *gpu.Buffer
 
 	sceneStride uint32
 	sceneCap    int
@@ -437,11 +447,11 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		return nil, fmt.Errorf("toonchar: skin layout: %w", err)
 	}
 
-	toonMod, err := gpu.CompileWGSL(filmicWGSL(colorFmt) + skinnedBodyWGSL)
+	toonMod, err := gpu.CompileWGSL(filmicWGSL(colorFmt) + toonStart + paletteSlot + toonEnd)
 	if err != nil {
 		return nil, fmt.Errorf("toonchar: compile SkinnedToonWGSL: %w", err)
 	}
-	outlineMod, err := gpu.CompileWGSL(SkinnedToonOutlineWGSL)
+	outlineMod, err := gpu.CompileWGSL(outlineStart + paletteSlot + outlineEnd)
 	if err != nil {
 		return nil, fmt.Errorf("toonchar: compile SkinnedToonOutlineWGSL: %w", err)
 	}
@@ -461,12 +471,15 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		sampleCount = 1
 	}
 
+	vertexLayouts := []gpu.VertexBufferLayout{render3d.SkinnedVertexLayout(), {
+		Stride: 4, StepMode: gpu.StepInstance, Attributes: []gpu.VertexAttribute{{Location: 5, Format: gpu.VertexUint32}},
+	}}
 	toonPipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
 		Label:         label + ".toon",
 		Vertex:        gpu.ShaderStage{Module: toonMod, EntryPoint: "vs_main"},
 		Fragment:      gpu.ShaderStage{Module: toonMod, EntryPoint: "fs_main"},
 		Layouts:       layouts,
-		VertexBuffers: []gpu.VertexBufferLayout{render3d.SkinnedVertexLayout()},
+		VertexBuffers: vertexLayouts,
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		DepthStencil:  depth,
 		Targets:       []gpu.ColorTargetState{{Format: colorFmt, WriteMask: gpu.ColorWriteAll}},
@@ -482,7 +495,7 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		Vertex:        gpu.ShaderStage{Module: outlineMod, EntryPoint: "vs_outline"},
 		Fragment:      gpu.ShaderStage{Module: outlineMod, EntryPoint: "fs_outline"},
 		Layouts:       layouts,
-		VertexBuffers: []gpu.VertexBufferLayout{render3d.SkinnedVertexLayout()},
+		VertexBuffers: vertexLayouts,
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullFront},
 		DepthStencil:  depth,
 		Targets:       []gpu.ColorTargetState{{Format: colorFmt, WriteMask: gpu.ColorWriteAll}},
@@ -503,7 +516,16 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		capSlots = 64
 	}
 
+	var slots [4 * (render3d.MaxSkinJoints / VRMJointCount)]byte
+	for i := range len(slots) / 4 {
+		binary.LittleEndian.PutUint32(slots[4*i:], uint32(i))
+	}
+	poseSlots, err := dev.CreateBuffer(cx, gpu.BufferDesc{Label: label + ".poses", Usage: gpu.UsageVertex, Data: slots[:], Retained: opts.Retained})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar: create pose slots: %w", err)
+	}
 	r := &Renderer{
+		poseSlots:   poseSlots,
 		cx:          cx,
 		label:       label,
 		retained:    opts.Retained,
@@ -537,7 +559,7 @@ func (r *Renderer) NewMaterial(cx *core.Scope, dev *gpu.Device, defaults *render
 
 // Valid reports whether the renderer's GPU pipelines remain live.
 func (r *Renderer) Valid() bool {
-	return r != nil && r.toonPipe != nil && r.toonPipe.Valid() && r.outlinePipe != nil && r.outlinePipe.Valid()
+	return r != nil && r.toonPipe != nil && r.toonPipe.Valid() && r.outlinePipe != nil && r.outlinePipe.Valid() && r.poseSlots.Valid()
 }
 
 // DrawCalls counts both outline and surface commands since Begin.
@@ -548,15 +570,15 @@ func (r *Renderer) drawMesh(pass *gpu.RenderPass, d *Draw) {
 		return
 	}
 	r.drawCalls++
-	if d.VRMInstances <= 1 {
+	if d.VRMInstances <= 1 && d.VRMFirst == 0 {
 		d.Mesh.Draw(pass)
 		return
 	}
 	d.Mesh.Bind(pass)
 	if d.Mesh.Indexed() {
-		pass.DrawIndexedInstanced(d.Mesh.IndexCount(), d.VRMInstances, 0, 0, 0)
+		pass.DrawIndexedInstanced(d.Mesh.IndexCount(), max(1, d.VRMInstances), 0, 0, d.VRMFirst)
 	} else {
-		pass.DrawInstanced(d.Mesh.VertexCount(), d.VRMInstances, 0, 0)
+		pass.DrawInstanced(d.Mesh.VertexCount(), max(1, d.VRMInstances), 0, d.VRMFirst)
 	}
 }
 
@@ -619,8 +641,12 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 
 	for i := range draws {
 		d := &draws[i]
-		if d.VRMInstances > 1 && (d.VRMInstances > render3d.MaxSkinJoints/VRMJointCount || d.Mesh == nil || d.Mesh.JointCount() != VRMJointCount || d.SkinPalette == nil || d.SkinPalette.JointCount() < int(d.VRMInstances)*VRMJointCount) {
-			return fmt.Errorf("toonchar: invalid VRM palette for %d instances", d.VRMInstances)
+		if d.VRMInstances > 1 || d.VRMFirst != 0 {
+			const limit = render3d.MaxSkinJoints / VRMJointCount
+			n := max(1, d.VRMInstances)
+			if d.VRMFirst >= limit || n > limit-d.VRMFirst || d.Mesh == nil || d.Mesh.JointCount() != VRMJointCount || d.SkinPalette == nil || d.SkinPalette.JointCount() < int(d.VRMFirst+n)*VRMJointCount {
+				return fmt.Errorf("toonchar: invalid VRM palette for %d instances starting at %d", n, d.VRMFirst)
+			}
 		}
 		fwd := d.HeadForward
 		if fwd == (math3d.Vec3{}) {
@@ -689,6 +715,7 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 	// SkinnedToonOutlineWGSL never reads @group(2) scene uniforms, so bind it once
 	// at startSlot instead of switching dynamic offsets across characters/sub-meshes.
 	pass.SetPipeline(r.outlinePipe)
+	pass.SetVertexBuffer(1, r.poseSlots, 0)
 	pass.SetBindGroup(render3d.CameraGroup, camGroup)
 	pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, uint32(startSlot)*r.sceneStride)
 	var lastMat *render3d.GPUToonMaterial
@@ -711,6 +738,7 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 
 	// Pass 2: skinned cel-shaded surfaces (and face SDF surfaces).
 	pass.SetPipeline(r.toonPipe)
+	pass.SetVertexBuffer(1, r.poseSlots, 0)
 	pass.SetBindGroup(render3d.CameraGroup, camGroup)
 	lastMat = nil
 	lastPal = nil
