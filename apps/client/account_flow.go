@@ -231,7 +231,6 @@ func init() {
 	RegisterLocaleStrings(localeZhCN, map[string]string{
 		"login.sessionexpired": "登录已失效，请重新登录",
 		"login.badaddr":        "服务器地址格式不正确",
-		"login.nopasskey":      "该服务器暂不支持通行密钥登录，请使用账号密码",
 
 		"login.news.title":       "服务器公告",
 		"login.news.loading":     "正在获取服务器公告…",
@@ -256,7 +255,6 @@ func init() {
 	RegisterLocaleStrings(localeEn, map[string]string{
 		"login.sessionexpired": "Your login expired. Please log in again",
 		"login.badaddr":        "The server address is not valid",
-		"login.nopasskey":      "This server does not support passkey login yet; use your account and password",
 
 		"login.news.title":       "Server news",
 		"login.news.loading":     "Loading server news…",
@@ -559,7 +557,7 @@ func (a *clientApp) loginFieldHint(testID string, msg func() string) core.Node {
 	return core.Show{
 		When: func() bool { return text() != "" },
 		Then: func(*core.Scope) core.Node {
-			return core.Text{TestID: testID, ContentFunc: text, Style: core.Style{Color: aeErrorText, FontSize: 11.5, Padding: core.Edges{Left: 16}}}
+			return core.Text{TestID: testID, ContentFunc: text, Style: core.Style{Color: aeCoral, FontSize: 13}}
 		},
 	}
 }
@@ -597,10 +595,6 @@ func (a *clientApp) submitLogin(register bool) {
 		a.refreshSavedCharacters()
 		a.lobbyCreating.Set(len(a.savedChars.Get().items) == 0)
 		a.entryStage.Set(entryServers)
-		return
-	}
-	if a.loginMode.Get() != 0 {
-		a.acct.loginError.Set(tr("login.nopasskey"))
 		return
 	}
 	api, err := a.accountClient()
@@ -931,7 +925,7 @@ func (a *clientApp) serverLabel() string {
 // realmStatusLine describes the selected realm with real data only: the local realm has no network, and remote rows show the measured round trip and live occupancy.
 func (a *clientApp) realmStatusLine() string {
 	if !a.remoteMode() {
-		return "本地 · 内置权威服务器"
+		return "离线可玩"
 	}
 	rb := a.acct.realms.Get()
 	if rb == nil || rb.local {

@@ -184,9 +184,9 @@ func TestDropOnlyMountShowsItsSourceInsteadOfAPrice(t *testing.T) {
 	}
 }
 
-// TestTutorialCardStacksBelowTheCenterHUD checks that the tutorial card sits under the top-center HUD stack (boss bar, target frame, notice toast, announcement) rather than overlapping it, which happened while the card was pinned at a fixed screen height and the dungeon stack grew past it.
-func TestTutorialCardStacksBelowTheCenterHUD(t *testing.T) {
-	// A short window keeps the stack tall relative to the screen, as the dungeon boss bar and target frame do on a full-size one.
+// The guide sits under the player frame. Notices, targets and the chat
+// announcement must leave it readable even when the center stack grows.
+func TestTutorialCardClearOfHUD(t *testing.T) {
 	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
@@ -211,17 +211,18 @@ func TestTutorialCardStacksBelowTheCenterHUD(t *testing.T) {
 
 	card := app.Find("id:tutorial-card").Bounds()
 	checked := 0
-	for _, id := range []string{"notice-toast", "hud-announcement-bar", "target-unit-frame", "hud-enter-dungeon-pill"} {
+	for _, id := range []string{"hud-player-frame", "notice-toast", "hud-announcement-bar", "target-unit-frame", "hud-enter-dungeon-pill"} {
 		if !app.Exists("id:" + id) {
 			continue
 		}
 		checked++
 		b := app.Find("id:" + id).Bounds()
-		if bottom := b.Origin.Y + b.Size.Height; card.Origin.Y < bottom {
-			t.Errorf("tutorial card top %.1f overlaps %s ending at %.1f (card=%+v other=%+v)", float64(card.Origin.Y), id, float64(bottom), card, b)
+		if card.Origin.X < b.Origin.X+b.Size.Width && b.Origin.X < card.Origin.X+card.Size.Width &&
+			card.Origin.Y < b.Origin.Y+b.Size.Height && b.Origin.Y < card.Origin.Y+card.Size.Height {
+			t.Errorf("tutorial card %+v overlaps %s %+v", card, id, b)
 		}
 	}
-	if checked < 2 {
-		t.Fatalf("only %d center HUD elements were on screen; the test no longer exercises the stack", checked)
+	if checked < 3 {
+		t.Fatalf("only %d HUD elements were on screen; the test no longer exercises the stack", checked)
 	}
 }

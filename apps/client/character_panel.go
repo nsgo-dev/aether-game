@@ -490,7 +490,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}, valCol)
 	}
 
-	// Right Column Tab 1: Attributes Drawer (Aeloria v3 Warm Cream parchment card matching 09_character.png)
+	// Right Column Tab 1: Attributes Drawer
 	rightAttributesCol := func() core.Node {
 		return core.Scroll{
 			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH)},
@@ -1939,7 +1939,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	// Exterior Right Vertical Tab (Aeloria v3 Warm Cream + Gold border)
+	// Exterior Right Vertical Tab
 	exteriorTab := func(idx int, vertLabel string) core.Node {
 		return base.Button{
 			TestID:   fmt.Sprintf("char-tab-%d", idx),
@@ -2000,15 +2000,15 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					AlignItems: core.AlignStart,
 				},
 				Children: []core.Node{
-					// Main Aeloria v3 Warm Cream Parchment Paperdoll Frame
+					// Equipment and character preview
 					core.View{
 						Style: core.Style{
 							Width:        core.Pt(charWinMainW),
 							Height:       core.Pt(charWinTotalH),
 							Background:   aeCreamBg,
 							BorderWidth:  1.6,
-							BorderColor:  aeGoldBorder,
-							CornerRadius: 16,
+							BorderColor:  aeCreamFrame,
+							CornerRadius: 9,
 							Overflow:     core.Hidden,
 						},
 						Children: []core.Node{
@@ -2018,7 +2018,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								PanActivation: h.PanActivation,
 								OnPan:         h.OnPan,
 								Style: core.Style{
-									Height:         core.Pt(charWinTopH),
+									Height: core.Pt(charWinTopH), Background: aeInk,
 									Padding:        core.Edges{Top: 5, Left: 8, Right: 8, Bottom: 5},
 									JustifyContent: core.JustifyCenter,
 								},
@@ -2030,9 +2030,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											Direction:      core.Row,
 											JustifyContent: core.JustifySpaceBetween,
 											AlignItems:     core.AlignCenter,
-											Background:     aeCreamCard,
+											Background:     aeInk,
 											BorderWidth:    1,
-											BorderColor:    aeCreamBorder,
+											BorderColor:    aeInk,
 											CornerRadius:   10,
 											Padding:        core.Edges{Top: 3, Bottom: 3, Left: 12, Right: 28},
 										},
@@ -2048,7 +2048,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 															}
 															return a.activeHeroName()
 														},
-														Style: core.Style{Color: aeNavy, FontSize: 13.5, FontWeight: core.FontWeightBold},
+														Style: core.Style{Color: aePaper, FontSize: 16, FontFamily: aeDisplayFace, FontWeight: core.FontWeightBold},
 													},
 													core.View{
 														Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
@@ -2058,7 +2058,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 																ContentFunc: func() string {
 																	return fmt.Sprintf("Lv.%d", max(uint16(1), a.hud.Get().level))
 																},
-																Style: core.Style{Color: aeGoldDarkText, FontSize: 10, FontWeight: core.FontWeightBold},
+																Style: core.Style{Color: aeBrass, FontSize: 10, FontWeight: core.FontWeightBold},
 															},
 															core.Text{
 																ContentFunc: func() string {
@@ -2070,7 +2070,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 																	}
 																	return base
 																},
-																Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
+																Style: core.Style{Color: aeFoam, FontSize: 10, FontWeight: core.FontWeightSemibold},
 															},
 														},
 													},

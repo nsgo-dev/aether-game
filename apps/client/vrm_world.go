@@ -17,8 +17,7 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
-// sceneViewMode controls the 3D camera framing & landmark showcase so every
-// screen matches the exact staging of the Aeloria v3 design mockup.
+// sceneViewMode selects camera framing for the world and character studio.
 type sceneViewMode uint8
 
 const (
@@ -1569,16 +1568,16 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, encou
 	if zone == protocol.ZoneDungeon {
 		wing := int(encounterIdx) % len(r.dungeonBackdrop)
 		r.emitBackdropNodes(r.dungeonBackdrop[wing], frustum, elapsedSec)
-	} else {
+	} else if mode != sceneCharSelect && mode != sceneCharCreate {
 		r.emitBackdropNodes(r.hubBackdrop, frustum, elapsedSec)
 	}
 
-	// Glowing cream-gold rune showcase pedestal under the hero in Character Select / Create.
+	// Celestial mosaic pedestal under the hero in Character Select / Create.
 	if mode == sceneCharSelect || mode == sceneCharCreate {
 		r.envDraws = append(r.envDraws,
 			toonchar.EnvDraw{
 				Mesh:      r.discMesh,
-				Material:  r.matPedestal,
+				Material:  r.matAstralFloor,
 				Transform: translateScaleMat4(0, 0.035, 0, 1.55, 1, 1.55),
 				Blend:     toonchar.EnvOpaque,
 			},

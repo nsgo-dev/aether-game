@@ -344,8 +344,8 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	if app.Find("id:lobby-logo") == nil {
 		t.Fatal("expected Aether vector SVG logo to be mounted in lobby")
 	}
-	if title := app.Find("id:lobby-title"); title == nil || title.Text != "艾洛利亚" {
-		t.Fatalf("expected Chinese lobby title 艾洛利亚, got %+v", title)
+	if title := app.Find("id:lobby-title"); title == nil || title.Text != "以太之境" {
+		t.Fatalf("expected Chinese lobby title 以太之境, got %+v", title)
 	}
 
 	// Pick Cleric (class 1) and click Enter Hub.
@@ -1086,14 +1086,17 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	app.Advance(time.Second / 30)
 
 	plates := buildWorldPlates(state.lastSnap, state.session.PeerID(), state.terrain)
-	mobPlates := 0
+	hasTarget := false
 	for _, pl := range plates {
-		if pl.hpFrac > 0 && strings.HasPrefix(pl.title, "Lv.") {
-			mobPlates++
+		if pl.passive {
+			t.Errorf("idle patrol visible in town: %q", pl.title)
+		}
+		if pl.targeted && pl.hpFrac > 0 {
+			hasTarget = true
 		}
 	}
-	if mobPlates < 5 {
-		t.Fatalf("expected >= 5 nearby overworld monster overhead HP plates, got %d", mobPlates)
+	if !hasTarget {
+		t.Fatal("missing selected monster plate")
 	}
 
 	// Open 3-Column Paperdoll Character Window via C key (live 3D hero viewport + gear + stats + exterior tabs).

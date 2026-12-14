@@ -236,7 +236,7 @@ func (a *clientApp) worldMapModal() core.Node {
 				border := core.RGBA(0xffffff, 0.14)
 				if unlocked {
 					bg = core.RGBA(0x283562, 0.88)
-					border = aeGoldBorder
+					border = aeHudGoldBorder
 					if !wp.IsStatue {
 						border = core.RGBA(0x7cc8e8, 0.65)
 					}
@@ -263,7 +263,7 @@ func (a *clientApp) worldMapModal() core.Node {
 								CornerRadius: 3.5,
 								Background: func() core.Color {
 									if wp.IsStatue {
-										return aeGoldBorder
+										return aeHudGoldBorder
 									}
 									return core.RGB(0x63d6c4)
 								}(),
@@ -289,7 +289,7 @@ func (a *clientApp) worldMapModal() core.Node {
 		}
 	}
 
-	// 7 Floating Island Region Chips from Aeloria v3 design
+	// Floating island destinations.
 	regionChips := make([]core.Node, len(aeloriaRegions))
 	for i, reg := range aeloriaRegions {
 		rIdx := i
@@ -365,7 +365,7 @@ func (a *clientApp) worldMapModal() core.Node {
 				Background:   aeHudDark,
 				BorderWidth:  1,
 				BorderColor:  core.RGBA(0xffffff, 0.18),
-				CornerRadius: 999,
+				CornerRadius: 5,
 				Padding:      core.Symmetric(6, 12),
 			},
 			Children: []core.Node{
@@ -392,10 +392,10 @@ func (a *clientApp) worldMapModal() core.Node {
 	}
 	travelList := append(a.districtButtons(), section("以太方尖碑与传送锚点"))
 	travelList = append(travelList, wpButtons...)
-	travelList = append(travelList, section("艾洛利亚 · 七大浮空领"))
+	travelList = append(travelList, section("七大浮空领"))
 	travelList = append(travelList, regionChips...)
 
-	// Full-viewport Aeloria v3 World Map matching 10_map.png
+	// World map and destination list.
 	return core.View{
 		TestID: "worldmap-modal",
 		Style: core.Style{
@@ -404,7 +404,7 @@ func (a *clientApp) worldMapModal() core.Node {
 			Right:      core.Pt(0),
 			Bottom:     core.Pt(0),
 			Left:       core.Pt(0),
-			Background: core.RGBA(0x3a7ab8, 0.35),
+			Background: aeInk.Faded(.93),
 			Padding:    core.Edges{Top: 18, Right: 22, Bottom: 18, Left: 22},
 			Gap:        12,
 		},
@@ -430,14 +430,14 @@ func (a *clientApp) worldMapModal() core.Node {
 									Gap:          8,
 									Background:   aeHudDark,
 									BorderWidth:  1,
-									BorderColor:  aeGoldBorder,
-									CornerRadius: 999,
+									BorderColor:  aeHudGoldBorder,
+									CornerRadius: 5,
 									Padding:      core.Symmetric(7, 16),
 								},
 								Children: []core.Node{
 									core.Icon{SVG: lucide.Map(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: aeGoldText}},
-									core.Text{Content: "艾洛利亚 · 世界地图", Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold}},
-									core.Text{Content: "五境游历", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+									core.Text{Content: "世界地图", Style: core.Style{Color: aePaper, FontFamily: aeDisplayFace, FontSize: 19, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "以太之境", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
 								},
 							},
 							core.View{
@@ -448,7 +448,7 @@ func (a *clientApp) worldMapModal() core.Node {
 									Background:   aeHudDarkLite,
 									BorderWidth:  1,
 									BorderColor:  core.RGBA(0xffffff, 0.16),
-									CornerRadius: 999,
+									CornerRadius: 5,
 									Padding:      core.Symmetric(6, 14),
 								},
 								Children: []core.Node{
@@ -512,10 +512,10 @@ func (a *clientApp) worldMapModal() core.Node {
 									Height: core.Pt(core.Points(worldMapViewportH)),
 									// A window narrower than the map shows less of it; the map pans and zooms.
 									MaxWidth:     core.Pct(100),
-									Background:   core.RGB(0x4b93c8),
+									Background:   aeDeepSea,
 									BorderWidth:  2,
-									BorderColor:  aeGoldBorder,
-									CornerRadius: 18,
+									BorderColor:  aeHudGoldBorder,
+									CornerRadius: 8,
 									Overflow:     core.Hidden,
 								},
 								OnMouseDown: func(ev core.MouseButtonEvent) {
@@ -634,7 +634,7 @@ func (a *clientApp) worldMapModal() core.Node {
 											Background:   aeHudDark,
 											BorderWidth:  1,
 											BorderColor:  core.RGBA(0xffffff, 0.16),
-											CornerRadius: 999,
+											CornerRadius: 5,
 											Padding:      core.Symmetric(5, 14),
 										},
 										Children: []core.Node{
@@ -657,7 +657,7 @@ func (a *clientApp) worldMapModal() core.Node {
 							Background:   aeHudDark,
 							BorderWidth:  1,
 							BorderColor:  core.RGBA(0xffffff, 0.16),
-							CornerRadius: 18,
+							CornerRadius: 8,
 							Padding:      core.All(16),
 							Gap:          10,
 						}, func(s *core.Style) { s.Width = core.Length{} }),

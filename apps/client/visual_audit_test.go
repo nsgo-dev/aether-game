@@ -297,23 +297,27 @@ func TestCaptureFullUIInspection(t *testing.T) {
 	waitFrames(15)
 	savePNG(app, "07_world")
 
-	// 08 Character & Bag side-by-side in Aeloria Warm Cream theme + VRM 3D Studio
+	// Character, inventory, and both windows open together.
 	app.Press("id:dock-char")
 	waitFrames(10)
+	savePNG(app, "character")
 	postUI(func() { state.bagOpen.Set(true) })
-	waitFrames(10)
+	waitFrames(4)
 	savePNG(app, "09_character")
+	postUI(func() { state.charOpen.Set(false) })
+	waitFrames(3)
+	savePNG(app, "bag")
 	postUI(func() { state.closeAllModals() })
 	waitFrames(5)
 
-	// 09 Full-Screen World Map
+	// Full-screen world map
 	app.Press("id:dock-map")
 	waitFrames(10)
 	savePNG(app, "10_map")
 	postUI(func() { state.closeAllModals() })
 	waitFrames(5)
 
-	// 10 Cinematic NPC Dialogue (advance once to show warm cream choices + quest card!)
+	// Advance the NPC dialogue to the service choices.
 	postUI(func() { state.startNPCDialogue("Forgemaster") })
 	waitFrames(6)
 	if app.Exists("id:dialogue-continue") {
@@ -355,20 +359,6 @@ func TestCaptureFullUIInspection(t *testing.T) {
 	postUI(func() { state.closeAllModals() })
 	waitFrames(5)
 
-	// 07 10-Man Raid Combat in Sunken Temple Arena with Giant Tide Siren Boss
-	if app.Exists("id:hud-enter-dungeon-pill") {
-		app.Press("id:hud-enter-dungeon-pill")
-		raidDeadline := time.Now().Add(8 * time.Second)
-		for time.Now().Before(raidDeadline) {
-			app.Advance(time.Second / 30)
-			if app.Exists("id:raid-10man-frames") {
-				break
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
-		waitFrames(15)
-		savePNG(app, "08_combat")
-	}
 }
 
 func TestCaptureWardrobeGPUAudit(t *testing.T) {

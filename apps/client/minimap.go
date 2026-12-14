@@ -737,17 +737,17 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 	weClip := radius + 10
 	weClipSq := weClip * weClip
 
-	// Clip everything inside bright Aeloria sea-and-island minimap bezel.
+	// Clip everything inside the compass bezel.
 	d.Save()
 	d.BeginPath().Arc(cx, cy, radius, 0, twoPiF, false).ClosePath()
-	seaBg := core.RGB(0x5faad4)
+	seaBg := aeDeepSea
 	if ms.zone == protocol.ZoneDungeon {
 		seaBg = core.RGB(0x162944)
 	}
 	d.SetFillColor(seaBg).Fill()
 	d.Clip()
 
-	// Bright lush meadow island / rune arena circle.
+	// District, overworld or dungeon geometry.
 	arenaR := sim.DefaultArenaRadius * scale
 	if idx := world.DistrictAt(pr.originX, pr.originZ); ms.zone == protocol.ZoneHub && idx >= 0 {
 		spot := world.FastTravelSpots[idx]
@@ -768,14 +768,16 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		}
 		drawDistrictPlan(d, spot, scale, toMap)
 	} else if ms.zone == protocol.ZoneHub {
-		// Sunlit meadow island landmass + sandy coastal rim (matching 07_world.png).
-		d.BeginPath().Arc(cx, cy-radius*0.14, radius*0.92, 0, twoPiF, false).ClosePath()
-		d.SetFillColor(core.RGB(0xe3d2a4)).Fill()
-		d.BeginPath().Arc(cx, cy-radius*0.16, radius*0.86, 0, twoPiF, false).ClosePath()
-		d.SetFillColor(core.RGB(0x8dc26b)).Fill()
-		// Sanctuary plaza path.
-		d.BeginPath().Arc(cx, cy, arenaR*0.65, 0, twoPiF, false).ClosePath()
-		d.SetFillColor(core.RGBA(0xf2e8cf, 0.72)).Fill()
+		// Use the same world-space projection as the markers. The plaza
+		// remains at the origin as the hero moves away from town.
+		land := [...]core.Color{core.RGB(0x335951), core.RGB(0x536980), core.RGB(0x805a42), core.RGB(0x235365)}
+		d.SetFillColor(land[world.BiomeAt(pr.originX, pr.originZ).ID]).FillRect(0, 0, w, h)
+		px, py := toMap(0, 0)
+		d.BeginPath().Arc(px, py, world.PlazaRadius*scale, 0, twoPiF, false).ClosePath()
+		d.SetFillColor(aePaper.Faded(.24)).Fill()
+		d.SetStrokeColor(aeBrass.Faded(.72)).SetLineWidth(1.4).Stroke()
+		d.BeginPath().Arc(px, py, world.TownSafeRadius*scale, 0, twoPiF, false).ClosePath()
+		d.SetStrokeColor(aeFoam.Faded(.4)).SetLineWidth(1).Stroke()
 	} else {
 		arenaFill := core.RGBA(0x4580a8, 0.78)
 		d.BeginPath().Arc(cx, cy, arenaR, 0, twoPiF, false).ClosePath()
@@ -852,7 +854,7 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 				if dx*dx+dy*dy > rClipSq {
 					continue
 				}
-				d.BeginPath().Arc(ax, ay, 3.6, 0, twoPiF, false).ClosePath()
+				d.BeginPath().Arc(ax, ay, 2.6, 0, twoPiF, false).ClosePath()
 				d.SetFillColor(core.RGB(0xef4444)).Fill()
 				d.SetStrokeColor(core.RGB(0xfef2f2)).SetLineWidth(0.9).Stroke()
 			}
@@ -947,7 +949,7 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 
 	// Outer golden bezel ring (#E8C77A) matching 07_world.png.
 	d.BeginPath().Arc(cx, cy, radius, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetStrokeColor(core.RGB(0xe8c77a)).SetLineWidth(2.8).Stroke()
+	d.SetStrokeColor(aeBrass).SetLineWidth(1.6).Stroke()
 }
 
 // drawTelegraphMarker draws a boss floor telegraph of radius r at (x, y): a translucent fill and ring in the palette's color, plus the kind's shape cue (telegraphShapes) so the kinds stay distinct without color.
