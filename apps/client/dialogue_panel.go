@@ -406,10 +406,10 @@ func (a *clientApp) dialogueOverlay() core.Node {
 						Width:        core.Pt(400),
 						Direction:    core.Row,
 						AlignItems:   core.AlignCenter,
-						Background:   aeCreamGlass,
+						Background:   aeInk.Faded(.94),
 						BorderWidth:  1,
 						BorderColor:  aeCreamFrame,
-						CornerRadius: 999,
+						CornerRadius: 5,
 						Padding:      core.Edges{Top: 5, Bottom: 5, Left: 10, Right: 20},
 						Gap:          12,
 					},
@@ -435,7 +435,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 								}
 								return st.choices[idx].Text
 							},
-							Style: core.Style{FlexGrow: 1, Color: aeNavy, FontSize: 14, FontWeight: core.FontWeightSemibold},
+							Style: core.Style{FlexGrow: 1, Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightSemibold},
 						},
 					},
 				}
@@ -480,7 +480,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 									Background:   aeHudDark,
 									BorderWidth:  1,
 									BorderColor:  aeHudGoldStrong,
-									CornerRadius: 999,
+									CornerRadius: 5,
 									Padding:      core.Symmetric(0, 16),
 								},
 								Children: []core.Node{
@@ -506,7 +506,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 										Background:     bg,
 										BorderWidth:    1,
 										BorderColor:    border,
-										CornerRadius:   999,
+										CornerRadius:   5,
 										Padding:        core.Symmetric(0, 16),
 										JustifyContent: core.JustifyCenter,
 									}
@@ -538,13 +538,13 @@ func (a *clientApp) dialogueOverlay() core.Node {
 						},
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{BorderWidth: 1, BorderColor: aeCreamFrame, CornerRadius: 12, Padding: core.All(14), Gap: 7},
+								Style: core.Style{Padding: core.All(12), Gap: 7},
 								Children: []core.Node{
 									core.View{
 										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 										Children: []core.Node{
 											core.View{
-												Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(3, 10)},
+												Style: core.Style{Background: aeGold, CornerRadius: 5, Padding: core.Symmetric(3, 10)},
 												Children: []core.Node{
 													core.Text{
 														ContentFunc: func() string {
@@ -581,7 +581,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 											_, _, title, _, _ := a.dialogueNPCCardInfo(node)
 											return title
 										},
-										Style: core.Style{Color: aeNavy, FontSize: 19, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeNavy, FontFamily: aeDisplayFace, FontSize: 19, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										ContentFunc: func() string {
@@ -652,7 +652,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 									}
 									return "晨曦港向导"
 								},
-								Style: core.Style{Color: aeGoldText, FontSize: 20, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeBrass, FontFamily: aeDisplayFace, FontSize: 22, FontWeight: core.FontWeightBold},
 							},
 							core.Text{
 								TestID: "dialogue-text",
@@ -693,7 +693,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 											Background:   aeGoldWash,
 											BorderWidth:  1,
 											BorderColor:  aeHudGoldStrong,
-											CornerRadius: 999,
+											CornerRadius: 5,
 											Padding:      core.Symmetric(5, 18),
 										},
 										Children: []core.Node{
@@ -781,7 +781,7 @@ func (a *clientApp) npcQuestListPanel() core.Node {
 											_ = a.session.SendCommand(cmd)
 										}
 									},
-									Style: core.Style{Background: aeGold, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+									Style: core.Style{Background: aeGold, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 5, Padding: core.Symmetric(4, 12)},
 									Children: []core.Node{
 										core.Text{
 											ContentFunc: func() string {

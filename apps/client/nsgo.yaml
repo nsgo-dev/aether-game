@@ -5,9 +5,9 @@ game: true
 icon:
   png: assets/Icon.png
 launch_screen:
-  background: "#88c5f7"
+  background: "#102737"
   dark:
-    background: "#162033"
+    background: "#102737"
 dev:
   target: native
   hot_reload: true

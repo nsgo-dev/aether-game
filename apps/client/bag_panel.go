@@ -832,35 +832,31 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 		}
 	}
 
-	gridRows := make([]core.Node, bagRows)
-	bankRows := make([]core.Node, bagRows)
-	for r := range bagRows {
-		cells := make([]core.Node, bagCols)
-		bcells := make([]core.Node, bagCols)
-		for c := range bagCols {
-			cells[c] = bagSlotCell(r*bagCols + c)
-			bcells[c] = bankSlotCell(r*bagCols + c)
-		}
-		gridRows[r] = core.View{
-			Style:    core.Style{Direction: core.Row, Gap: bagCellGap},
-			Children: cells,
-		}
-		bankRows[r] = core.View{
-			Style:    core.Style{Direction: core.Row, Gap: bagCellGap},
-			Children: bcells,
-		}
+	// Six columns fit even the 360 pt phone. Keep the protocol's slot indices
+	// unchanged when equipment moves below the inventory.
+	width := a.activeViewport().Width
+	narrow := width < bagWinWidth
+	cols, equipCols := bagCols, bagEquipCols
+	contentWidth, windowWidth := core.Points(bagContentW), core.Points(bagWinWidth)
+	if narrow {
+		cols, equipCols = 6, 6
+		windowWidth = width
+		contentWidth = windowWidth - (bagWinWidth - bagContentW)
 	}
-	equipRows := make([]core.Node, len(bagEquipLayout)/bagEquipCols)
-	for r := range equipRows {
-		cells := make([]core.Node, bagEquipCols)
-		for c := range bagEquipCols {
-			cells[c] = equipSlotCell(bagEquipLayout[r*bagEquipCols+c])
+	rows := func(count, columns int, cell func(int) core.Node) []core.Node {
+		result := make([]core.Node, 0, (count+columns-1)/columns)
+		for first := 0; first < count; first += columns {
+			var cells []core.Node
+			for i := first; i < min(first+columns, count); i++ {
+				cells = append(cells, cell(i))
+			}
+			result = append(result, core.View{Style: core.Style{Direction: core.Row, Gap: bagCellGap}, Children: cells})
 		}
-		equipRows[r] = core.View{
-			Style:    core.Style{Direction: core.Row, Gap: bagCellGap},
-			Children: cells,
-		}
+		return result
 	}
+	gridRows := rows(bagRows*bagCols, cols, bagSlotCell)
+	bankRows := rows(bagRows*bagCols, cols, bankSlotCell)
+	equipRows := rows(len(bagEquipLayout), equipCols, func(i int) core.Node { return equipSlotCell(bagEquipLayout[i]) })
 
 	buildRecipeRows := func() []core.Node {
 		recipes := a.bundle.Recipes.Recipes()
@@ -977,19 +973,19 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 		}
 	}
 
-	return a.fitPanelWindow(bagContentW, base.FloatingWindow{
+	return a.fitPanelWindow(contentWidth, base.FloatingWindow{
 		ID:            "bag",
 		TestID:        "bag-modal",
 		Stack:         a.winStack,
 		OnClose:       func() { a.bagOpen.Set(false) },
-		InitialOffset: a.dockRightOffset(bagWinWidth, 558, 24, 62),
-		DefaultSize:   core.Size{Width: bagWinWidth, Height: 558},
+		InitialOffset: a.dockRightOffset(windowWidth, 558, 24, 62),
+		DefaultSize:   core.Size{Width: windowWidth, Height: 558},
 		Style: core.Style{
-			Width:        core.Pt(bagWinWidth),
+			Width:        core.Pt(windowWidth),
 			Background:   aeCreamBg,
 			BorderWidth:  1.6,
-			BorderColor:  aeGoldBorder,
-			CornerRadius: 16,
+			BorderColor:  aeCreamFrame,
+			CornerRadius: 9,
 			Padding:      core.Edges{Top: 11, Bottom: 11, Left: 12, Right: 12},
 		},
 		Content: func(h base.FloatingWindowHandle) core.Node {
@@ -1005,7 +1001,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 							bg = aeNavy
 							border = aeGoldBorder
 						}
-						return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 999, Padding: core.Symmetric(3, 8)}
+						return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 5, Padding: core.Symmetric(3, 8)}
 					},
 					Children: []core.Node{
 						core.Text{
@@ -1030,7 +1026,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 						if a.bagTab.Get() == tabID {
 							bg = aeNavy
 						}
-						return core.Style{Background: bg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 9)}
+						return core.Style{Background: bg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 5, Padding: core.Symmetric(4, 9)}
 					},
 					Children: []core.Node{
 						core.Text{
@@ -1061,7 +1057,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 				return base.Button{
 					TestID:  testID,
 					OnPress: func(core.PressEvent) { onPress() },
-					Style:   core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 999, Padding: core.Symmetric(3, 8)},
+					Style:   core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 5, Padding: core.Symmetric(3, 8)},
 					Children: []core.Node{
 						core.Text{Content: label, Style: core.Style{Color: fg, FontSize: 10, FontWeight: core.FontWeightBold}},
 					},
@@ -1076,13 +1072,13 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 						TestID:        "bag-titlebar",
 						PanActivation: h.PanActivation,
 						OnPan:         h.OnPan,
-						Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Style:         core.Style{Background: aeInk, CornerRadius: 5, Padding: core.Symmetric(5, 8), Direction: core.Row, Wrap: core.Wrap, Gap: 5, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 						Children: []core.Node{
 							core.View{
 								PointerEvents: core.PointerEventsNone,
 								Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 								Children: []core.Node{
-									core.Icon{SVG: lucide.ShoppingBag(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldDarkText}},
+									core.Icon{SVG: lucide.ShoppingBag(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeBrass}},
 									core.Text{
 										ContentFunc: func() string {
 											switch a.bagTab.Get() {
@@ -1094,7 +1090,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 												return a.activeHeroName() + "的背包"
 											}
 										},
-										Style: core.Style{Color: aeNavy, FontSize: 14, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aePaper, FontFamily: aeDisplayFace, FontSize: 15, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										ContentFunc: func() string {
@@ -1103,7 +1099,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 											}
 											return fmt.Sprintf("%d/48", len(a.profileSig.Get().Bag))
 										},
-										Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+										Style: core.Style{Color: aeFoam, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
 									},
 								},
 							},
@@ -1123,7 +1119,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 											Background:   aeGold,
 											BorderWidth:  1,
 											BorderColor:  aeGoldBorder,
-											CornerRadius: 999,
+											CornerRadius: 5,
 											Padding:      core.Symmetric(3, 9),
 										},
 										Children: []core.Node{
@@ -1160,7 +1156,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 						When: func() bool { return a.bagTab.Get() == 0 },
 						Then: func(*core.Scope) core.Node {
 							return core.View{
-								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+								Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 								Children: []core.Node{
 									core.View{
 										Style: core.Style{Direction: core.Row, Gap: 4},
@@ -1198,7 +1194,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 						Then: func(*core.Scope) core.Node {
 							return core.View{
 								TestID: "bank-toolbar",
-								Style:  core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+								Style:  core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 								Children: []core.Node{
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
@@ -1242,26 +1238,18 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 						},
 					},
 
-					// Body: Bag 8x6 Grid (tab 0) | Warehouse 8x6 Grid (tab 2) | Shard Forge (tab 1)
+					// Inventory, warehouse and forge.
 					core.Show{
 						When: func() bool { return a.bagTab.Get() == 0 },
 						Then: func(*core.Scope) core.Node {
-							return core.View{
-								Style: core.Style{Direction: core.Row, Gap: bagEquipGap},
-								Children: []core.Node{
-									core.View{
-										TestID:   "bag-equip-column",
-										Style:    core.Style{Gap: bagCellGap},
-										Children: equipRows,
-									},
-									core.View{
-										TestID:   "bag-grid",
-										Ref:      &ux.gridRef,
-										Style:    core.Style{Gap: bagCellGap},
-										Children: gridRows,
-									},
-								},
+							equipment := core.View{TestID: "bag-equip-column", Style: core.Style{Gap: bagCellGap}, Children: equipRows}
+							grid := core.View{TestID: "bag-grid", Ref: &ux.gridRef, Style: core.Style{Gap: bagCellGap}, Children: gridRows}
+							if narrow {
+								return core.View{Style: core.Style{AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{grid,
+									core.Text{Content: "已装备", Style: core.Style{AlignSelf: core.AlignStart, Color: aeNavy, FontWeight: core.FontWeightBold, FontSize: 13}},
+									equipment}}
 							}
+							return core.View{Style: core.Style{Direction: core.Row, Gap: bagEquipGap}, Children: []core.Node{equipment, grid}}
 						},
 					},
 					core.Show{
@@ -1511,7 +1499,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 
 					// Bottom Footer: "隐藏包裹" toggle left | Gold/Silver/Copper + Shards right
 					core.View{
-						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Padding: core.Edges{Top: 2}},
+						Style: core.Style{Direction: core.Row, Wrap: core.Wrap, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Padding: core.Edges{Top: 2}},
 						Children: []core.Node{
 							base.Button{
 								TestID: "bag-toggle-pouches",

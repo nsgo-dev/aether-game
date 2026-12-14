@@ -578,7 +578,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		ColorAttachments: []gpu.ColorAttachment{{
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: core.RGB(0xC6D8EC),
+			ClearColor: aeDeepSea,
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			DepthLoadOp:  gpu.LoadClear,

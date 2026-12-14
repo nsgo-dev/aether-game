@@ -309,6 +309,7 @@ type toonRenderer struct {
 	charPipe   *toonchar.Renderer
 	skyPipe    *render3d.SkyboxPipeline
 	skyGroup   *gpu.BindGroup
+	studioSky  *gpu.BindGroup
 	skyGroups  [weatherCount]*gpu.BindGroup
 	shadowMap  *render3d.DirectionalShadowMap
 	trailPipe  *render3d.TrailRenderer
@@ -326,6 +327,7 @@ type toonRenderer struct {
 	vrmWardrobe        *vrmWardrobeGPUMeshes
 	vrmWardrobeMats    map[uint64]*vrmWardrobeMatSet
 	sceneMode          sceneViewMode
+	lobbyViewport      core.Size
 	landscape          *landscapeTextures // the downloaded terrain, building and foliage sheets on the GPU (landscape.go)
 	activePresetIdx    int
 	localEquipped      [protocol.EquipSlots]string
@@ -669,6 +671,18 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		skyGroups[wk] = bg
 	}
 	skyGroup := skyGroups[WeatherClear]
+	studio, err := studioCubemap()
+	if err != nil {
+		return err
+	}
+	studioTexture, err := render3d.UploadCubemap(cx, dev, studio, render3d.CubemapUpload{Label: "aether.studio", Retained: true})
+	if err != nil {
+		return fmt.Errorf("upload studio sky: %w", err)
+	}
+	r.studioSky, err = skyPipe.BindCubemap(cx, studioTexture)
+	if err != nil {
+		return fmt.Errorf("bind studio sky: %w", err)
+	}
 
 	cpuMeshes := make(map[*render3d.GPUMesh]render3d.Mesh, 128)
 	uploadMesh := func(label string, m render3d.Mesh) (*render3d.GPUMesh, error) {
@@ -1673,20 +1687,29 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			camYaw = -0.10
 			camPitch = 0.10
 		}
-	case sceneCharSelect:
-		// Hero standing on glowing rune pedestal slightly left of center.
-		focus = math3d.Vec3{X: heroPos.X + 0.68, Y: heroPos.Y + 0.98*heroScale, Z: heroPos.Z}
-		camDist = 3.55
-		camPitch = 0.08
-	case sceneCharCreate:
-		// Hero centered between left Faction/Race/Class panel & right Details panel.
+	case sceneCharSelect, sceneCharCreate:
+		focus = heroPos.Add(math3d.Vec3{Y: .98 * heroScale})
 		if camDist > 0 && camDist < 2.35 {
-			focus = math3d.Vec3{X: heroPos.X, Y: heroPos.Y + 1.44*heroScale, Z: heroPos.Z}
-			camPitch = 0.05
+			focus.Y = heroPos.Y + 1.44*heroScale
+			camPitch = .05
 		} else {
-			focus = math3d.Vec3{X: heroPos.X, Y: heroPos.Y + 0.98*heroScale, Z: heroPos.Z}
-			camDist = 3.55
-			camPitch = 0.08
+			camDist, camPitch = 3.55, .08
+		}
+		// Shift along camera right so rotating the hero keeps it in the
+		// uncovered part of the viewport at either zoom and any pixel scale.
+		vp := r.lobbyViewport
+		if vp.Width > 0 && vp.Height > 0 {
+			half := float32(math.Tan(cameraFOV / 2))
+			if vp.Width < lobbyStackWidth {
+				camDist *= 2.25
+				camPitch = .30
+				focus.Y -= camDist * half * .52
+			} else {
+				offset := camDist * half * float32(lobbySheetWidth/vp.Height)
+				sn, cs := math.Sincos(float64(camYaw))
+				focus.X += offset * float32(cs)
+				focus.Z -= offset * float32(sn)
+			}
 		}
 	case sceneMap:
 		// High aerial overview looking down across the sparkling sea and 7 floating islands.
@@ -1826,37 +1849,39 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		mode == sceneVistaLoading || mode == sceneCharSelect || mode == sceneCharCreate || mode == sceneMap
 
 	if snap.Zone == protocol.ZoneHub {
-		// Frustum + squared-distance culled 8x8 chunked four-biome continent terrain (640m x 640m).
-		const terrainMaxDistSq = float32(230.0 * 230.0)
-		for _, ch := range r.terrainChunks {
-			dx := ch.cx - focus.X
-			dz := ch.cz - focus.Z
-			if dx*dx+dz*dz > terrainMaxDistSq || !frustum.intersectsSphere(ch.cx, 30, ch.cz, 84.0) {
-				continue
-			}
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      ch.mesh,
-				Material:  r.matBiomeGround,
-				Transform: math3d.Mat4Identity(),
-				Normal:    math3d.Mat4Identity(),
-				HasNormal: true,
-				Blend:     toonchar.EnvOpaque,
-			})
-		}
-		if focus.X*focus.X+focus.Z*focus.Z < 175.0*175.0 {
-			if frustum.intersectsSphere(0, 0, 0, 16.0) {
+		if mode != sceneCharCreate && mode != sceneCharSelect {
+			// Frustum + squared-distance culled 8x8 chunked four-biome continent terrain (640m x 640m).
+			const terrainMaxDistSq = float32(230.0 * 230.0)
+			for _, ch := range r.terrainChunks {
+				dx := ch.cx - focus.X
+				dz := ch.cz - focus.Z
+				if dx*dx+dz*dz > terrainMaxDistSq || !frustum.intersectsSphere(ch.cx, 30, ch.cz, 84.0) {
+					continue
+				}
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.discMesh,
-					Material:  plazaMat,
-					Transform: math3d.Translate(math3d.Vec3{Y: 0.022}).Mul(math3d.Scale(math3d.Vec3{X: plazaRadius, Y: 1, Z: plazaRadius})),
+					Mesh:      ch.mesh,
+					Material:  r.matBiomeGround,
+					Transform: math3d.Mat4Identity(),
 					Normal:    math3d.Mat4Identity(),
 					HasNormal: true,
-					Blend:     toonchar.EnvAlpha,
+					Blend:     toonchar.EnvOpaque,
 				})
 			}
-		}
-		r.envDraws = appendWaterDraws(r.envDraws, world.WaterBodies, focus.X, focus.Z, frustum.intersectsSphere, r.discMesh, r.matWater)
+			if focus.X*focus.X+focus.Z*focus.Z < 175.0*175.0 {
+				if frustum.intersectsSphere(0, 0, 0, 16.0) {
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.discMesh,
+						Material:  plazaMat,
+						Transform: math3d.Translate(math3d.Vec3{Y: 0.022}).Mul(math3d.Scale(math3d.Vec3{X: plazaRadius, Y: 1, Z: plazaRadius})),
+						Normal:    math3d.Mat4Identity(),
+						HasNormal: true,
+						Blend:     toonchar.EnvAlpha,
+					})
+				}
+			}
+			r.envDraws = appendWaterDraws(r.envDraws, world.WaterBodies, focus.X, focus.Z, frustum.intersectsSphere, r.discMesh, r.matWater)
 
+		}
 		// Precomputed static Hub architecture (skipped during clean Aeloria vista/showcase modes).
 		if !isCleanVista {
 			emitStaticProps(r.hubStaticProps, nil)
@@ -3115,6 +3140,9 @@ func (r *toonRenderer) encodeScene(frame *gpu.Frame, sf sceneFrame) error {
 	activeSkyGroup := r.skyGroup
 	if int(wb.activeSkyKind) < len(r.skyGroups) && r.skyGroups[wb.activeSkyKind] != nil {
 		activeSkyGroup = r.skyGroups[wb.activeSkyKind]
+	}
+	if r.sceneMode == sceneCharCreate || r.sceneMode == sceneCharSelect {
+		activeSkyGroup = r.studioSky
 	}
 	r.skyPipe.Draw(pass, activeSkyGroup)
 	// 4. Translucent alpha pass: soft contact shadows, feathered stone plaza, shimmering water, Domain portal veils, translucent telegraphs.

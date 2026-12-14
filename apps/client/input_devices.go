@@ -122,8 +122,8 @@ func aetherTouchLayout() input.TouchLayout {
 			btn("potion", "use_hp", "药", "生命药水", 188, 20, 48),
 			btn("target", "target", "选", "切换目标", 188, 84, 48),
 			btn("mana", "use_mp", "蓝", "法力药水", 244, 20, 48),
-			left("chat", "chat", "聊", "聊天", 20, -100, 48),
-			left("menu", "cancel", "菜", "游戏菜单", 76, -100, 48),
+			left("chat", "chat", "聊", "聊天", 20, -72, 48),
+			left("menu", "cancel", "菜", "游戏菜单", 76, -72, 48),
 		},
 	}
 }
@@ -201,7 +201,7 @@ func (a *clientApp) syncTouchOrientation() {
 
 // touchControlsActive reports whether the on-screen controls take touches: only in the world view with no window, map, dialogue or chat over it.
 func (a *clientApp) touchControlsActive() bool {
-	if a.touch == nil || a.inLobby.Get() || a.chatOpen.Get() || a.worldMapOpen.Get() || a.anyModalOpen() {
+	if a.touch == nil || a.inLobby.Get() || a.hudDrawer.Get() || a.chatOpen.Get() || a.worldMapOpen.Get() || a.anyModalOpen() {
 		return false
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {

@@ -383,7 +383,6 @@ type clientApp struct {
 	weatherMenuOpen *core.Signal[bool]
 
 	entryStage        *core.Signal[int]
-	loginMode         *core.Signal[int]
 	loginAccount      *core.Signal[string]
 	loginPass         *core.Signal[string]
 	selectedRegionIdx *core.Signal[int]
@@ -429,6 +428,7 @@ type clientApp struct {
 	dlgAutoPlay *core.Signal[bool]
 	dlgAutoLast time.Time
 
+	hudDrawer    *core.Signal[bool]
 	chatOpen     *core.Signal[bool]
 	chatDraft    *core.Signal[string]
 	chatTab      *core.Signal[int]    // 0=综合, 1=小队, 2=战斗
@@ -756,7 +756,6 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		weatherClockSig:   core.NewSignal(cx, "14:32"),
 		weatherMenuOpen:   core.NewSignal(cx, false),
 		entryStage:        core.NewSignal(cx, entryChars),
-		loginMode:         core.NewSignal(cx, 0),
 		loginAccount:      core.NewSignal(cx, ""),
 		loginPass:         core.NewSignal(cx, ""),
 		selectedRegionIdx: core.NewSignal(cx, 0),
@@ -776,6 +775,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		dlgState:          core.NewSignal(cx, &dialogueViewState{}),
 		dlgAutoPlay:       core.NewSignal(cx, false),
 		chatOpen:          core.NewSignal(cx, false),
+		hudDrawer:         core.NewSignal(cx, false),
 		chatDraft:         core.NewSignal(cx, ""),
 		chatTab:           core.NewSignal(cx, 0),
 		hoveredSkill:      core.NewSignal(cx, -1),
@@ -954,6 +954,7 @@ func (a *clientApp) appendLocalSystemChat(text string) {
 }
 
 func (a *clientApp) closeAllModals() {
+	a.hudDrawer.Set(false)
 	a.bagOpen.Set(false)
 	a.charOpen.Set(false)
 	a.questOpen.Set(false)
@@ -1002,6 +1003,10 @@ func (a *clientApp) handleCancel(openSettings bool) {
 
 // dismissTopPanel closes the topmost panel or prompt: the inspect sheet, an NPC dialogue, the highest floating window, any other open modal (the world map), then the party loot roll window; it reports whether something closed.
 func (a *clientApp) dismissTopPanel() bool {
+	if a.hudDrawer.Get() {
+		a.hudDrawer.Set(false)
+		return true
+	}
 	if a.inspectSig.Get() != nil {
 		a.inspectSig.Set(nil)
 		return true
@@ -1161,6 +1166,10 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 			a.rebindAction(capAct, k)
 			return true
 		}
+	}
+	if a.inLobby.Get() && a.entryStage.Get() == entryLauncher && !ev.Modifiers.Platform && (ev.Key == "Enter" || ev.Code == "Enter") {
+		a.entryStage.Set(entryLogin)
+		return true
 	}
 	if a.inLobby.Get() || a.chatOpen.Get() || ev.Modifiers.Platform {
 		return false
@@ -3511,23 +3520,18 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 								}
 							}
 							a.lastWorldFrameAt = now
+							a.renderer.lobbyViewport = a.activeViewport()
 							a.renderer.activePresetIdx = int(a.lobbyClass.Get() % uint8(len(aeloriaClasses)))
 							if a.inLobby.Get() {
-								switch a.entryStage.Get() {
-								case entryLauncher:
-									a.renderer.sceneMode = sceneVistaLauncher
-								case entryLogin:
-									a.renderer.sceneMode = sceneVistaLogin
-								case entryServers:
-									a.renderer.sceneMode = sceneVistaServers
-								case entryLoading:
-									a.renderer.sceneMode = sceneVistaLoading
-								default:
-									if a.lobbyCreating.Get() {
-										a.renderer.sceneMode = sceneCharCreate
-									} else {
-										a.renderer.sceneMode = sceneCharSelect
-									}
+								// Painted entry screens cover the scene. Keep the device and
+								// uploaded models ready, but skip the hidden world passes.
+								if a.entryStage.Get() != entryChars {
+									return
+								}
+								if a.lobbyCreating.Get() {
+									a.renderer.sceneMode = sceneCharCreate
+								} else {
+									a.renderer.sceneMode = sceneCharSelect
 								}
 								if !a.lobbyCreating.Get() && a.hasLobbyEquipped {
 									a.renderer.localEquipped = a.lobbyEquipped
@@ -3658,6 +3662,23 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						},
 						Draw: func(d *core.Drawing, _ core.Size) { a.drawTouchControls(d) },
 					}
+				},
+			},
+			// Separate floating windows from the live world without stealing dock input.
+			core.Show{
+				When: func() bool {
+					if a.inLobby.Get() || a.worldMapOpen.Get() {
+						return false
+					}
+					if st := a.dlgState.Get(); st != nil && st.open {
+						return false
+					}
+					return a.anyModalOpen()
+				},
+				Then: func(*core.Scope) core.Node {
+					s := aeFill()
+					s.Background = aeInk.Faded(.58)
+					return core.View{TestID: "window-scrim", PointerEvents: core.PointerEventsNone, Style: s}
 				},
 			},
 			// Invisible top-edge drag handle when the system titlebar is hidden (allows dragging windowed mode without showing a chrome bar).

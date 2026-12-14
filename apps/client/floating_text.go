@@ -34,6 +34,39 @@ type worldPlate struct {
 	hpFrac   float32 // < 0 means no HP bar
 	targeted bool
 	isBoss   bool
+	passive  bool // nearby patrol with no active combat or target
+}
+
+// Keep the selected target anchored. Nearby labels may rise by two lines
+// before yielding, so a crowd cannot cover the selected health bar.
+type plateLayout struct {
+	positions [48][2]float32
+	n         int
+}
+
+func (l *plateLayout) place(x, y float32, movable bool) (float32, bool) {
+	for i := 0; i < 3 && y >= 44; i++ {
+		free := true
+		for _, pos := range l.positions[:l.n] {
+			dx, dy := x-pos[0], y-pos[1]
+			if dx > -132 && dx < 132 && dy > -38 && dy < 38 {
+				free = false
+				break
+			}
+		}
+		if free {
+			if l.n < len(l.positions) {
+				l.positions[l.n] = [2]float32{x, y}
+				l.n++
+			}
+			return y, true
+		}
+		if !movable {
+			break
+		}
+		y -= 38
+	}
+	return 0, false
 }
 
 type floatingFrame struct {
@@ -394,9 +427,12 @@ func buildWorldPlatesInto(dst []worldPlate, snap protocol.Snapshot, localPeer ne
 
 	// Wild monsters & dungeon adds overhead nameplates + HP bars + Elemental aura tag.
 	for _, add := range snap.Adds {
+		passive := snap.Zone == protocol.ZoneHub && add.AIState == protocol.MobAIPatrol && add.Kind != 4 && add.HP == add.MaxHP && add.EntityID != localTarget
 		if snap.Zone == protocol.ZoneHub {
 			dx, dz := add.X-px, add.Z-pz
-			if dx*dx+dz*dz > 68*68 {
+			// The radar already locates distant patrols. Keep targets, wounded enemies
+			// and threats in view even beyond the short exploration label range.
+			if dist2 := dx*dx + dz*dz; dist2 > 68*68 || (passive && (dist2 > 12*12 || px*px+pz*pz < world.TownSafeRadius*world.TownSafeRadius)) {
 				continue
 			}
 		}
@@ -451,7 +487,7 @@ func buildWorldPlatesInto(dst []worldPlate, snap protocol.Snapshot, localPeer ne
 			color:    plateColor,
 			hpFrac:   frac,
 			targeted: add.EntityID == localTarget,
-			isBoss:   add.Kind == 4,
+			isBoss:   add.Kind == 4, passive: passive,
 		})
 	}
 
@@ -764,76 +800,100 @@ func (a *clientApp) floatingTextLayer() core.Node {
 			hpFont := core.Font{Size: 9, Weight: core.FontWeightBold}
 			badgeFont := core.Font{Size: 12, Weight: core.FontWeightBold}
 			if a.setShowPlates == nil || a.setShowPlates.Get() {
-				for _, pl := range ff.plates {
-					sx, sy, ok := projectToScreen(ff.viewProj, pl.x, pl.y, pl.z, w, h)
-					if !ok || sy < 44 || sy > h-84 {
-						continue
-					}
-					label := pl.title
-					if pl.badge != "" && pl.hpFrac >= 0 {
-						label = label + " " + pl.badge
-					}
-					if pl.targeted {
-						label = "◆ " + label + " ◆"
-					}
-					if pl.hpFrac >= 0 {
-						barW := float32(94)
-						barH := float32(8)
-						if pl.isBoss {
-							barW = 128
-							barH = 10
-						}
-						padX := float32(8)
-						cardW := barW + padX*2
-						cardH := float32(31)
-						if pl.isBoss {
-							cardH = 35
-						}
-						cx := sx - cardW*0.5
-						cy := sy - 10
+				// Allocate space to the target and combatants before ambient labels.
+				var layout plateLayout
+				for priority := 0; priority < 3; priority++ {
+					for _, pl := range ff.plates {
+						rank := 1
 						if pl.targeted {
-							d.SetFillColor(core.RGB(0xfacc15)).FillRect(cx-1.5, cy-1.5, cardW+3, cardH+3)
+							rank = 0
+						} else if pl.passive || pl.hpFrac < 0 {
+							rank = 2
 						}
-						d.SetFillColor(core.RGBA(0x020617, 0.82)).FillRect(cx, cy, cardW, cardH)
-						estW := float32(utf8.RuneCountInString(label)) * 7.2
+						if rank != priority {
+							continue
+						}
+						sx, sy, ok := projectToScreen(ff.viewProj, pl.x, pl.y, pl.z, w, h)
+						if !ok || sy < 44 || sy > h-84 || (pl.passive && (sy < 120 || sx < 60 || sx > w-60)) {
+							continue
+						}
+						sy, ok = layout.place(sx, sy, rank == 1)
+						if !ok {
+							continue
+						}
+						label := pl.title
+						if pl.badge != "" && pl.hpFrac >= 0 {
+							label = label + " " + pl.badge
+						}
+						if pl.targeted {
+							label = "◆ " + label + " ◆"
+						}
+						if pl.hpFrac >= 0 {
+							if pl.passive {
+								x := sx - float32(utf8.RuneCountInString(label))*4
+								d.SetFillColor(aeInk).FillText(label, x+1, sy+1, nameFont)
+								d.SetFillColor(aeIvory).FillText(label, x, sy, nameFont)
+								d.SetFillColor(pl.color).FillRect(sx-28, sy+15, 56, 2)
+								continue
+							}
+							barW := float32(94)
+							barH := float32(8)
+							if pl.isBoss {
+								barW = 128
+								barH = 10
+							}
+							padX := float32(8)
+							cardW := barW + padX*2
+							cardH := float32(31)
+							if pl.isBoss {
+								cardH = 35
+							}
+							cx := sx - cardW*0.5
+							cy := sy - 10
+							if pl.targeted {
+								d.SetFillColor(aeBrass).FillRect(cx-1.5, cy-1.5, cardW+3, cardH+3)
+							}
+							d.SetFillColor(aeHudDark).FillRect(cx, cy, cardW, cardH)
+							estW := float32(utf8.RuneCountInString(label)) * 7.2
+							tx := sx - estW*0.5
+							titleCol := core.RGB(0xf8fafc)
+							if pl.targeted {
+								titleCol = core.RGB(0xfef08a)
+							}
+							d.SetFillColor(titleCol).FillText(label, tx, cy+2, nameFont)
+
+							bx := sx - barW*0.5
+							by := cy + 17
+							if pl.isBoss {
+								by = cy + 19
+							}
+							d.SetFillColor(core.RGBA(0x1e293b, 0.96)).FillRect(bx, by, barW, barH)
+							fillW := barW * clamp01F(pl.hpFrac)
+							if fillW > 0 {
+								d.SetFillColor(pl.color).FillRect(bx, by, fillW, barH)
+							}
+							if pl.hpText != "" {
+								hpEst := float32(len(pl.hpText)) * 5.2
+								d.SetFillColor(core.RGBA(0x020617, 0.9)).FillText(pl.hpText, sx-hpEst*0.5+0.8, by-0.2, hpFont)
+								d.SetFillColor(core.RGB(0xffffff)).FillText(pl.hpText, sx-hpEst*0.5, by-1.0, hpFont)
+							}
+							continue
+						}
+
+						// Non-combat world nameplate (NPCs, Dungeon Portals).
+						estW := float32(utf8.RuneCountInString(label)) * 9.0
 						tx := sx - estW*0.5
-						titleCol := core.RGB(0xf8fafc)
-						if pl.targeted {
-							titleCol = core.RGB(0xfef08a)
+						if pl.badge != "" {
+							bx := sx - float32(utf8.RuneCountInString(pl.badge))*5.5
+							d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(pl.badge, bx+1, sy-17, badgeFont)
+							d.SetFillColor(pl.color).FillText(pl.badge, bx, sy-18, badgeFont)
 						}
-						d.SetFillColor(titleCol).FillText(label, tx, cy+2, nameFont)
-
-						bx := sx - barW*0.5
-						by := cy + 17
-						if pl.isBoss {
-							by = cy + 19
-						}
-						d.SetFillColor(core.RGBA(0x1e293b, 0.96)).FillRect(bx, by, barW, barH)
-						fillW := barW * clamp01F(pl.hpFrac)
-						if fillW > 0 {
-							d.SetFillColor(pl.color).FillRect(bx, by, fillW, barH)
-						}
-						if pl.hpText != "" {
-							hpEst := float32(len(pl.hpText)) * 5.2
-							d.SetFillColor(core.RGBA(0x020617, 0.9)).FillText(pl.hpText, sx-hpEst*0.5+0.8, by-0.2, hpFont)
-							d.SetFillColor(core.RGB(0xffffff)).FillText(pl.hpText, sx-hpEst*0.5, by-1.0, hpFont)
-						}
-						continue
+						d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, tx+1, sy+1, nameFont)
+						d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, tx, sy, nameFont)
 					}
-
-					// Non-combat world nameplate (NPCs, Dungeon Portals).
-					estW := float32(utf8.RuneCountInString(label)) * 9.0
-					tx := sx - estW*0.5
-					if pl.badge != "" {
-						bx := sx - float32(utf8.RuneCountInString(pl.badge))*5.5
-						d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(pl.badge, bx+1, sy-17, badgeFont)
-						d.SetFillColor(pl.color).FillText(pl.badge, bx, sy-18, badgeFont)
-					}
-					d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, tx+1, sy+1, nameFont)
-					d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, tx, sy, nameFont)
 				}
-			}
 
+			}
 			// 2. 3D-projected floating combat numbers, crits, and elemental reactions.
 			if a.setShowDmg == nil || a.setShowDmg.Get() {
 				textScale := a.a11yParams().CombatTextScale

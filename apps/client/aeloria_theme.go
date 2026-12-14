@@ -7,51 +7,51 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// Exact visual tokens from the user's Aeloria v3 design mockup.
+// Porcelain surfaces, deep water headers and sea-glass selection states.
 var (
-	aeCreamBg       = core.RGB(0xefe8da)
-	aeCreamCard     = core.RGB(0xfffdf8)
-	aeCreamAlt      = core.RGB(0xe6ddcb)
-	aeCreamPillBg   = core.RGB(0xe2d8c4)
-	aeCreamSelBg    = core.RGB(0xf8e9c4)
-	aeCreamBorder   = core.RGB(0xe0d3b6)
-	aeCreamInputBdr = core.RGB(0xd8cbae)
-	aeCreamFrame    = core.RGB(0xd6c192)
-	aeGold          = core.RGB(0xf2c14e)
-	aeGoldText      = core.RGB(0xf3d48a)
-	aeGoldBorder    = core.RGB(0xc9a24b)
-	aeGoldDarkText  = core.RGB(0x7a5414)
-	aeGoldBtnText   = core.RGB(0x3a2a0c)
-	aeNavy          = core.RGB(0x3b4255)
-	aeNavyDark      = core.RGB(0x2a3150)
-	aeNavyIvory     = core.RGB(0xfff1c9)
-	aeTextMutedOnCr = core.RGB(0x5c6378)
-	aeTextSubOnCr   = core.RGB(0x6b7186)
-	aeHudDark       = core.RGBA(0x0e152c, 0.84)
-	aeHudDarkLite   = core.RGBA(0x0e152c, 0.66)
-	aeHudGoldBorder = core.RGBA(0xf3d48a, 0.38)
-	aeHudGoldStrong = core.RGBA(0xf3d48a, 0.55)
-	aeIvory         = core.RGB(0xfff6e3)
-	aeSoft          = core.RGB(0xdce3f2)
-	aeMuted         = core.RGB(0xaeb9d3)
-	aeViolet        = core.RGB(0xc3a2f7)
-	aeGreen         = core.RGB(0x5bd18b)
-	aeBlue          = core.RGB(0x5fb8f0)
+	aeCreamBg       = core.RGB(0xecf2ef)
+	aeCreamCard     = core.RGB(0xfffffb)
+	aeCreamAlt      = core.RGB(0xdee9e6)
+	aeCreamPillBg   = core.RGB(0xd5e4df)
+	aeCreamSelBg    = core.RGB(0xc9eee5)
+	aeCreamBorder   = core.RGB(0xc7d8d5)
+	aeCreamInputBdr = core.RGB(0xa3bfba)
+	aeCreamFrame    = core.RGB(0x86aaa6)
+	aeGold          = core.RGB(0xf0c782)
+	aeGoldText      = core.RGB(0xf8d998)
+	aeGoldBorder    = core.RGB(0xb48a50)
+	aeGoldDarkText  = core.RGB(0x785016)
+	aeGoldBtnText   = core.RGB(0x342810)
+	aeNavy          = core.RGB(0x173d47)
+	aeNavyDark      = core.RGB(0x102d3c)
+	aeNavyIvory     = core.RGB(0xe2f9f3)
+	aeTextMutedOnCr = core.RGB(0x455e67)
+	aeTextSubOnCr   = core.RGB(0x506971)
+	aeHudDark       = core.RGBA(0x071e2b, 0.89)
+	aeHudDarkLite   = core.RGBA(0x071e2b, 0.66)
+	aeHudGoldBorder = core.RGBA(0xa2d5d3, 0.38)
+	aeHudGoldStrong = core.RGBA(0xa2d5d3, 0.55)
+	aeIvory         = core.RGB(0xf4f7ef)
+	aeSoft          = core.RGB(0xdce9ed)
+	aeMuted         = core.RGB(0xa6c6cb)
+	aeViolet        = core.RGB(0xb0b7ec)
+	aeGreen         = core.RGB(0x53ceb2)
+	aeBlue          = core.RGB(0x64bfea)
 	aeRed           = core.RGB(0xd9534f)
 	aeCoral         = core.RGB(0xff9b96)
 	aeWhite         = core.RGB(0xffffff)
-	aeToggleOff     = core.RGB(0xcfc6b2)
-	aeScrim         = core.RGBA(0x0e152c, 0.72)
+	aeToggleOff     = core.RGB(0xafc1c0)
+	aeScrim         = core.RGBA(0x071e2b, 0.72)
 	aeErrorText     = core.RGB(0xb4232a)
 	aeSuccessText   = core.RGB(0x15803d)
 	aeOnline        = core.RGB(0x2f9e5b)
 	aeOffline       = core.RGB(0x9aa0b2)
-	aeDotIdle       = core.RGB(0xd8cbb0)
-	aeCreamGlass    = core.RGBA(0xefe8da, 0.96)
-	aeChoiceSel     = core.RGBA(0x1e40af, 0.90)
-	aeDialogBg      = core.RGBA(0x0b1230, 0.84)
-	aeHudGoldFaint  = core.RGBA(0xf3d48a, 0.22)
-	aeGoldWash      = core.RGBA(0xf2c14e, 0.16)
+	aeDotIdle       = core.RGB(0x9dbdb9)
+	aeCreamGlass    = core.RGBA(0xecf2ef, 0.96)
+	aeChoiceSel     = core.RGBA(0x176a72, 0.90)
+	aeDialogBg      = core.RGBA(0x071e2b, 0.89)
+	aeHudGoldFaint  = core.RGBA(0xa2d5d3, 0.22)
+	aeGoldWash      = core.RGBA(0xf0c782, 0.16)
 )
 
 // The shared color scale every panel, tab and HUD file draws from: panels name a token (optionally faded with Color.Faded for a translucent wash) and never write a hex literal, which TestPanelFilesTakeColorsFromTheTheme enforces. Hue scales run from 50 (palest wash) to 950 (deepest ink).
@@ -178,7 +178,7 @@ var (
 	aeHudInk        = core.RGB(0x0e152c)
 	aeMidnight      = core.RGB(0x162040)
 	aeDuskPlum      = core.RGB(0x1e1b2e)
-	aeDeepSea       = core.RGB(0x1e3a5f)
+	aeDeepSea       = core.RGB(0x102737)
 	aeTideBlue      = core.RGB(0x1f5a86)
 	aeTwilight      = core.RGB(0x352b52)
 	aeTwilightDeep  = core.RGB(0x3a2a5c)
@@ -278,12 +278,12 @@ func (a *clientApp) creamPanelWindowFunc(
 			StyleFunc: func() core.Style {
 				bg := aeBlack.Faded(0)
 				if spec.active() {
-					bg = aeNavy
+					bg = aeFoam
 				}
 				return core.Style{
 					Background:   bg,
-					CornerRadius: 999,
-					Padding:      core.Symmetric(6, 15),
+					CornerRadius: 5,
+					Padding:      core.Symmetric(7, 12),
 				}
 			},
 			Children: []core.Node{
@@ -296,10 +296,10 @@ func (a *clientApp) creamPanelWindowFunc(
 						return spec.label
 					},
 					StyleFunc: func() core.Style {
-						col := aeTextMutedOnCr
+						col := aeSoft
 						wt := core.FontWeightMedium
 						if spec.active() {
-							col = aeNavyIvory
+							col = aeInk
 							wt = core.FontWeightBold
 						}
 						return core.Style{Color: col, FontSize: 12.5, FontWeight: wt}
@@ -324,9 +324,8 @@ func (a *clientApp) creamPanelWindowFunc(
 			Width:        core.Pt(w),
 			Background:   aeCreamBg,
 			BorderWidth:  1.2,
-			BorderColor:  aeGoldBorder.Faded(0.65),
-			CornerRadius: 18,
-			Padding:      core.All(8),
+			BorderColor:  aeCreamFrame,
+			CornerRadius: 10, Overflow: core.Hidden,
 		}),
 		Content: func(handle base.FloatingWindowHandle) core.Node {
 			headerRight := make([]core.Node, 0, 2)
@@ -336,8 +335,8 @@ func (a *clientApp) creamPanelWindowFunc(
 						Direction:    core.Row,
 						Wrap:         core.Wrap,
 						FlexShrink:   core.Shrink(1),
-						Background:   aeCreamPillBg,
-						CornerRadius: 999,
+						Background:   aeInk.Faded(.38),
+						CornerRadius: 5,
 						Padding:      core.All(3),
 						Gap:          4,
 					},
@@ -351,8 +350,8 @@ func (a *clientApp) creamPanelWindowFunc(
 				Style: core.Style{
 					Width:          core.Pt(34),
 					Height:         core.Pt(34),
-					CornerRadius:   17,
-					Background:     aeNavy,
+					CornerRadius:   5,
+					Background:     aeFoam.Faded(.14),
 					JustifyContent: core.JustifyCenter,
 					AlignItems:     core.AlignCenter,
 				},
@@ -362,30 +361,23 @@ func (a *clientApp) creamPanelWindowFunc(
 			})
 
 			return core.View{
-				Ref: scope,
-				// Inner .frame gold line (inset 8px from cream outer shell)
-				Style: core.Style{
-					BorderWidth:  1,
-					BorderColor:  aeCreamFrame,
-					CornerRadius: 12,
-					Padding:      core.Symmetric(16, 20),
-					Gap:          12,
-				},
+				Ref:   scope,
+				Style: core.Style{Padding: core.Edges{Bottom: 18}, Gap: 16},
 				Children: []core.Node{
 					core.View{
 						TestID:        titlebarID,
 						PanActivation: handle.PanActivation,
 						OnPan:         handle.OnPan,
-						Style:         core.Style{Direction: core.Row, Wrap: core.Wrap, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 12},
+						Style:         core.Style{Direction: core.Row, Wrap: core.Wrap, Background: aeInk, Gradients: []core.Gradient{core.LinearGradient(90, aeInk, aeDeepSea)}, Padding: core.Symmetric(14, 20), JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 12},
 						Children: []core.Node{
 							core.View{
 								PointerEvents: core.PointerEventsNone,
 								Style:         core.Style{Gap: 2, FlexShrink: core.Shrink(1)},
 								Children: []core.Node{
-									core.Text{TestID: titlebarID + "-title", ContentFunc: titleFunc, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
+									core.Text{TestID: titlebarID + "-title", ContentFunc: titleFunc, Style: core.Style{Color: aePaper, FontFamily: aeDisplayFace, LetterSpacing: 1, FontSize: 21, FontWeight: core.FontWeightBold}},
 									core.Text{
 										ContentFunc: subFunc,
-										Style:       core.Style{Color: aeTextSubOnCr, FontSize: 11.5},
+										Style:       core.Style{Color: aeFoam, FontSize: 11.5},
 									},
 								},
 							},
@@ -395,15 +387,15 @@ func (a *clientApp) creamPanelWindowFunc(
 							},
 						},
 					},
-					panelScrollBody(w-creamPanelChrome, body),
+					core.View{Style: core.Style{Padding: core.Symmetric(0, panelInset), FlexShrink: core.Shrink(1)}, Children: []core.Node{panelScrollBody(w-creamPanelChrome, body)}},
 				},
 			}
 		},
 	}
 }
 
-// creamPanelChrome is the horizontal space the cream panel's borders and paddings take from its width: the outer shell (1.2 border, 8 padding) and the gold inner frame (1 border, 20 padding) on both sides.
-const creamPanelChrome core.Points = 2 * (1.2 + 8 + 1 + 20)
+const panelInset core.Points = 24
+const creamPanelChrome core.Points = 2 * (1.2 + panelInset)
 
 // panelFitStyle caps a floating panel's frame at its viewport, so a panel designed for a desktop window never runs off a phone screen (360x640 dp); content that no longer fits scrolls inside panelScrollBody instead of being clipped.
 func panelFitStyle(s core.Style) core.Style {
@@ -445,7 +437,7 @@ func creamCardStyle(pad core.Edges, gap core.Points) core.Style {
 		Background:   aeCreamCard,
 		BorderWidth:  1,
 		BorderColor:  aeCreamBorder,
-		CornerRadius: 12,
+		CornerRadius: 6,
 		Padding:      pad,
 		Gap:          gap,
 	}
@@ -459,7 +451,7 @@ func navyPillBtn(testID, label string, onPress func()) core.Node {
 			Background:   aeNavy,
 			BorderWidth:  1,
 			BorderColor:  aeGold.Faded(0.45),
-			CornerRadius: 999,
+			CornerRadius: 6,
 			Padding:      core.Symmetric(8, 18),
 			AlignItems:   core.AlignCenter,
 		},
@@ -475,7 +467,7 @@ func goldPillBtn(testID, label string, onPress func()) core.Node {
 		OnPress: func(core.PressEvent) { onPress() },
 		Style: core.Style{
 			Background:   aeGold,
-			CornerRadius: 999,
+			CornerRadius: 6,
 			Padding:      core.Symmetric(9, 20),
 			AlignItems:   core.AlignCenter,
 		},
@@ -493,7 +485,7 @@ func creamLinePillBtn(testID, label string, onPress func()) core.Node {
 			Background:   aeCreamCard,
 			BorderWidth:  1,
 			BorderColor:  aeCreamLine,
-			CornerRadius: 999,
+			CornerRadius: 6,
 			Padding:      core.Symmetric(8, 16),
 			AlignItems:   core.AlignCenter,
 		},
@@ -548,4 +540,54 @@ func creamPillBadge(txt string, bg, fg core.Color) core.Node {
 
 func fmtGoldText(gold int) string {
 	return fmt.Sprintf("%d 金", gold)
+}
+
+// The dawn painting, the map and the in-world compass share this palette.
+var (
+	aeInk   = core.RGB(0x09202e)
+	aeFoam  = core.RGB(0xbbede5)
+	aeBrass = core.RGB(0xf8d998)
+	aePaper = core.RGB(0xfff6dc)
+)
+
+const aeDisplayFace = "Songti SC, STSong, SimSun, Georgia, serif"
+
+func aeGlyph(svg *core.SVG, size core.Points, c core.Color) core.Node {
+	return core.Icon{SVG: svg, Style: core.Style{Width: core.Pt(size), Height: core.Pt(size), Color: c}}
+}
+
+func aeFill() core.Style {
+	return core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0)}
+}
+
+func aeShade(angle float32, stops ...core.Color) core.Node {
+	s := aeFill()
+	s.Gradients = []core.Gradient{core.LinearGradient(angle, stops...)}
+	return core.View{Style: s, PointerEvents: core.PointerEventsNone}
+}
+
+func aeKicker(label string) core.Node {
+	return core.Text{Content: label, Style: core.Style{FontSize: 11, LetterSpacing: 3, FontWeight: core.FontWeightSemibold, Color: aeBrass}}
+}
+
+func aeDisplay(label string, size core.Points) core.Node {
+	return core.Text{Content: label, Style: core.Style{FontFamily: aeDisplayFace, FontSize: size, FontWeight: core.FontWeightBold, Color: aePaper, LetterSpacing: 2}}
+}
+
+func aeAction(id string, title func() string, icon *core.SVG, press func()) base.Button {
+	return base.Button{TestID: id, OnPress: func(core.PressEvent) { press() }, LabelFunc: title,
+		Style: core.Style{Height: core.Pt(52), Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Padding: core.Symmetric(0, 20),
+			Background: aeBrass, BorderColor: aePaper, BorderWidth: 1, CornerRadius: 5,
+			Hover: &core.Style{Background: aePaper}, Active: &core.Style{Background: aeGold},
+			Disabled:     &core.Style{Background: aeSlate300, BorderColor: aeSlate400},
+			FocusVisible: &core.Style{OutlineWidth: 2, OutlineOffset: 3, OutlineColor: aeFoam}},
+		Children: []core.Node{core.Text{ContentFunc: title, Style: core.Style{FontSize: 17, FontWeight: core.FontWeightBold, LetterSpacing: 2, Color: aeDeepSea}}, aeGlyph(icon, 21, aeDeepSea)}}
+}
+
+func aeTextButton(id, label string, icon *core.SVG, press func()) base.Button {
+	return base.Button{TestID: id, Label: label, OnPress: func(core.PressEvent) { press() },
+		Style: core.Style{Direction: core.Row, Gap: 8, Height: core.Pt(42), AlignItems: core.AlignCenter, Padding: core.Symmetric(0, 9), CornerRadius: 5,
+			Hover: &core.Style{Background: aeWhite.Faded(.12)}, Active: &core.Style{Background: aeWhite.Faded(.22)},
+			FocusVisible: &core.Style{OutlineColor: aeFoam, OutlineWidth: 2}},
+		Children: []core.Node{aeGlyph(icon, 17, aeBrass), core.Text{Content: label, Style: core.Style{Color: aePaper, FontSize: 14, FontWeight: core.FontWeightSemibold}}}}
 }

@@ -87,7 +87,7 @@ func (a *clientApp) customizePanel() core.Node {
 					Background:   bg,
 					BorderWidth:  1.1,
 					BorderColor:  border,
-					CornerRadius: 999,
+					CornerRadius: 5,
 					Padding:      core.Symmetric(5, 6),
 					AlignItems:   core.AlignCenter,
 				}
@@ -183,7 +183,7 @@ func (a *clientApp) customizePanel() core.Node {
 					Background:   aeNightNavy.Faded(0.62),
 					BorderWidth:  1.2,
 					BorderColor:  border,
-					CornerRadius: 999,
+					CornerRadius: 5,
 					Padding:      core.Symmetric(3, 8),
 				}
 			},
@@ -224,12 +224,12 @@ func (a *clientApp) customizePanel() core.Node {
 	return core.View{
 		TestID: "customize-panel",
 		Style: core.Style{
-			Width:        core.Pt(330),
+			Width:        core.Pct(100),
 			Background:   aeHudDark,
 			BorderWidth:  1,
 			BorderColor:  aeHudGoldBorder,
-			CornerRadius: 16,
-			Padding:      core.All(16),
+			CornerRadius: 5,
+			Padding:      core.All(6),
 			Gap:          9,
 		},
 		Children: []core.Node{
@@ -247,7 +247,7 @@ func (a *clientApp) customizePanel() core.Node {
 							a.lobbyCustomizeOpen.Set(false)
 							a.lobbyCloseup.Set(false)
 						},
-						Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+						Style: core.Style{Background: aeGold, CornerRadius: 5, Padding: core.Symmetric(4, 12)},
 						Children: []core.Node{
 							core.Text{Content: "完成捏脸", Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
 						},
@@ -373,13 +373,13 @@ func (a *clientApp) customizePanel() core.Node {
 				Children: []core.Node{
 					base.Button{
 						TestID:  "customize-done",
-						OnPress: func(core.PressEvent) { a.lobbyCustomizeOpen.Set(false) },
+						OnPress: func(core.PressEvent) { a.lobbyCustomizeOpen.Set(false); a.lobbyCloseup.Set(false) },
 						Style: core.Style{
 							Height:         core.Pt(38),
 							Background:     aeHudInk.Faded(0.72),
 							BorderWidth:    1,
 							BorderColor:    aeHudGoldBorder,
-							CornerRadius:   999,
+							CornerRadius:   5,
 							Padding:        core.Symmetric(0, 14),
 							JustifyContent: core.JustifyCenter,
 							AlignItems:     core.AlignCenter,
@@ -402,7 +402,7 @@ func (a *clientApp) customizePanel() core.Node {
 							FlexGrow:       1,
 							Height:         core.Pt(38),
 							Background:     aeGold,
-							CornerRadius:   999,
+							CornerRadius:   5,
 							JustifyContent: core.JustifyCenter,
 							AlignItems:     core.AlignCenter,
 						},

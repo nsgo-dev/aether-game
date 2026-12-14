@@ -213,8 +213,7 @@ func (a *clientApp) heldAction(name string) bool {
 }
 
 // uiScaleStyle wraps the HUD at the chosen UI scale: the layer is laid out at viewport/scale and scaled back up from its top-left corner, so every HUD element grows or shrinks together and stays anchored to its edge. NSGo has no app-level UI scale yet: https://github.com/nsgo-dev/nsgo/issues/4243
-func (a *clientApp) uiScaleStyle() core.Style {
-	s := a.a11yParams().UIScale
+func uiScaleStyle(s float32) core.Style {
 	topLeft := core.ObjectPosition{X: core.PositionAxis{Offset: core.Pt(0)}, Y: core.PositionAxis{Offset: core.Pt(0)}}
 	return core.Style{
 		Position:        core.Absolute,
