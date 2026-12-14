@@ -19,6 +19,7 @@ type footSolver struct {
 	contacts   [2]footContact
 	pelvisDrop float32
 	turn       standingTurn
+	launching  bool
 }
 
 // Keep one foot facing its planted direction while the other catches up with the body.
@@ -64,7 +65,7 @@ func (t *standingTurn) advance(root math3d.Mat4, dt, speed, air float32) {
 	t.phase = min(1, t.phase+increment)
 }
 
-func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, yawSpeed float32, turn *standingTurn, i int) {
+func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, yawSpeed float32, turn *standingTurn, i int, push bool) {
 	stepping := turn.ready && turn.swing == i
 	remain := float32(1)
 	if stepping {
@@ -79,7 +80,7 @@ func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, ya
 			contact.release = d
 		}
 	}
-	if weight < .72 || speed > 3 || (!turn.ready && (contact.stepLift > .001 || math.Abs(float64(yawSpeed)) > 1.2)) {
+	if weight < .72 || (speed > 3 && !push) || (!turn.ready && (contact.stepLift > .001 || math.Abs(float64(yawSpeed)) > 1.2)) {
 		contact.planted = false
 	} else if !contact.planted && weight > .93 {
 		contact.planted = true
@@ -91,6 +92,8 @@ func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, ya
 		limit := float32(.12)
 		if turn.ready && (turn.swing >= 0 || turn.lag[i] != 0) {
 			limit = .26
+		} else if push {
+			limit = .34
 		}
 		if delta.LenSq() > limit*limit*scale*scale {
 			contact.planted = false
@@ -137,6 +140,7 @@ func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) fl
 		chains[i] = joints[base : base+3]
 		soles[i] = a.bundle.RestWorld[base+2][13]
 	}
+	a.feet.launching = a.acceleration > .04 && a.moveBlend < .62
 	a.feet.turn.advance(root, dt, a.speedFilt, a.airBlend)
 	a.feet.fit(&joints[VRMHips], chains, soles, root, height, dt, yawSpeed, a.speedFilt, a.airBlend)
 }
@@ -172,7 +176,14 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 			continue
 		}
 		foot := root.TransformPoint(l.ankle.Pos)
-		contact.place(foot, scale, l.weight, dt, speed, yawSpeed, &a.turn, i)
+		// Retain the existing support only while the hip can still pass over it. Never catch the trailing foot mid-stride.
+		push := false
+		if a.launching && contact.planted {
+			hip := root.TransformPoint(l.thigh.Pos)
+			dxHip, dzHip := hip.X-contact.anchor.X, hip.Z-contact.anchor.Z
+			push = dxHip*dxHip+dzHip*dzHip < .29*.29*scale*scale
+		}
+		contact.place(foot, scale, l.weight, dt, speed, yawSpeed, &a.turn, i, push)
 		foot = foot.Add(contact.release)
 		dx, dz := contact.release.X, contact.release.Z
 		l.target = l.ankle.Pos

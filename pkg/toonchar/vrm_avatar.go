@@ -1422,16 +1422,16 @@ func (a *VRMAnimator) JointWorld(idx int) math3d.Mat4 {
 	return a.worldBuf[idx]
 }
 
-// Lower the pelvis behind the leading foot while keeping the recorded ankle positions and orientations for the terrain solver.
-func (a *VRMAnimator) brace(load float32) {
+// Shift the pelvis while keeping the recorded ankle positions and orientations for the terrain solver.
+func (a *VRMAnimator) shiftPelvis(brake, push float32) {
 	joints := a.poseBuf.Joints
 	hips := joints[VRMHips]
-	shift := math3d.Vec3{Y: -.099 * load, Z: -.052 * load}
+	shift := math3d.Vec3{Y: -.099*brake - .085*push, Z: -.052*brake + .075*push}
 	for _, leg := range []int{VRMLeftUpperLeg, VRMRightUpperLeg} {
 		thigh := hips.Mul(joints[leg])
 		knee := thigh.Mul(joints[leg+1])
 		ankle := knee.Mul(joints[leg+2])
-		pole := knee.Pos.Add(math3d.Vec3{Z: .17 * load})
+		pole := knee.Pos.Add(math3d.Vec3{Z: .17 * (brake + push)})
 		_, _, swing, flex := anim3d.SolveTwoBoneIK(thigh.Pos, knee.Pos, ankle.Pos, ankle.Pos.Sub(shift), pole)
 		upper := swing.Mul(thigh.Rot)
 		lower := flex.Mul(swing).Mul(knee.Rot)
@@ -1460,7 +1460,12 @@ func (a *VRMAnimator) balance(st AnimState, fitFeet bool) {
 	// Relaxed breathing remains visible through the idle hold.
 	breath := float32(math.Sin(float64(a.idleTime)*2.17)) * (1 - a.moveBlend) * ground
 	brake := a.braking * ground
-	lean := ground*(.105*a.acceleration+.085*speed+.17*a.slope) + .18*impact + .24*brake
+	// Transfer weight forward only while the first stride is blending in.
+	push := float32(0)
+	if !st.Airborne && !st.Down && !st.Swimming && !st.Flying && st.MountPose == MountPoseNone {
+		push = clamp01((a.acceleration-.08)*1.8) * (1 - a.moveBlend) * ground
+	}
+	lean := .24*push + ground*(.105*a.acceleration+.085*speed+.17*a.slope) + .18*impact + .24*brake
 	joints := a.poseBuf.Joints
 	rotate := func(i int, x, y, z float32) {
 		joints[i].Rot = stanceAxisQ(x, y, z).Mul(joints[i].Rot).Norm()
@@ -1469,8 +1474,8 @@ func (a *VRMAnimator) balance(st AnimState, fitFeet bool) {
 	sway := float32(math.Cos(phase)) * a.moveBlend * ground
 	joints[VRMHips].Pos.Y += .006*breath - .081*impact
 	joints[VRMHips].Pos.X += .016*sway + .035*bank
-	if brake > .001 {
-		a.brace(brake)
+	if brake+push > .001 {
+		a.shiftPelvis(brake, push)
 	}
 	rotate(VRMSpine, lean*.59, .13*turn, -.14*bank)
 	rotate(VRMChest, lean*.41-.018*breath, .11*turn+.046*sway, -.09*bank)
