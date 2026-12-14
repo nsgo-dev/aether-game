@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"runtime/debug"
@@ -9,9 +10,14 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
@@ -235,7 +241,11 @@ func runFrameBudget(t *testing.T, state *clientApp, preset string, drawFrames in
 		}
 		dev.EndFrame(f)
 		draws += r.stats.draws.total()
-		t.Logf("%s frame %d draw calls: %+v total=%d", preset, i, r.stats.draws, r.stats.draws.total())
+		objects := countEnvDraws(r.envDraws, toonchar.EnvAdditive)
+		if preset == "high" && (r.stats.draws.additive == 0 || r.stats.draws.additive >= objects) {
+			t.Errorf("expected additive batching, got %d commands for %d objects", r.stats.draws.additive, objects)
+		}
+		t.Logf("%s frame %d draw calls: %+v total=%d additive objects=%d", preset, i, r.stats.draws, r.stats.draws.total(), objects)
 	}
 
 	slices.Sort(builds)
@@ -270,15 +280,112 @@ func TestCrowdedHubFrameBudgetAndLowPresetDrawCalls(t *testing.T) {
 }
 
 func TestSceneDrawCallsCountsEachPass(t *testing.T) {
-	high := sceneDrawCalls(nil, 12, 30, true, true, false, nil, renderSettings{Bloom: true, SSAO: true}, true)
-	if got, want := high.total(), 30+12+1+1+1+1+1+1; got != want {
+	high := sceneDrawCalls(nil, 7, 12, 30, true, true, false, nil, renderSettings{Bloom: true, SSAO: true}, true)
+	if got, want := high.total(), 30+12+7+1+1+1+1+1+1; got != want {
 		t.Fatalf("high total = %d (%+v), want %d", got, high, want)
 	}
-	low := sceneDrawCalls(nil, 12, 0, false, true, false, nil, renderSettings{}, true)
+	low := sceneDrawCalls(nil, 7, 12, 0, false, true, false, nil, renderSettings{}, true)
 	if low.additive != 0 || low.trails != 0 || low.shadow != 0 {
 		t.Fatalf("VFX-off frame counted additive/trail/shadow draws: %+v", low)
 	}
 	if got, want := low.total(), 12+1+1+1; got != want {
 		t.Fatalf("low total = %d (%+v), want %d", got, low, want)
+	}
+}
+
+// Compare actual pixels against one submission per object, including a second batch with a nonzero instance offset.
+func TestAdditiveInstances(t *testing.T) {
+	const format = gpu.FormatRGBA8Unorm
+	sr := gpu.NewSoftwareRendererWithConfig(96, 64, format, gpu.FormatDepth24Plus, 1)
+	defer sr.Close()
+	dev := sr.Device()
+	cam, err := render3d.NewCameraBuffer(nil, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eye := scene3d.NewPerspectiveCamera(math3d.Vec3{Z: 3}, .85, 1.5, .1, 50)
+	eye.LookAt(math3d.Vec3{}, math3d.Vec3Up())
+	cam.WriteCamera(eye)
+	opts := render3d.DefaultShadowMapOptions()
+	opts.Resolution = 64
+	shadow, err := render3d.NewDirectionalShadowMap(nil, dev, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defaults, err := render3d.NewMaterialDefaults(nil, dev, render3d.MaterialDefaultsOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe, err := toonchar.NewEnvRenderer(nil, dev, toonchar.EnvRendererOptions{CameraLayout: cam.Layout(), ShadowLayout: shadow.Layout(), ColorFormat: format, DepthFormat: gpu.FormatDepth24Plus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mesh, err := render3d.UploadMesh(nil, dev, verticalDiscMesh(16), render3d.MeshUpload{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var draws []toonchar.EnvDraw
+	for i, col := range [][4]float32{{1, .15, .05, .7}, {.1, .25, 1, .7}} {
+		mat, err := pipe.NewMaterial(nil, dev, defaults, toonchar.EnvMaterialDesc{Emissive: 1 - .3*float32(i), BaseColor: col}, "glow")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for j := range 4 {
+			yaw := float32(.25)
+			if j == 3 {
+				yaw = -.6
+			}
+			xf := trsYMat4(float32(j)*.8-1.2, float32(i)-.5, 0, yaw, .26, .26, .26)
+			draws = append(draws, toonchar.EnvDraw{Mesh: mesh, Material: mat, Transform: xf, Blend: toonchar.EnvAdditive})
+		}
+	}
+	// Interleave both materials so the test also exercises the stable material sort.
+	draws = []toonchar.EnvDraw{draws[0], draws[4], draws[1], draws[5], draws[2], draws[6], draws[3], draws[7]}
+	render := func(single bool) []byte {
+		pipe.Begin()
+		enc := dev.BeginEncoder()
+		pass := enc.BeginRenderPass(gpu.RenderPassDesc{
+			ColorAttachments: []gpu.ColorAttachment{{LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore, ClearColor: core.RGB(0)}},
+			DepthStencil:     &gpu.DepthStencilAttachment{DepthLoadOp: gpu.LoadClear, DepthStoreOp: gpu.StoreDiscard, ClearDepth: 1},
+		})
+		submit := func(ds []toonchar.EnvDraw) {
+			if err := pipe.Draw(dev, pass, cam.BindGroup(), shadow.BindGroup(), toonchar.EnvSceneAtmosphere{SunDirection: math3d.Vec3{Y: -1}}, toonchar.EnvAdditive, ds...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if single {
+			for i := range draws {
+				submit(draws[i : i+1])
+			}
+		} else {
+			submit(draws)
+		}
+		pass.End()
+		dev.Submit(enc.Finish())
+		sr.WaitIdle()
+		if err := sr.LastError(); err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Clone(sr.Image().Pix)
+	}
+	want := render(true)
+	if got := pipe.AdditiveDrawCalls(); got != len(draws) {
+		t.Fatalf("reference submitted %d draws", got)
+	}
+	var bright int
+	for i := 0; i < len(want); i += 4 {
+		if want[i] > 0 || want[i+2] > 0 {
+			bright++
+		}
+	}
+	if bright < 100 {
+		t.Fatalf("only %d visible pixels", bright)
+	}
+	if got := render(false); !bytes.Equal(got, want) {
+		t.Fatalf("instancing changed the rendered discs (%d lit pixels in reference)", bright)
+	}
+	// The unlit discs can share a batch across rotations. The last lit disc needs a different normal matrix.
+	if got := pipe.AdditiveDrawCalls(); got != 3 {
+		t.Fatalf("submitted %d draws, want 3", got)
 	}
 }
