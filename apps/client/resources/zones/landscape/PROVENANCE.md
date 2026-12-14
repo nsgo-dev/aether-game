@@ -15,4 +15,8 @@ The first three sheets are new images made for Aether in #11, generated from tex
 - `leaf.png`: a 3x3 grid of nine foliage clusters on a transparent background, used as alpha-cutout leaf cards. It is the generated RGBA PNG, unchanged.
 - `landmarks.png` was generated for Aether from a text prompt with the image generation tool. Its rows contain a falcon mural, sandstone and verdigris, then limewash, terracotta and walnut, then canvas, indigo wood and red cloth. The two towers mirror the same falcon toward the doorway.
 
-`apps/client/landscape.go` reads each sheet as a 3x3 grid of 418-pixel cells and keeps the central 400 pixels of each cell; every sheet must stay 1254x1254.
+`apps/client/landscape.go` reads each of the material sheets above as a 3x3 grid of 418-pixel cells and keeps the central 400 pixels of each cell; every sheet must stay 1254x1254.
+
+## Tide sanctuary
+
+`tides.jpg` is an original top-down floor mosaic generated from a text prompt with the coding agent's image generation tool. The design combines slate pavers, a compass rose and a wave border. The full 1254 px square maps onto the arena disc. It ships with the landscape download.

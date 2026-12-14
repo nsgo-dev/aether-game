@@ -406,11 +406,10 @@ func gradeSkyCubemap(src *render3d.Cubemap, mult, tint [3]float64, tintMix, sat 
 	return dst
 }
 
-// studioCubemap wraps the character stage in a quiet star field. Drawing it
-// on the sphere keeps the two inclined orbits continuous across cube seams.
+// Compute the aurora from directions on the sphere so it crosses cube seams.
 func studioCubemap() (*render3d.Cubemap, error) {
-	const n = 256
-	cm, err := render3d.GradientSkyCubemap([3]float32{.002, .008, .035}, [3]float32{.034, .172, .22}, [3]float32{.003, .011, .042}, n)
+	const n = 384
+	cm, err := render3d.GradientSkyCubemap([3]float32{.012, .025, .10}, [3]float32{.046, .15, .23}, [3]float32{.005, .014, .064}, n)
 	if err != nil {
 		return nil, err
 	}
@@ -418,17 +417,20 @@ func studioCubemap() (*render3d.Cubemap, error) {
 		for y := range n {
 			for x := range n {
 				dir := render3d.CubeFaceDirection(gpu.CubeFace(face), (float32(x)+.5)/n, (float32(y)+.5)/n)
-				arc := math.Abs(float64(dir.Y + .27*dir.X + .12*dir.Z))
-				band := math.Abs(float64(dir.Y - .32*dir.X - .087*dir.Z))
-				light := .19*math.Exp(-arc*arc*80000) + .12*math.Exp(-band*band*110000)
+				u := float64(dir.X + .45*dir.Z)
+				v := float64(dir.Y) + .105 + .07*math.Sin(5*u)
+				fold := v + .048*math.Sin(13*u+3*v)
+				glow := .13/(1+44*v*v) + .075/(1+680*fold*fold)
 				h := uint32((face*n+y)*n+x) * 2654435761
 				h = (h ^ (h >> 16)) * 2246822519
-				if h%1073 == 0 {
-					light += .28 + .63*float64(h>>24)/255
+				var starlight float64
+				if h%691 == 0 {
+					starlight = .2 + .68*float64(h>>24)/255
 				}
 				i := img.PixOffset(x, y)
-				for k, tint := range [3]float64{1, .86, .59} {
-					img.Pix[i+k] = uint8(min(255, float64(img.Pix[i+k])+255*light*tint))
+				for k, tint := range [3]float64{.10, .87, .93} {
+					light := glow*tint + starlight*[3]float64{1, .88, .7}[k]
+					img.Pix[i+k] = uint8(min(255, float64(img.Pix[i+k])+255*light))
 				}
 			}
 		}

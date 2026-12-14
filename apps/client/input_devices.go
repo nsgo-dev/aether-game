@@ -84,7 +84,7 @@ func touchButtonSpec(id, action, text, label, anchor string, x, y, size float64)
 	}
 }
 
-// aetherTouchLayout is the landscape on-screen control layer for phones and tablets: a floating move stick on the left with chat and the game menu above it, and attack, jump, dash, interact, skills 2-6, both potions and target buttons on the right. Both clusters sit at mid-height so they stay clear of the HUD's top row (party, quests, minimap) and bottom row (chat, action bar). The camera turns by dragging anywhere on the open world (onWorldTouch).
+// aetherTouchLayout is the landscape on-screen control layer for phones and tablets: a floating move stick on the left with chat and the game menu below it, and attack, jump, dash, interact, skills 2-6, both potions and target buttons on the right. The left cluster leaves the party frame clear. The camera turns by dragging anywhere on the open world (onWorldTouch).
 func aetherTouchLayout() input.TouchLayout {
 	btn := func(id, action, text, label string, x, y, size float64) input.TouchControlSpec {
 		return touchButtonSpec(id, action, text, label, input.AnchorRight, x, y, size)
@@ -103,7 +103,7 @@ func aetherTouchLayout() input.TouchLayout {
 				ID:       "move",
 				Kind:     input.TouchKindStick,
 				Anchor:   input.AnchorLeft,
-				Offset:   input.TouchOffset{X: 20, Y: 30},
+				Offset:   input.TouchOffset{X: 20, Y: 58},
 				Size:     input.TouchSize{Width: 150, Height: 150},
 				AxisX:    axisTouchMoveX,
 				AxisY:    axisTouchMoveY,
@@ -122,8 +122,8 @@ func aetherTouchLayout() input.TouchLayout {
 			btn("potion", "use_hp", "药", "生命药水", 188, 20, 48),
 			btn("target", "target", "选", "切换目标", 188, 84, 48),
 			btn("mana", "use_mp", "蓝", "法力药水", 244, 20, 48),
-			left("chat", "chat", "聊", "聊天", 20, -72, 48),
-			left("menu", "cancel", "菜", "游戏菜单", 76, -72, 48),
+			left("chat", "chat", "聊", "聊天", 20, 164, 48),
+			left("menu", "cancel", "菜", "游戏菜单", 76, 164, 48),
 		},
 	}
 }
@@ -197,6 +197,7 @@ func (a *clientApp) syncTouchOrientation() {
 	if err := a.touch.SetLayout(want); err != nil {
 		panic(fmt.Errorf("switch touch layout: %w", err))
 	}
+	a.styleTouchControls()
 }
 
 // touchControlsActive reports whether the on-screen controls take touches: only in the world view with no window, map, dialogue or chat over it.

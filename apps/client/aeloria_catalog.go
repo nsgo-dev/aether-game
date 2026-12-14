@@ -11,11 +11,6 @@ type aeloriaClass struct {
 	desc      string
 }
 
-type aeloriaSwatch struct {
-	hex   uint32
-	label string
-}
-
 type aeloriaRegion struct {
 	name    string
 	level   string
@@ -44,21 +39,6 @@ var aeloriaClasses = []aeloriaClass{
 		weapon: "staff", elem: "雷", elemHex: 0xc3a2f7, accentHex: 0xf472b6, diff: 2, iconKind: "star",
 		desc: "远程元素输出。以雷弹、炽炎灼烧与寒霜反制衔接蒸爆、闪燃等元素反应，寒霜反制可打断首领读条，奥义爆发召唤天星陨落。",
 	},
-}
-
-var aeloriaHairSwatches = []aeloriaSwatch{
-	{0xf7dc8e, "金"},
-	{0x2b2b3a, "墨黑"},
-	{0xf3ece0, "月白"},
-	{0x8fb8e8, "天蓝"},
-	{0xc8556a, "绯红"},
-}
-
-var aeloriaEyeSwatches = []aeloriaSwatch{
-	{0xf2c14e, "金"},
-	{0x5fb8f0, "蓝"},
-	{0x8ed46b, "绿"},
-	{0xb48cf2, "紫"},
 }
 
 var aeloriaRandomNameA = []string{"星", "澜", "月", "岚", "霁", "风", "鸣", "汐", "晴", "曜", "霜", "璃", "雪", "洛", "弦", "芷"}

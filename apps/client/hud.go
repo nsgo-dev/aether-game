@@ -161,6 +161,7 @@ func (a *clientApp) targetOfTargetFrame() core.Node {
 }
 
 func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
+	compact := core.NewSignal(cx, false)
 	panel := core.Style{
 		Background:   core.RGBA(0x0f172a, 0.80),
 		BorderWidth:  1,
@@ -329,13 +330,12 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					core.View{
 						StyleFunc: func() core.Style {
 							vm := a.hud.Get()
-							border := aeViolet
-							bg := core.RGBA(0x0e152c, 0.86)
-							bw := core.Points(2.0)
+							border := aeFoam
+							bg := aeInk
+							bw := core.Points(1.6)
 							if isOrbQ {
-								border = aeGold
-								bg = core.RGB(0x3b2c6e)
-								bw = 2.8
+								border = aeBrass
+								bw = 2.2
 							}
 							if vm.castSlot == uint8(idx+1) {
 								border = aeGold
@@ -356,30 +356,26 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							}
 						},
 						Children: []core.Node{
-							core.Show{
-								When: func() bool { return isOrbE },
-								Then: func(*core.Scope) core.Node {
-									return core.Icon{SVG: lucide.Shield(), Style: core.Style{Width: core.Pt(22), Height: core.Pt(22), Color: aeViolet}}
-								},
-								Else: func(*core.Scope) core.Node {
-									return core.Text{
-										TestID: "skill-energy",
-										ContentFunc: func() string {
-											vm := a.hud.Get()
-											if vm.selfEnergy >= 99.5 {
-												return "100%"
-											}
-											return fmt.Sprintf("%.0f%%", vm.selfEnergy)
-										},
-										StyleFunc: func() core.Style {
-											col := aeNavyIvory
-											if a.hud.Get().selfEnergy >= 99.5 {
-												col = aeGold
-											}
-											return core.Style{Color: col, FontSize: 13, FontWeight: core.FontWeightBold}
-										},
-									}
-								},
+							core.Image{SourceFunc: func() core.ImageSource { return skillIconSource(a.activeClassIdx(), idx) }, Style: iconFill},
+							core.Show{When: func() bool { return isOrbQ }, Then: func(*core.Scope) core.Node {
+								return core.Text{
+									TestID: "skill-energy",
+									ContentFunc: func() string {
+										vm := a.hud.Get()
+										if vm.selfEnergy >= 99.5 {
+											return "100%"
+										}
+										return fmt.Sprintf("%.0f%%", vm.selfEnergy)
+									},
+									StyleFunc: func() core.Style {
+										col := aeNavyIvory
+										if a.hud.Get().selfEnergy >= 99.5 {
+											col = aeGold
+										}
+										return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold, Background: aeInk.Faded(.83), CornerRadius: 6, Padding: core.Symmetric(2, 4)}
+									},
+								}
+							},
 							},
 							core.Show{
 								When: func() bool { return a.hud.Get().cooldowns[idx] > 0.05 },
@@ -899,9 +895,13 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												bdr = aeGoldText
 											}
 										}
+										width, height := core.Points(186), core.Points(25)
+										if compact.Get() {
+											width, height = 124, 18
+										}
 										return core.Style{
-											Width:          core.Pt(186),
-											Height:         core.Pt(25),
+											Width:          core.Pt(width),
+											Height:         core.Pt(height),
 											Background:     core.RGBA(0x0a1224, 0.88),
 											BorderWidth:    1,
 											BorderColor:    bdr,
@@ -939,7 +939,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											},
 										},
 										core.View{
-											Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 8)},
+											Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 5)},
 											Children: []core.Node{
 												core.Text{
 													ContentFunc: func() string {
@@ -948,13 +948,19 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 															return ""
 														}
 														pm := vm.partyMembers[flatIdx]
+														if compact.Get() {
+															if pm.hasAggro {
+																return "◆ " + pm.name
+															}
+															return pm.name
+														}
 														roleTag := [3]string{"坦", "奶", "攻"}[pm.classIdx%3]
 														if pm.hasAggro {
 															return "[仇] " + pm.name
 														}
 														return fmt.Sprintf("[%s] %s", roleTag, pm.name)
 													},
-													Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 10.5, FontWeight: core.FontWeightBold},
+													Style: core.Style{Color: core.RGB(0xfffdf6), FlexShrink: core.Shrink(1), NumberOfLines: 1, TextOverflow: core.EllipsizeTail, FontSize: 10.5, FontWeight: core.FontWeightBold},
 												},
 												core.Text{
 													ContentFunc: func() string {
@@ -1044,6 +1050,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										ContentFunc: func() string {
 											vm := a.hud.Get()
 											if vm.isRaid {
+												if compact.Get() {
+													return fmt.Sprintf("10 人团本 · 首领 %d/3", vm.raidBossIdx+1)
+												}
 												return fmt.Sprintf("10 人团本 · 首领 %d/3 · 小队 1", vm.raidBossIdx+1)
 											}
 											return fmt.Sprintf("5 人地下城 · 队员 %d 人", len(vm.partyMembers))
@@ -1052,29 +1061,43 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									},
 								},
 							},
-							raidBar(0, 0), raidBar(0, 1), raidBar(0, 2), raidBar(0, 3), raidBar(0, 4),
-							core.Show{
-								When: func() bool { return a.hud.Get().isRaid || len(a.hud.Get().partyMembers) > 5 },
-								Then: func(*core.Scope) core.Node {
-									return core.View{
-										Style: core.Style{Gap: 4},
-										Children: []core.Node{
-											core.View{
-												Style: core.Style{
-													Background:   core.RGBA(0x0b1224, 0.80),
-													CornerRadius: 6,
-													Padding:      core.Symmetric(2, 8),
-													Margin:       core.Edges{Top: 2},
-												},
-												Children: []core.Node{
-													core.Text{Content: "团队小队 2", Style: core.Style{Color: aeSoft, FontSize: 10, FontWeight: core.FontWeightBold}},
-												},
-											},
-											raidBar(1, 0), raidBar(1, 1), raidBar(1, 2), raidBar(1, 3), raidBar(1, 4),
-										},
+							core.Dynamic(func(*core.Scope) core.Node {
+								if compact.Get() {
+									// Two columns keep all ten raid slots clear of the movement stick.
+									groups := make([]core.Node, 2)
+									for i := range groups {
+										groups[i] = core.View{Style: core.Style{Gap: 2}, Children: []core.Node{
+											raidBar(i, 0), raidBar(i, 1), raidBar(i, 2), raidBar(i, 3), raidBar(i, 4),
+										}}
 									}
-								},
-							},
+									return core.View{Style: core.Style{Direction: core.Row, Gap: 4}, Children: groups}
+								}
+								return core.View{Style: core.Style{Gap: 5}, Children: []core.Node{
+									raidBar(0, 0), raidBar(0, 1), raidBar(0, 2), raidBar(0, 3), raidBar(0, 4),
+									core.Show{
+										When: func() bool { return a.hud.Get().isRaid || len(a.hud.Get().partyMembers) > 5 },
+										Then: func(*core.Scope) core.Node {
+											return core.View{
+												Style: core.Style{Gap: 4},
+												Children: []core.Node{
+													core.View{
+														Style: core.Style{
+															Background:   core.RGBA(0x0b1224, 0.80),
+															CornerRadius: 6,
+															Padding:      core.Symmetric(2, 8),
+															Margin:       core.Edges{Top: 2},
+														},
+														Children: []core.Node{
+															core.Text{Content: "团队小队 2", Style: core.Style{Color: aeSoft, FontSize: 10, FontWeight: core.FontWeightBold}},
+														},
+													},
+													raidBar(1, 0), raidBar(1, 1), raidBar(1, 2), raidBar(1, 3), raidBar(1, 4),
+												},
+											}
+										},
+									},
+								}}
+							}),
 						},
 					}
 				},
@@ -1475,6 +1498,121 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 		},
 	}
 
+	target := core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Gap: 4}, Children: []core.Node{
+		core.Show{
+			When: func() bool { return a.hud.Get().targetName != "" },
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					TestID: "target-unit-frame",
+					Style: core.Style{
+						Width:        core.Pt(292),
+						Background:   aeHudDark,
+						BorderWidth:  1.2,
+						BorderColor:  aeHudGoldBorder,
+						CornerRadius: 10,
+						Padding:      core.Symmetric(7, 11),
+						Gap:          5,
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										vm := a.hud.Get()
+										lvlTag := ""
+										if vm.targetLevel > 0 {
+											lvlTag = fmt.Sprintf("Lv.%d ", vm.targetLevel)
+										}
+										return fmt.Sprintf("目标：%s%s%s (%.0fm)", lvlTag, vm.targetName, zhElementBadge(vm.targetElement), vm.targetDist)
+									},
+									Style: textStyle(12, core.RGB(0xfde68a)),
+								},
+								core.Text{
+									ContentFunc: func() string {
+										vm := a.hud.Get()
+										return fmt.Sprintf("%d / %d", vm.targetHP, vm.targetMaxHP)
+									},
+									Style: textStyle(11, core.RGB(0xfecaca)),
+								},
+							},
+						},
+						core.View{
+							TestID: "target-hp-bar",
+							Style: core.Style{
+								Width:        core.Pct(100),
+								Height:       core.Pt(11),
+								Background:   core.RGBA(0x1e293b, 0.96),
+								BorderWidth:  1,
+								BorderColor:  core.RGBA(0xfca5a5, 0.38),
+								CornerRadius: 5,
+								Overflow:     core.Hidden,
+							},
+							Children: []core.Node{
+								core.View{
+									StyleFunc: func() core.Style {
+										vm := a.hud.Get()
+										return core.Style{
+											Width:      core.Pct(fillPercent(vm.targetHP, vm.targetMaxHP)),
+											Height:     core.Pt(11),
+											Background: core.RGB(0xef4444),
+										}
+									},
+								},
+							},
+						},
+						a.targetOfTargetFrame(),
+					},
+				}
+			},
+		},
+		a.focusTargetFrame(),
+	}}
+	notices := core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{AlignItems: core.AlignCenter, Gap: 4}, Children: []core.Node{
+		core.Show{
+			When: func() bool { return a.hud.Get().phaseBanner != "" },
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					TestID: "phase-banner",
+					Style: core.Style{
+						Background:   aeHudDark,
+						BorderWidth:  1.4,
+						BorderColor:  core.RGB(0xfbbf24),
+						CornerRadius: 10,
+						Padding:      core.Symmetric(6, 16),
+					},
+					Children: []core.Node{
+						core.Text{
+							ContentFunc: func() string { return a.hud.Get().phaseBanner },
+							Style:       textStyle(13, core.RGB(0xfde68a)),
+						},
+					},
+				}
+			},
+		},
+		core.Show{
+			When: func() bool { return a.hud.Get().noticeToast != "" },
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					TestID: "notice-toast",
+					Style: core.Style{
+						Background:   core.RGBA(0x0f172a, 0.82),
+						BorderWidth:  1,
+						BorderColor:  core.RGBA(0xffffff, 0.22),
+						CornerRadius: 8,
+						Padding:      core.Symmetric(5, 14),
+					},
+					Children: []core.Node{
+						core.Text{
+							TestID:      "notice-toast-text",
+							ContentFunc: func() string { return a.hud.Get().noticeToast },
+							Style:       textStyle(12, core.RGB(0xe2e8f0)),
+						},
+					},
+				}
+			},
+		},
+	}}
 	center := core.View{
 		PointerEvents: core.PointerEventsBoxNone,
 		Style:         core.Style{AlignItems: core.AlignCenter, Gap: 6},
@@ -1670,7 +1808,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				Else: func(*core.Scope) core.Node {
 					return core.View{
 						Style: core.Style{
-							Width: core.Pt(492), MaxWidth: core.Pct(100),
+							Width:        core.Pct(100),
 							Background:   aeHudDark,
 							BorderWidth:  1.4,
 							BorderColor:  aeHudGoldStrong,
@@ -1702,6 +1840,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												name = "潮汐女妖 · 艾瑟琳"
 											}
 											line := fmt.Sprintf("%s%s [%s] P%d%s", prefix, name, diffTag, vm.bossPhase, zhElementBadge(vm.bossElement))
+											if compact.Get() {
+												line = fmt.Sprintf("%s · %s P%d", name, diffTag, vm.bossPhase)
+											}
 											if vm.bossShielded {
 												line += " · 护盾"
 											}
@@ -1725,7 +1866,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											} else if vm.bossEnrageSec > 0 {
 												enrageTag = fmt.Sprintf(" · 狂暴 %s", formatClearTime(vm.bossEnrageSec))
 											}
-											if vm.bossTargetName != "" {
+											if vm.bossTargetName != "" && !compact.Get() {
 												return fmt.Sprintf("%s · %.0f%%%s", vm.bossTargetName, pct, enrageTag)
 											}
 											return fmt.Sprintf("%.0f%%%s", pct, enrageTag)
@@ -1846,7 +1987,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								},
 							},
 							core.Show{
-								When: func() bool { return a.hud.Get().addsLine != "" },
+								When: func() bool { return !compact.Get() && a.hud.Get().addsLine != "" },
 								Then: func(*core.Scope) core.Node {
 									return core.Text{
 										ContentFunc: func() string { return a.hud.Get().addsLine },
@@ -1859,117 +2000,6 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				},
 			},
 			a.bossDebuffBar(),
-			core.Show{
-				When: func() bool { return a.hud.Get().targetName != "" },
-				Then: func(*core.Scope) core.Node {
-					return core.View{
-						TestID: "target-unit-frame",
-						Style: core.Style{
-							Width:        core.Pt(292),
-							Background:   aeHudDark,
-							BorderWidth:  1.2,
-							BorderColor:  aeHudGoldBorder,
-							CornerRadius: 10,
-							Padding:      core.Symmetric(7, 11),
-							Gap:          5,
-						},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-								Children: []core.Node{
-									core.Text{
-										ContentFunc: func() string {
-											vm := a.hud.Get()
-											lvlTag := ""
-											if vm.targetLevel > 0 {
-												lvlTag = fmt.Sprintf("Lv.%d ", vm.targetLevel)
-											}
-											return fmt.Sprintf("目标：%s%s%s (%.0fm)", lvlTag, vm.targetName, zhElementBadge(vm.targetElement), vm.targetDist)
-										},
-										Style: textStyle(12, core.RGB(0xfde68a)),
-									},
-									core.Text{
-										ContentFunc: func() string {
-											vm := a.hud.Get()
-											return fmt.Sprintf("%d / %d", vm.targetHP, vm.targetMaxHP)
-										},
-										Style: textStyle(11, core.RGB(0xfecaca)),
-									},
-								},
-							},
-							core.View{
-								TestID: "target-hp-bar",
-								Style: core.Style{
-									Width:        core.Pct(100),
-									Height:       core.Pt(11),
-									Background:   core.RGBA(0x1e293b, 0.96),
-									BorderWidth:  1,
-									BorderColor:  core.RGBA(0xfca5a5, 0.38),
-									CornerRadius: 5,
-									Overflow:     core.Hidden,
-								},
-								Children: []core.Node{
-									core.View{
-										StyleFunc: func() core.Style {
-											vm := a.hud.Get()
-											return core.Style{
-												Width:      core.Pct(fillPercent(vm.targetHP, vm.targetMaxHP)),
-												Height:     core.Pt(11),
-												Background: core.RGB(0xef4444),
-											}
-										},
-									},
-								},
-							},
-							a.targetOfTargetFrame(),
-						},
-					}
-				},
-			},
-			a.focusTargetFrame(),
-			core.Show{
-				When: func() bool { return a.hud.Get().phaseBanner != "" },
-				Then: func(*core.Scope) core.Node {
-					return core.View{
-						TestID: "phase-banner",
-						Style: core.Style{
-							Background:   aeHudDark,
-							BorderWidth:  1.4,
-							BorderColor:  core.RGB(0xfbbf24),
-							CornerRadius: 10,
-							Padding:      core.Symmetric(6, 16),
-						},
-						Children: []core.Node{
-							core.Text{
-								ContentFunc: func() string { return a.hud.Get().phaseBanner },
-								Style:       textStyle(13, core.RGB(0xfde68a)),
-							},
-						},
-					}
-				},
-			},
-			core.Show{
-				When: func() bool { return a.hud.Get().noticeToast != "" },
-				Then: func(*core.Scope) core.Node {
-					return core.View{
-						TestID: "notice-toast",
-						Style: core.Style{
-							Background:   core.RGBA(0x0f172a, 0.82),
-							BorderWidth:  1,
-							BorderColor:  core.RGBA(0xffffff, 0.22),
-							CornerRadius: 8,
-							Padding:      core.Symmetric(5, 14),
-						},
-						Children: []core.Node{
-							core.Text{
-								TestID:      "notice-toast-text",
-								ContentFunc: func() string { return a.hud.Get().noticeToast },
-								Style:       textStyle(12, core.RGB(0xe2e8f0)),
-							},
-						},
-					}
-				},
-			},
 			core.Show{
 				When: func() bool { return a.pendingPartyInviteFrom() != "" },
 				Then: func(*core.Scope) core.Node {
@@ -3782,7 +3812,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 		},
 	}
 
-	return a.layoutHUD(cx, player, center, radar, chat, actions, skills, dock, []core.Node{
+	return a.layoutHUD(cx, compact, center, player, target, notices, radar, chat, actions, skills, dock, []core.Node{
 		// Full-screen Death / Wipe Respawn Overlay
 		core.Show{
 			When: func() bool {

@@ -65,7 +65,7 @@ const landscapeSheetSize = 1254
 
 // landscapeImages are the landscape sheets, decoded.
 type landscapeImages struct {
-	ground, craft, leaf, landmarks *image.RGBA
+	ground, craft, leaf, landmarks, tides *image.RGBA
 }
 
 // downloadedLandscape decodes the landscape zone's sheets. It fails with errZoneAssetPending until the zone has delivered every sheet, and with a decode or size error for a damaged sheet.
@@ -74,7 +74,7 @@ func downloadedLandscape() (landscapeImages, error) {
 	for _, s := range []struct {
 		file string
 		dst  **image.RGBA
-	}{{"ground.jpg", &out.ground}, {"craft.jpg", &out.craft}, {"leaf.png", &out.leaf}, {"landmarks.png", &out.landmarks}} {
+	}{{"ground.jpg", &out.ground}, {"craft.jpg", &out.craft}, {"leaf.png", &out.leaf}, {"landmarks.png", &out.landmarks}, {"tides.jpg", &out.tides}} {
 		raw, err := readZoneFile(s.file)
 		if err != nil {
 			return landscapeImages{}, err
@@ -100,6 +100,7 @@ func placeholderLandscape() landscapeImages {
 		return img
 	}
 	return landscapeImages{
+		tides:     fill(color.RGBA{R: 0x57, G: 0x80, B: 0x95, A: 255}),
 		ground:    fill(color.RGBA{R: 0x86, G: 0x9a, B: 0x6c, A: 0xff}),
 		craft:     fill(color.RGBA{R: 0xcf, G: 0xc4, B: 0xa9, A: 0xff}),
 		leaf:      image.NewRGBA(rect),
@@ -115,6 +116,7 @@ type landscapeTextures struct {
 	sheets landscapeImages
 	// painted is set once the downloaded sheets are on the GPU, or once repainting failed (the placeholders then stay).
 	painted bool
+	tides   *render3d.GPUTexture // full-disc sanctuary mosaic
 	terrain *render3d.GPUTexture // the ground sheet as is
 	leaves  *render3d.GPUTexture // the leaf sheet as is
 	atlas   *landscapeAtlas      // district finishes and swatches
@@ -153,6 +155,9 @@ func (lt *landscapeTextures) repaintImages(imgs landscapeImages) error {
 func (lt *landscapeTextures) repaint(dev *gpu.Device, imgs landscapeImages) error {
 	if err := lt.repaintImages(imgs); err != nil {
 		return err
+	}
+	if err := lt.tides.UpdateImage(dev, imgs.tides); err != nil {
+		return fmt.Errorf("sanctuary mosaic: %w", err)
 	}
 	if err := lt.terrain.UpdateImage(dev, imgs.ground); err != nil {
 		return fmt.Errorf("terrain sheet: %w", err)

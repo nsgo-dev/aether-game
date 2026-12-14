@@ -362,6 +362,8 @@ type toonRenderer struct {
 	matWaterfall   *toonchar.EnvMaterial
 
 	discMesh        *render3d.GPUMesh
+	studioDial      *render3d.GPUMesh
+	matStudioBrass  *toonchar.EnvMaterial
 	vDiscMesh       *render3d.GPUMesh
 	mountainMesh    *render3d.GPUMesh
 	terrainChunks   []terrainChunk
@@ -706,6 +708,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.discMesh, err = uploadMesh("aether.disc", unitDiscMesh(48)); err != nil {
 		return err
 	}
+	if r.studioDial, err = uploadMesh("aether.studio.dial", studioDialMesh()); err != nil {
+		return err
+	}
 	if r.vDiscMesh, err = uploadMesh("aether.vdisc", verticalDiscMesh(36)); err != nil {
 		return err
 	}
@@ -945,6 +950,11 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	if r.matFrostFloor, err = makeEnv("env.frost", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texFrost, ShadowColor: [3]float32{0.52, 0.64, 0.82}, FogStrength: 0.8, SpecStrength: 0.16,
+	}); err != nil {
+		return err
+	}
+	if r.matStudioBrass, err = makeEnv("env.studio.brass", toonchar.EnvMaterialDesc{
+		BaseColor: [4]float32{.68, .43, .17, .53}, Emissive: 1,
 	}); err != nil {
 		return err
 	}
@@ -1843,7 +1853,11 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		}
 	}
 
-	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, snap.EncounterIndex, mode, frustum)
+	if mode == sceneCharSelect || mode == sceneCharCreate {
+		r.drawStudio(camYaw)
+	} else {
+		r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, snap.EncounterIndex, frustum)
+	}
 
 	isCleanVista := mode == sceneVistaLauncher || mode == sceneVistaLogin || mode == sceneVistaServers ||
 		mode == sceneVistaLoading || mode == sceneCharSelect || mode == sceneCharCreate || mode == sceneMap
@@ -2985,6 +2999,9 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		},
 	}
 
+	if isPedestalMode {
+		charLight = portraitLight(camYaw)
+	}
 	if err := r.batchVRMCharacters(dev); err != nil {
 		return sceneFrame{}, err
 	}

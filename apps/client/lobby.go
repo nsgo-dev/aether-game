@@ -18,6 +18,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -590,21 +591,21 @@ func (a *clientApp) rosterSheet() core.Node {
 	}}
 }
 
-func (a *clientApp) appearanceRow(title, prefix string, swatches []aeloriaSwatch, get func(protocol.Appearance) uint8, set func(*protocol.Appearance, uint8)) core.Node {
-	nodes := []core.Node{core.Text{Content: title, Style: core.Style{Width: core.Pt(38), Color: aeSoft, FontSize: 13}}}
+func (a *clientApp) appearanceRow(title, prefix string, swatches []toonchar.ColorPreset, get func(protocol.Appearance) uint8, set func(*protocol.Appearance, uint8)) core.Node {
+	nodes := []core.Node{core.Text{Content: title, Style: core.Style{Width: core.Pt(32), Color: aeSoft, FontSize: 13}}}
 	for i, sw := range swatches {
 		idx := uint8(i)
-		nodes = append(nodes, base.Button{TestID: fmt.Sprintf("create-%s-%d", prefix, i), Label: title + sw.label,
+		nodes = append(nodes, base.Button{TestID: fmt.Sprintf("create-%s-%d", prefix, i), Label: title + sw.Name,
 			Selected: func() bool { return get(a.lobbyAppearance.Get()) == idx }, OnPress: func(core.PressEvent) {
 				ap := a.lobbyAppearance.Get()
 				set(&ap, idx)
 				a.lobbyAppearance.Set(ap.Normalize())
 			},
-			Style: core.Style{Width: core.Pt(36), Height: core.Pt(36), BorderWidth: 1.5, BorderColor: aeWhite.Faded(.1), CornerRadius: 18, Padding: core.All(4),
+			Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), BorderWidth: 1.5, BorderColor: aeWhite.Faded(.1), CornerRadius: 18, Padding: core.All(3),
 				Selected: &core.Style{BorderColor: aePaper}, Hover: &core.Style{BorderColor: aeFoam}},
-			Children: []core.Node{core.View{Style: core.Style{Background: core.RGB(sw.hex), CornerRadius: 14, FlexGrow: 1}}}})
+			Children: []core.Node{core.View{Style: core.Style{Background: core.RGB(sw.Hex), CornerRadius: 14, FlexGrow: 1}}}})
 	}
-	return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, Wrap: core.Wrap}, Children: nodes}
+	return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4, Wrap: core.Wrap}, Children: nodes}
 }
 
 func (a *clientApp) createSheet() core.Node {
@@ -659,8 +660,8 @@ func (a *clientApp) createSheet() core.Node {
 					gender(0, "女"), gender(1, "男"), core.View{Style: core.Style{FlexGrow: 1}},
 					aeTextButton("lobby-customize-toggle", "精细调整", lucide.SlidersHorizontal(), func() { a.lobbyCustomizeOpen.Set(true); a.lobbyCloseup.Set(true) }),
 				}},
-				a.appearanceRow("发色", "hair", aeloriaHairSwatches, func(ap protocol.Appearance) uint8 { return ap.HairColor }, func(ap *protocol.Appearance, n uint8) { ap.HairColor = n }),
-				a.appearanceRow("瞳色", "eye", aeloriaEyeSwatches, func(ap protocol.Appearance) uint8 { return ap.EyeColor }, func(ap *protocol.Appearance, n uint8) { ap.EyeColor = n }),
+				a.appearanceRow("发色", "hair", toonchar.HairPalettes[:], func(ap protocol.Appearance) uint8 { return ap.HairColor }, func(ap *protocol.Appearance, n uint8) { ap.HairColor = n }),
+				a.appearanceRow("瞳色", "eye", toonchar.EyePalettes[:], func(ap protocol.Appearance) uint8 { return ap.EyeColor }, func(ap *protocol.Appearance, n uint8) { ap.EyeColor = n }),
 			}},
 		}},
 		a.lobbyMessages(),

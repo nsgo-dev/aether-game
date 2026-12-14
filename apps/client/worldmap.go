@@ -25,6 +25,7 @@ const (
 
 var (
 	mapTerrain       = world.OverworldTerrain()
+	continentTerrain = sync.OnceValue(bakeContinentTerrain)
 	continentMapOnce sync.Once
 	continentMapPNG  []byte
 )
@@ -33,12 +34,15 @@ var (
 // directly from pkg/world's deterministic 640m x 640m four-biome heightfield.
 func continentMapSource() core.ImageSource {
 	continentMapOnce.Do(func() {
-		continentMapPNG = bakeContinentMapPNG()
+		var buf bytes.Buffer
+		_ = png.Encode(&buf, continentTerrain())
+		continentMapPNG = buf.Bytes()
 	})
 	return core.ImageSource{Data: continentMapPNG}
 }
 
-func bakeContinentMapPNG() []byte {
+// The radar uses the pixels directly, without a PNG encode or decode on entry.
+func bakeContinentTerrain() *image.RGBA {
 	const sz = 512
 	hm := mapTerrain
 	img := image.NewRGBA(image.Rect(0, 0, sz, sz))
@@ -166,9 +170,7 @@ func bakeContinentMapPNG() []byte {
 		}
 	}
 
-	var buf bytes.Buffer
-	_ = png.Encode(&buf, img)
-	return buf.Bytes()
+	return img
 }
 
 func clampF32Local(v, lo, hi float32) float32 {
