@@ -177,7 +177,7 @@ func (a *peerAnimState) handEnteredWater(side int, gap float32) bool {
 }
 
 // Sample speed only on position updates. Integrate the filter every render frame, even when multiple frames share a snapshot.
-func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, dt float32) float32 {
+func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, dt float32, airborne bool) float32 {
 	dx, dz := p.X-a.prevX, p.Z-a.prevZ
 	d2 := dx*dx + dz*dz
 	reset := !a.hasPrev || a.lastZone != zone || d2 > 9 || math.Abs(float64(p.Y-a.prevY)) > 3
@@ -215,13 +215,18 @@ func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, 
 	if a.smoothSpeed < .03 {
 		a.smoothSpeed = 0
 	}
-	a.turnTowards(p.Yaw, float64(dt))
+	maxRate := 12.
+	if !airborne && p.MountID == 0 && (p.MoveMode == protocol.MoveModeGround || p.MoveMode == protocol.MoveModeWalk) && a.smoothSpeed <= .25 {
+		// A pivot needs separate lift and landing frames. Keep each half-step within half the available support-foot twist, even on a long frame.
+		maxRate = min(8., .4/float64(dt))
+	}
+	a.turnTowards(p.Yaw, float64(dt), maxRate)
 	return a.facing
 }
 
 // Split at the instant the capped turn becomes exponential so a long frame cannot skip the start of deceleration.
-func (a *peerAnimState) turnTowards(target float32, dt float64) {
-	const maxRate, follow, smooth = 12., 16., 20.
+func (a *peerAnimState) turnTowards(target float32, dt, maxRate float64) {
+	const follow, smooth = 16., 20.
 	delta := math.Remainder(float64(target)-float64(a.facing), 2*math.Pi)
 	rate := math.Copysign(maxRate, delta)
 	velocity := float64(a.smoothYawVel)
@@ -2434,9 +2439,6 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			return sceneFrame{}, err
 		}
 
-		// p is a snapshot copy. Keep authoritative movement and targeting unchanged.
-		p.Yaw = animState.trackMotion(p, snap.Zone, elapsedSec, float32(dt.Seconds()))
-		speed, yawVel := animState.smoothSpeed, animState.smoothYawVel
 		groundY := float32(0)
 		if snap.Zone == protocol.ZoneHub {
 			groundY = r.supportHeight(p.X, p.Z)
@@ -2444,6 +2446,9 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		swimming := p.MoveMode == protocol.MoveModeSwim
 		flying := p.MoveMode == protocol.MoveModeFly || p.MoveMode == protocol.MoveModeMountFly
 		airborne := !swimming && !flying && (p.Y > groundY+0.20 || p.Flags&protocol.PlayerFlagGliding != 0)
+		// p is a snapshot copy. Keep authoritative movement and targeting unchanged.
+		p.Yaw = animState.trackMotion(p, snap.Zone, elapsedSec, float32(dt.Seconds()), airborne)
+		speed, yawVel := animState.smoothSpeed, animState.smoothYawVel
 		bodyScale := toonchar.BodyScaleFactor(p.Appearance.BodyScale)
 		worldMat := math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}).
 			Mul(math3d.RotateY(p.Yaw)).

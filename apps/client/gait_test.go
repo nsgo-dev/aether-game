@@ -18,30 +18,30 @@ func TestMotionAcrossRenderRates(t *testing.T) {
 		p := protocol.PlayerSnapshot{Yaw: 3.10}
 		for i := 0; i <= fps; i++ {
 			p.X = .375 * float32(i/(fps/20))
-			a.trackMotion(p, protocol.ZoneHub, float32(i)/float32(fps), 1/float32(fps))
+			a.trackMotion(p, protocol.ZoneHub, float32(i)/float32(fps), 1/float32(fps), false)
 		}
 		if math.Abs(float64(a.smoothSpeed-7.5)) > .02 {
 			t.Errorf("%d fps: speed=%f", fps, a.smoothSpeed)
 		}
 		p.Yaw = -3.10
-		a.trackMotion(p, protocol.ZoneHub, 1.05, .05)
+		a.trackMotion(p, protocol.ZoneHub, 1.05, .05, false)
 		if a.smoothYawVel <= 0 || a.smoothYawVel > 2 {
 			t.Errorf("took long way across angle seam: %f", a.smoothYawVel)
 		}
 		p.Yaw = 0
 		start := a.facing
-		a.trackMotion(p, protocol.ZoneHub, 1.1, .05)
+		a.trackMotion(p, protocol.ZoneHub, 1.1, .05, false)
 		if math.Abs(math.Remainder(float64(a.facing-start), 2*math.Pi)) > .61 {
 			t.Errorf("instant turn at %d fps", fps)
 		}
 		for i := range 20 {
-			a.trackMotion(p, protocol.ZoneHub, 1.15+.05*float32(i), .05)
+			a.trackMotion(p, protocol.ZoneHub, 1.15+.05*float32(i), .05, false)
 		}
 		if a.smoothSpeed != 0 || math.Abs(float64(a.facing)) > .005 {
 			t.Errorf("did not settle: speed=%.2f yaw=%.2f", a.smoothSpeed, a.facing)
 		}
 		p.X, p.Yaw = 210, 1.3
-		if a.trackMotion(p, protocol.ZoneHub, 2.2, .05) != p.Yaw || a.smoothSpeed != 0 || a.smoothYawVel != 0 {
+		if a.trackMotion(p, protocol.ZoneHub, 2.2, .05, false) != p.Yaw || a.smoothSpeed != 0 || a.smoothYawVel != 0 {
 			t.Fatal("teleport created a stride")
 		}
 	}
@@ -67,12 +67,12 @@ func TestSwimContactAcrossRenderRates(t *testing.T) {
 			t.Fatalf("%d fps produced %v splashes", fps, hits)
 		}
 		a.handEnteredWater(0, .1)
-		a.trackMotion(protocol.PlayerSnapshot{X: 200, MoveMode: protocol.MoveModeSwim}, protocol.ZoneHub, 5, .05)
+		a.trackMotion(protocol.PlayerSnapshot{X: 200, MoveMode: protocol.MoveModeSwim}, protocol.ZoneHub, 5, .05, false)
 		if a.handEnteredWater(0, -.1) {
 			t.Fatal("teleport carried over a stroke")
 		}
 		a.handEnteredWater(1, .1)
-		a.trackMotion(protocol.PlayerSnapshot{X: 200}, protocol.ZoneHub, 5.1, .05)
+		a.trackMotion(protocol.PlayerSnapshot{X: 200}, protocol.ZoneHub, 5.1, .05, false)
 		if a.handEnteredWater(1, -.1) {
 			t.Fatal("leaving water carried over a stroke")
 		}
@@ -162,7 +162,7 @@ func TestRunningTurnAcrossRenderRates(t *testing.T) {
 			var a peerAnimState
 			p := protocol.PlayerSnapshot{Yaw: start}
 			dt := 1 / float32(fps)
-			a.trackMotion(p, protocol.ZoneHub, 0, dt)
+			a.trackMotion(p, protocol.ZoneHub, 0, dt, false)
 			var maxYaw, maxBank float64
 			for tick := -20; tick < len(reference); tick++ {
 				if tick == 0 {
@@ -175,7 +175,7 @@ func TestRunningTurnAcrossRenderRates(t *testing.T) {
 				p.Z += .375 * float32(math.Cos(float64(p.Yaw)))
 				for i := range fps / 20 {
 					prior := a.facing
-					a.trackMotion(p, protocol.ZoneHub, float32(tick+21)/20+float32(i)*dt, dt)
+					a.trackMotion(p, protocol.ZoneHub, float32(tick+21)/20+float32(i)*dt, dt, false)
 					if math.Abs(math.Remainder(float64(a.facing-prior), 2*math.Pi)) > 12*float64(dt)+1e-5 {
 						t.Fatalf("%d Hz: exceeded turn rate", fps)
 					}
@@ -198,6 +198,90 @@ func TestRunningTurnAcrossRenderRates(t *testing.T) {
 			if math.Abs(math.Remainder(float64(a.facing-p.Yaw), 2*math.Pi)) > .001 || math.Abs(float64(a.smoothYawVel)) > .005 {
 				t.Fatalf("%d Hz: residual turn", fps)
 			}
+		}
+	}
+}
+
+// Run the actual snapshot filter and Aeloria foot solver through a rapid turn and reversal across the angle seam.
+func TestStandingPivot(t *testing.T) {
+	raw, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := embeddedModelsFS.ReadFile("assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := func(x, z float32) float32 { return 0 }
+	for _, hz := range []int{15, 20, 24, 30, 60, 120} {
+		for _, angle := range []float32{1.57, 3.12, -3.12} {
+			var a peerAnimState
+			p := protocol.PlayerSnapshot{Yaw: 3.05}
+			dt := time.Second / time.Duration(hz)
+			var prev [2]math3d.Vec3
+			var slip, peak, high float32
+			var lift [2]float32
+			for i := -hz; i <= hz; i++ {
+				if i == 0 {
+					p.Yaw = 3.05 + angle
+				}
+				if i == hz/5 {
+					p.Yaw = 3.05
+				}
+				now := float32(i+hz) / float32(hz)
+				yaw := a.trackMotion(p, protocol.ZoneHub, now, float32(dt.Seconds()), false)
+				if a.vrmAnim == nil {
+					a.vrmAnim = toonchar.NewVRMAnimator(avatar.Rig)
+					a.vrmAnim.SetMocap(lib)
+				}
+				root := math3d.RotateY(yaw)
+				a.vrmAnim.UpdateOnGround(dt, root, toonchar.AnimState{Time: now, YawVel: a.smoothYawVel}, flat)
+				var motion [2]float32
+				for k, j := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+					q := a.vrmAnim.JointWorld(j).TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[j][13], Z: .065})
+					motion[k] = float32(math.Hypot(float64(q.X-prev[k].X), float64(q.Z-prev[k].Z)))
+					prev[k] = q
+				}
+				if i >= 0 {
+					d := min(motion[0], motion[1])
+					peak = max(peak, d)
+					for k := range prev {
+						lift[k] = max(lift[k], prev[k].Y)
+					}
+					high = max(high, min(prev[0].Y, prev[1].Y))
+					slip += d
+				}
+			}
+			if slip > .005 || peak > .002 || high > .005 || min(lift[0], lift[1]) < .02 || math.Abs(float64(a.facing-3.05)) > .001 {
+				t.Errorf("%d Hz turn %.2f: support drift %g, peak %g, gap %g, lifts %v, final yaw %g", hz, angle, slip, peak, high, lift, a.facing)
+			}
+		}
+	}
+}
+
+func TestStandingPivotExclusions(t *testing.T) {
+	for _, tc := range []struct {
+		p        protocol.PlayerSnapshot
+		airborne bool
+	}{
+		{protocol.PlayerSnapshot{}, true},
+		{protocol.PlayerSnapshot{MountID: 1}, false},
+		{protocol.PlayerSnapshot{MoveMode: protocol.MoveModeSwim}, false},
+		{protocol.PlayerSnapshot{MoveMode: protocol.MoveModeFly}, false},
+	} {
+		var a peerAnimState
+		a.trackMotion(tc.p, protocol.ZoneHub, 0, .05, tc.airborne)
+		tc.p.Yaw = 2
+		if got := a.trackMotion(tc.p, protocol.ZoneHub, .05, .05, tc.airborne); math.Abs(float64(got-.6)) > 1e-5 {
+			t.Errorf("unexpected pivot limit for mode %d, mount %d, airborne %v: %g", tc.p.MoveMode, tc.p.MountID, tc.airborne, got)
 		}
 	}
 }
