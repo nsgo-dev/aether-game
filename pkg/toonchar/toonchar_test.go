@@ -1332,11 +1332,13 @@ func TestVRMRunningContacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, hz := range []int{30, 60, 120} {
-		for _, tc := range []struct{ speed, rate, scale, grade float32 }{
-			{3.2, 1.57, 1, 0}, {4.2, 0, 1, 0}, {4.2, 1.57, 1, 0}, {4.2, -1.57, .92, 0}, {7.5, 1.57, 1.08, 0}, {4.2, 1.57, 1, .12},
-			{4.2, 3, 1, 0}, {4.2, -3, 1, 0},
+		for _, tc := range []struct{ speed, rate, scale, grade, cross float32 }{
+			{3.2, 1.57, 1, 0, 0}, {4.2, 0, 1, 0, 0}, {4.2, 1.57, 1, 0, 0}, {4.2, -1.57, .92, 0, 0}, {7.5, 1.57, 1.08, 0, 0},
+			{4.2, 3, 1, 0, 0}, {4.2, -3, 1, 0, 0},
+			{4.2, 0, 1, .12, 0}, {4.2, 0, 1, -.12, 0}, {4.2, -1.57, .92, -.12, 0}, {4.2, 1.57, 1, .12, 0}, {4.2, 1.57, 1, .20, 0},
+			{7.5, 1.57, 1.08, .12, 0}, {7.5, 1.57, 1, 0, -.20}, {7.5, -1.57, 1, 0, .20},
 		} {
-			ground := func(x, z float32) float32 { return tc.grade * z }
+			ground := func(x, z float32) float32 { return tc.grade*z + tc.cross*x }
 			a := toonchar.NewVRMAnimator(avatar.Rig)
 			a.SetMocap(lib)
 			var prev [2][2]math3d.Vec3
@@ -1373,11 +1375,7 @@ func TestVRMRunningContacts(t *testing.T) {
 					flight = max(flight, gap)
 				}
 			}
-			maxDrift := float32(.025)
-			if tc.grade != 0 {
-				maxDrift = .08
-			}
-			if min(contacts[0], contacts[1]) < 1 || slip > maxDrift || low < -.0005 || flight < .10 {
+			if min(contacts[0], contacts[1]) < 1 || slip > .025 || low < -.0005 || flight < .10 {
 				t.Errorf("%d Hz %+v: contacts %v, drift %.4f m, floor %.4f m, flight %.4f m", hz, tc, contacts, slip, low, flight)
 			}
 		}
