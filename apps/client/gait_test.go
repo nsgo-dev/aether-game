@@ -285,3 +285,74 @@ func TestStandingPivotExclusions(t *testing.T) {
 		}
 	}
 }
+
+func TestStrideResponse(t *testing.T) {
+	for _, hz := range []int{20, 30, 60, 120} {
+		var a peerAnimState
+		var p protocol.PlayerSnapshot
+		dt := 1 / float32(hz)
+		const speed = float32(7.5)
+		for i := 0; i <= hz; i++ {
+			p.Z = speed * float32(i) / float32(hz)
+			a.trackMotion(p, protocol.ZoneHub, float32(i)*dt, dt, false)
+		}
+		for i := 1; i <= hz/10; i++ {
+			a.trackMotion(p, protocol.ZoneHub, 1+float32(i)*dt, dt, false)
+			want := speed * float32(math.Exp(-20*float64(i)/float64(hz)))
+			if a.sampleSpeed != 0 || math.Abs(float64(a.smoothSpeed-want)) > .002 {
+				t.Errorf("%d Hz stop frame %d: sample %.3f, speed %.3f, want %.3f", hz, i, a.sampleSpeed, a.smoothSpeed, want)
+				break
+			}
+		}
+		p.Z += speed * dt
+		a.trackMotion(p, protocol.ZoneHub, 1.1+dt, dt, false)
+		if math.Abs(float64(a.sampleSpeed-speed)) > .002 {
+			t.Errorf("%d Hz restart after 100 ms: speed %.3f, want %.3f", hz, a.sampleSpeed, speed)
+		}
+	}
+}
+
+func TestStrideHoldsRepeatedSnapshots(t *testing.T) {
+	for _, hz := range []int{24, 30, 40, 60, 120} {
+		var a peerAnimState
+		var p protocol.PlayerSnapshot
+		dt := 1 / float32(hz)
+		for i := 0; i <= hz*2; i++ {
+			p.Z = .375 * float32(i*20/hz)
+			a.trackMotion(p, protocol.ZoneHub, float32(i)*dt, dt, false)
+			if i >= hz && a.sampleSpeed == 0 {
+				t.Fatalf("%d Hz: lost movement between 20 Hz snapshots on frame %d", hz, i)
+			}
+		}
+		for i := 1; i <= hz/5; i++ {
+			a.trackMotion(p, protocol.ZoneHub, 2+float32(i)*dt, dt, false)
+		}
+		if a.sampleSpeed != 0 || a.smoothSpeed > 1 {
+			t.Errorf("%d Hz: held a stopped snapshot too long, speed %.3f", hz, a.smoothSpeed)
+		}
+	}
+}
+
+func TestStrideCoalescedUpdate(t *testing.T) {
+	var a peerAnimState
+	var p protocol.PlayerSnapshot
+	const dt = float32(1.0 / 60)
+	for i := 0; i <= 60; i++ {
+		p.Z = float32(i) * .125
+		a.trackMotion(p, protocol.ZoneHub, float32(i)*dt, dt, false)
+	}
+	a.trackMotion(p, protocol.ZoneHub, 61*dt, dt, false)
+	p.Z += .25
+	a.trackMotion(p, protocol.ZoneHub, 62*dt, dt, false)
+	if math.Abs(float64(a.sampleSpeed-7.5)) > .002 {
+		t.Fatalf("combined frames produced a speed spike of %.3f m/s", a.sampleSpeed)
+	}
+	p.Z += 100
+	a.trackMotion(p, protocol.ZoneHub, 63*dt, dt, false)
+	p.Z += .375
+	a.trackMotion(p, protocol.ZoneHub, 66*dt, dt, false)
+	a.trackMotion(p, protocol.ZoneHub, 67*dt, dt, false)
+	if math.Abs(float64(a.sampleSpeed-7.5)) > .002 {
+		t.Errorf("fresh snapshots inherited the previous movement cadence, speed %.3f", a.sampleSpeed)
+	}
+}
