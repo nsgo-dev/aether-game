@@ -565,3 +565,64 @@ func TestDistantGaitCadence(t *testing.T) {
 		}
 	}
 }
+
+// A transition can arrive on the held frame or just after it. Both must match a full-rate solve, including the previous state's share of elapsed time.
+func TestDistantVRMTransitions(t *testing.T) {
+	av, err := cachedVRMAvatarCPU()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := toonRenderer{vrmRig: av.Rig}
+	idle := toonchar.AnimState{}
+	run := toonchar.AnimState{State: toonchar.CharRun, Speed: 4.2}
+	hit := toonchar.AnimState{State: toonchar.CharHit, StateTime: .11}
+	for _, tc := range []struct {
+		name     string
+		from, to toonchar.AnimState
+	}{
+		{"start", idle, run}, {"stop", run, idle}, {"npc start", idle, toonchar.AnimState{Speed: 1.2}},
+		{"dash", run, toonchar.AnimState{State: toonchar.CharDash, Speed: 5}},
+		{"repeat hit", hit, toonchar.AnimState{State: toonchar.CharHit}},
+		{"mount", idle, toonchar.AnimState{MountPose: toonchar.MountPoseStraddle}},
+		{"swim", idle, toonchar.AnimState{Swimming: true}},
+		{"emote", toonchar.AnimState{State: toonchar.CharEmote, Emote: "wave"}, toonchar.AnimState{State: toonchar.CharEmote, Emote: "dance"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, hz := range []int{120, 144} {
+				for _, pending := range []bool{false, true} {
+					dt := time.Second / time.Duration(hz)
+					actor := &peerAnimState{}
+					reference := toonchar.NewVRMAnimator(av.Rig)
+					step := func(st toonchar.AnimState, x float32, compare bool) {
+						t.Helper()
+						root := math3d.Translate(math3d.Vec3{X: x})
+						st.Time = x
+						got := r.updateVRMPose(actor, root, st, dt, true)
+						want := reference.UpdateOnGround(dt, root, st, nil)
+						if !compare {
+							return
+						}
+						if actor.lodAccumDT != 0 {
+							t.Fatalf("%d Hz pending=%v: held transition for %v", hz, pending, actor.lodAccumDT)
+						}
+						for i := range want {
+							if got[i] != want[i] {
+								t.Fatalf("%d Hz pending=%v: joint %d differs from full-rate solve", hz, pending, i)
+							}
+						}
+					}
+					step(tc.from, 0, false)
+					if pending {
+						step(tc.from, .01, false)
+					}
+					step(tc.to, .02, true)
+					if tc.to.State == toonchar.CharHit {
+						step(idle, .03, true)
+					} else {
+						step(tc.from, .03, true)
+					}
+				}
+			}
+		})
+	}
+}

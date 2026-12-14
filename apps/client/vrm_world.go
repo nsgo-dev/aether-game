@@ -1366,6 +1366,15 @@ func (wm *vrmWardrobeGPUMeshes) offhandWorldPoint(kind string, joints []math3d.M
 	return joints[toonchar.VRMLeftHand].TransformPoint(a.mid), true
 }
 
+// NPCs can supply speed without a clip state. Ignore continuous changes within the same gait, but never hold a clip restart or a change of pose.
+func vrmPoseTransition(prev, next toonchar.AnimState) bool {
+	return prev.State != next.State || next.StateTime < prev.StateTime || prev.Emote != next.Emote ||
+		prev.Airborne != next.Airborne || prev.Swimming != next.Swimming || prev.Flying != next.Flying ||
+		prev.Casting != next.Casting || prev.Down != next.Down || prev.MountPose != next.MountPose ||
+		prev.Weapon != next.Weapon || prev.Offhand != next.Offhand ||
+		(prev.Speed > walkSpeedMin) != (next.Speed > walkSpeedMin) || (prev.Speed > runSpeedMin) != (next.Speed > runSpeedMin)
+}
+
 func (r *toonRenderer) updateVRMPose(anim *peerAnimState, worldMat math3d.Mat4, st toonchar.AnimState, dt time.Duration, distantLOD bool) []math3d.Mat4 {
 	if anim.vrmAnim == nil {
 		anim.vrmAnim = toonchar.NewVRMAnimator(r.vrmRig)
@@ -1374,6 +1383,15 @@ func (r *toonRenderer) updateVRMPose(anim *peerAnimState, worldMat math3d.Mat4, 
 	const maxPoseHold = 9 * time.Millisecond
 	hold := anim.lodPhase && distantLOD && len(anim.lastJoints) != 0 && dt > 0 && dt <= maxPoseHold
 	anim.lodPhase = !anim.lodPhase
+	if (hold || anim.lodAccumDT > 0) && vrmPoseTransition(anim.lastVRMInput, st) {
+		hold = false
+		if anim.lodAccumDT > 0 {
+			// The deferred interval belongs to the old distant pose. Replaying it with the new input would advance the new blend twice.
+			anim.vrmAnim.UpdateOnGround(anim.lodAccumDT, anim.lastVRMRoot, anim.lastVRMInput, nil)
+			anim.lodAccumDT = 0
+		}
+	}
+	anim.lastVRMInput = st
 	if hold {
 		// Keep the current position, rotation and mount transform even when the local pose is held.
 		anim.lodAccumDT += dt
