@@ -153,7 +153,7 @@ type peerAnimState struct {
 	smoothYawVel   float32
 	hasPrev        bool
 	paletteDirty   bool
-	lodSeed        uint64
+	lodPhase       bool
 	lastJoints     []math3d.Mat4
 	lastVRMRoot    math3d.Mat4
 	lodAccumDT     time.Duration
@@ -1499,7 +1499,7 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 	st := &peerAnimState{
 		animator:     customAnim,
 		palette:      pal,
-		lodSeed:      uint64(peer),
+		lodPhase:     peer%2 != 0,
 		mountAnim:    toonchar.NewMountAnimator(),
 		mountPalette: mountPal,
 		trail:        tr,
