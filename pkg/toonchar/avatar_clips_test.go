@@ -76,6 +76,15 @@ func TestAvatarClipsKeepOriginalJoints(t *testing.T) {
 	if math.Abs(float64(got[0][12])) > 1e-5 || math.Abs(float64(got[0][13])) > 1e-5 || math.Abs(float64(got[1][13]-.4)) > 1e-5 {
 		t.Fatalf("duplicate jump displacement: %v", got)
 	}
+	doc.Animations = append(doc.Animations, gltf.Animation{Name: "idle", Duration: 1, Channels: []gltf.AnimationChannel{track(0, 0, 1, 0, 0, 1, 0, 0, 1, 0)}})
+	clips, _ = newAvatarClips(doc, []uint16{0, 0, 0, 0}, norm)
+	clips.Palette(fallback, AnimState{}, 0)
+	for _, st := range []AnimState{{Airborne: true}, {}, {Airborne: true}} {
+		got = clips.Palette(fallback, st, 75*time.Millisecond)
+		if !got[0].ApproxEqual(math3d.Mat4Identity(), 1e-5) {
+			t.Fatalf("jump transition moved the root: %v", got[0])
+		}
+	}
 	doc.Skins[0].Joints = make([]int, render3d.MaxSkinJoints+1)
 	if p, _ := newAvatarClips(doc, []uint16{0, 0}, norm); p != nil {
 		t.Fatal("oversized palette accepted")
@@ -345,5 +354,51 @@ func TestAvatarFootstepClock(t *testing.T) {
 	p.Palette([]math3d.Mat4{math3d.Mat4Identity()}, AnimState{}, time.Second/16)
 	if got, ok := p.Footstep(); ok || got != "" {
 		t.Fatal("idle repeated the last footstep")
+	}
+}
+
+func TestAvatarClipPivotDuringInterrupt(t *testing.T) {
+	unit := math3d.Vec3{X: 1, Y: 1, Z: 1}
+	doc := &gltf.Document{Nodes: []gltf.Node{
+		{Name: "Hips", Rotation: math3d.QuatIdentity(), Scale: unit, Children: []int{1}},
+		{Name: "Pivot", Translation: math3d.Vec3{X: 1}, Rotation: math3d.QuatIdentity(), Scale: unit, Children: []int{2}},
+		{Name: "Hand", Translation: math3d.Vec3{X: 1}, Rotation: math3d.QuatIdentity(), Scale: unit},
+	}, Skins: []gltf.Skin{{Joints: []int{2, 0, 1}}}}
+	if err := doc.ComputeWorldMatrices(); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"idle", "run", "cast"} {
+		q := math3d.QuatFromAxisAngle(math3d.Vec3{Z: 1}, []float32{0, 2, -1}[i])
+		doc.Animations = append(doc.Animations, gltf.Animation{Name: name, Duration: 1, Channels: []gltf.AnimationChannel{
+			{TargetNode: 1, Path: gltf.PathRotation, Times: []float32{0, 1}, Values: []float32{q.X, q.Y, q.Z, q.W, q.X, q.Y, q.Z, q.W}, Stride: 4, Interpolation: gltf.InterpolationLinear},
+		}})
+	}
+	normalize := math3d.Translate(math3d.Vec3{X: 2, Y: 1}).Mul(math3d.Scale(math3d.Vec3{X: 2, Y: 2, Z: 2}))
+	p, _ := newAvatarClips(doc, make([]uint16, 3), normalize)
+	fallback := []math3d.Mat4{math3d.Mat4Identity()}
+	p.Palette(fallback, AnimState{}, 0)
+	check := func(st AnimState, dt time.Duration, angle float64) {
+		t.Helper()
+		m := p.Palette(fallback, st, dt)
+		center := math3d.Vec3{X: 4, Y: 1}
+		if got := m[2].TransformPoint(center); !got.ApproxEqual(center, 1e-4) {
+			t.Fatalf("pivot drifted to %v from %v", got, center)
+		}
+		want := center.Add(math3d.Vec3{X: 2 * float32(math.Cos(angle)), Y: 2 * float32(math.Sin(angle))})
+		if got := m[0].TransformPoint(math3d.Vec3{X: 6, Y: 1}); !got.ApproxEqual(want, 1e-4) {
+			t.Fatalf("hand at %v, want %v", got, want)
+		}
+	}
+	check(AnimState{Speed: 6}, 75*time.Millisecond, 1)
+	check(AnimState{Casting: true}, 0, 1)
+	check(AnimState{Casting: true}, 75*time.Millisecond, 0)
+	check(AnimState{Casting: true}, 75*time.Millisecond, -1)
+	// An interrupted procedural transition must continue from the displayed palette.
+	for _, st := range []AnimState{{Down: true}, {Speed: 6}, {Casting: true}} {
+		last := p.palette[0]
+		if next := p.Palette(fallback, st, 0)[0]; !next.ApproxEqual(last, 1e-4) {
+			t.Fatalf("interrupted fallback snapped from %v to %v", last, next)
+		}
+		p.Palette(fallback, st, 50*time.Millisecond)
 	}
 }
