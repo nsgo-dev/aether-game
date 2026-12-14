@@ -16,7 +16,7 @@ import (
 func shippedLandscapeSheets(t *testing.T) landscapeImages {
 	t.Helper()
 	var out landscapeImages
-	for file, dst := range map[string]**image.RGBA{"ground.jpg": &out.ground, "craft.jpg": &out.craft, "leaf.png": &out.leaf} {
+	for file, dst := range map[string]**image.RGBA{"ground.jpg": &out.ground, "craft.jpg": &out.craft, "leaf.png": &out.leaf, "landmarks.png": &out.landmarks} {
 		raw, err := os.ReadFile(filepath.Join("resources", "zones", zoneLandscape, file))
 		if err != nil {
 			t.Fatal(err)
@@ -46,7 +46,7 @@ func TestLandscapeSheetsComeFromTheLandscapeZone(t *testing.T) {
 	if lt.painted {
 		t.Fatal("placeholders reported as painted")
 	}
-	for name, img := range map[string]*image.RGBA{"ground": lt.sheets.ground, "craft": lt.sheets.craft, "leaf": lt.sheets.leaf} {
+	for name, img := range map[string]*image.RGBA{"ground": lt.sheets.ground, "craft": lt.sheets.craft, "leaf": lt.sheets.leaf, "landmarks": lt.sheets.landmarks} {
 		if b := img.Bounds(); b.Dx() != landscapeSheetSize || b.Dy() != landscapeSheetSize {
 			t.Errorf("%s placeholder is %v; UpdateImage needs the sheet size", name, b)
 		}
@@ -70,7 +70,7 @@ func TestLandscapeSheetsComeFromTheLandscapeZone(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := shippedLandscapeSheets(t)
-	for name, pair := range map[string][2]*image.RGBA{"ground": {got.ground, want.ground}, "craft": {got.craft, want.craft}, "leaf": {got.leaf, want.leaf}} {
+	for name, pair := range map[string][2]*image.RGBA{"ground": {got.ground, want.ground}, "craft": {got.craft, want.craft}, "leaf": {got.leaf, want.leaf}, "landmarks": {got.landmarks, want.landmarks}} {
 		if !bytes.Equal(pair[0].Pix, pair[1].Pix) {
 			t.Errorf("downloaded %s sheet differs from the shipped file", name)
 		}
@@ -170,7 +170,7 @@ func TestLandscapeRepaintMatchesAFreshPaint(t *testing.T) {
 	shipped := shippedLandscapeSheets(t)
 	build := func(sheets landscapeImages) *landscapeTextures {
 		t.Helper()
-		a, err := newLandscapeAtlas(sheets.ground, sheets.craft)
+		a, err := newLandscapeAtlas(sheets)
 		if err != nil {
 			t.Fatal(err)
 		}

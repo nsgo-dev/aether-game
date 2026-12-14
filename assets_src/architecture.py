@@ -3,7 +3,8 @@
 from math import cos, sin, tau
 
 from districts import BARK, BRONZE, CLAY, COBALT, FIR, FROST, GOLD, JADE, LAPIS, MARBLE, OAK, SEA, SIDES, TILE, WHITE, box, post
-from field import blade, block, export, hoop, jewel, oval, profile, shaft, sweep
+from districts import CHESTNUT, GILT, INDIGO, OCHRE, SANDSTONE, UMBER, arch_stones, course, tiers
+from field import blade, block, export, hoop, jewel, loft, oval, profile, shaft, sweep
 
 BRASS, PATINA, LACQUER, IVORY = "d69743", "328277", "9e2821", "ffebba"
 
@@ -190,64 +191,57 @@ def casement():
 
 
 def pylon():
-    # Frame the atlas-painted falcon without covering the wings or the sun disk.
-    for s in SIDES:
-        # Recess a bronze backing into the sloping wall behind the five lapis bars.
-        x = s * 1.48
-        box(x, -3.02, -0.26, 0.72, 1.73, 0.32, BRONZE)
-        for j in SIDES:
-            post(x + j * 0.327, -0.071, -3.9, 1.78, 0.049, GOLD)
-        box(x, -3.89, -0.064, 0.81, 0.12, 0.18, GOLD)
-        post(s * 1.57, 0.107, -2.06, 4.12, 0.062, GOLD)
-        post(s * 1.943, 0.101, -2.06, 4.12, 0.048, BRASS)
-        box(0, s * 2.003, 0.042, 3.86, 0.164, 0.171, LAPIS)
-        box(0, s * 1.917, 0.117, 3.29, 0.053, 0.073, GOLD)
-        for j in SIDES:
-            shaft((s * 1.757, j * 1.965, 0.066), (s * 1.757, j * 1.965, 0.214), 0.215, 0.192, GOLD, 12)
+    # Recess the mural between fluted sandstone jambs that follow the wall taper.
+    for sign in SIDES:
+        for i in range(3):
+            x = sign * (1.825 + i * 0.246)
+            tiers(x, 1.8, [(1.71, 0.113, 0.248), (6.57, 0.096, 0.089)], SANDSTONE)
+        course(sign * 2.06, 6.59, 1.785, 0.82, 0.15, 0.296, SANDSTONE)
+        course(sign * 2.06, 1.775, 1.945, 0.88, 0.155, 0.309, SANDSTONE)
     relief("pylon")
 
-    for s in SIDES:
-        for i in range(5):
-            y = -3.66 + i * 0.32
-            shaft((s * 1.48, y, -0.042), (s * 1.48, y, 0.017), 0.102, 0.087, GOLD, 4)
-            shaft((s * 1.48, y, 0.011), (s * 1.48, y, 0.038), 0.065, 0.049, JADE, 4)
-        for i in range(9):
-            y = 1.529 - i * 0.38
-            shaft((s * 1.757, y, 0.116), (s * 1.757, y, 0.195), 0.124, 0.098, GOLD, 4)
-            shaft((s * 1.757, y, 0.183), (s * 1.757, y, 0.226), 0.07, 0.05, JADE, 4)
-        for i in range(-6, 7):
-            shaft((i * 0.224, s * 2.009, 0.106), (i * 0.224, s * 2.009, 0.16), 0.071, 0.056, IVORY if i % 2 else SEA, 4)
-        for j in SIDES:
-            rosette(s * 1.757, j * 1.965, 0.226, 0.186, 8, SEA)
+    # The small roll binds the lower ends of the ribs into the cornice.
+    shaft((-2.827, 7.845, 1.798), (2.827, 7.845, 1.798), 0.054, 0.054, OCHRE, 8)
+    for i in range(-7, 8):
+        u = i / 8
+        lift = 0.32 * u**4
+        sweep(GILT, [(w * u, y + lift, z) for y, w, z in (
+            (7.81, 2.82, 1.756), (8.1, 2.91, 1.844), (8.38, 3.12, 2.002), (8.55, 3.39, 2.176))],
+            radius=0.031, segments=6)
+    for sign in SIDES:
+        for i in range(2):
+            x = sign * (1.948 + i * 0.246)
+            shaft((x, 1.78, 1.99), (x, 6.56, 1.843), 0.04, 0.045, OCHRE, 6)
+        for i in range(6):
+            x = (i - 2.5) * 0.97
+            course(x, 0.68 + sign * 0.012, sign * 2.08, 0.966, 0.57, 0.113, SANDSTONE)
     relief("pylon_fine")
 
 
 def mill_window():
-    # Seat the jambs in the tapered drum, with a semicircular fanlight above the shutters.
-    box(0, 4.03, 1.934, 0.93, 1.17, 0.2, LAPIS)
-    shaft((0, 4.58, 1.78), (0, 4.58, 2.03), 0.48, 0.48, LAPIS, 24)
-    arch = [(0.54 * cos(i * tau / 24), 4.58 + 0.54 * sin(i * tau / 24), 1.992) for i in range(13)]
-    sweep(MARBLE, arch, radius=0.116, segments=8)
+    # The back of each splayed shutter beds into the tapered drum.
+    glass = "273d52"
+    box(0, 3.938, 1.928, 0.916, 1.09, 0.183, glass)
+    shaft((0, 4.45, 1.82), (0, 4.45, 2.021), 0.451, 0.451, glass, 24)
+    arch_stones(4.45, 2.047, 0.459, 0.15, 9, "debc95")
     for s in SIDES:
-        box(s * 0.54, 4.01, 1.97, 0.21, 1.17, 0.265, MARBLE)
-        box(s * 0.224, 4.01, 2.048, 0.413, 1.053, 0.084, COBALT)
-        box(s * 0.42, 3.264, 2.011, 0.15, 0.279, 0.26, MARBLE)
-    box(0, 4.575, 2.071, 1.27, 0.093, 0.116, WHITE)
-    box(0, 3.427, 2.011, 1.54, 0.17, 0.49, WHITE)
+        course(s * 0.527, 3.909, 1.93, 0.147, 1.093, 0.255, "d7b890")
+        loft([[(s*x, y, z+dz) for y, dz in [(3.378, -0.14), (top, -0.14), (top, 0), (3.378, 0)]]
+              for x, z, top in [(0.596, 2.115, 4.844), (0.941, 1.861, 4.623), (1.061, 1.78, 4.464)]], INDIGO)
+    course(0, 3.359, 1.934, 1.47, 0.16, 0.562, "e3c49a")
+    box(0, 4.14, 2.039, 0.051, 1.506, 0.072, CHESTNUT)
+    for y in (3.734, 4.093, 4.45):
+        box(0, y, 2.043, 0.91, 0.05, 0.064, CHESTNUT)
     relief("mill_window")
 
-    for i in range(1, 6):
-        a = i * tau / 12
-        shaft((0, 4.58, 2.055), (0.446 * cos(a), 4.58 + 0.446 * sin(a), 2.055), 0.024, 0.019, WHITE, 6)
     for s in SIDES:
-        for i in range(8):
-            box(s * 0.224, 3.61 + i * 0.112, 2.098, 0.325, 0.055, 0.055, "549bdf")
-        for y in (3.64, 4.39):
-            box(s * 0.381, y, 2.139, 0.209, 0.061, 0.047, BRONZE)
-            shaft((s * 0.331, y, 2.15), (s * 0.331, y, 2.187), 0.026, 0.021, BRASS, 7)
-        for i in range(3):
-            box(s * 0.54, 3.66 + i * 0.35, 2.108, 0.177, 0.042, 0.044, WHITE)
-    box(0, 5.116, 2.035, 0.18, 0.303, 0.209, WHITE)
+        for i in range(9):
+            y = 3.506 + i * 0.124
+            shaft((s * 0.644, y, 2.096), (s * 1.009, y, 1.83), 0.045, 0.045, "547396", 5)
+        for y in (3.558, 4.354):
+            shaft((s * 0.534, y, 2.125), (s * 0.735, y, 2.056), 0.028, 0.025, UMBER, 6)
+        shaft((0, 4.45, 2.045), (s * 0.326, 4.764, 2.045), 0.022, 0.017, CHESTNUT, 6)
+        course(s * 0.436, 3.209, 2.002, 0.172, 0.228, 0.281, "bf9e7c")
     relief("mill_window_fine")
 
 

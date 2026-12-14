@@ -1045,7 +1045,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return gm, tex, err
 	}
 	r.field = make(map[string]*worldPropGPU, len(fieldProps))
-	atlas, err := newLandscapeAtlas(ground, r.landscape.sheets.craft)
+	atlas, err := newLandscapeAtlas(r.landscape.sheets)
 	if err != nil {
 		return err
 	}

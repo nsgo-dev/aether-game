@@ -59,7 +59,7 @@ func buildingRelief(name string) districtRelief {
 	case "sun_gate":
 		r.kit, r.mid, r.near = "pylon", 36, 16
 		for _, s := range []float32{-1, 1} {
-			place(s*5.29, 4.8, 2.28, 0)
+			place(s*5.29, 0, 0, 0)
 		}
 	case "sail_mill":
 		r.kit, r.mid, r.near = "mill_window", 32, 14

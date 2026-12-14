@@ -17,7 +17,7 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
-// The 4x4 sheet combines nine building finishes, six ground finishes and a page of exact Kiln swatches for small details.
+// The 5x5 atlas holds 15 district finishes, nine landmark panels and one palette page.
 const panel = 400
 
 type landscapeAtlas struct {
@@ -25,27 +25,32 @@ type landscapeAtlas struct {
 	spots map[uint32]math3d.Vec2
 }
 
-func newLandscapeAtlas(ground, craft *image.RGBA) (*landscapeAtlas, error) {
-	a := &landscapeAtlas{image.NewRGBA(image.Rect(0, 0, 4*panel, 4*panel)), make(map[uint32]math3d.Vec2)}
-	if err := a.paintTiles(ground, craft); err != nil {
+func newLandscapeAtlas(sheets landscapeImages) (*landscapeAtlas, error) {
+	a := &landscapeAtlas{image.NewRGBA(image.Rect(0, 0, 5*panel, 5*panel)), make(map[uint32]math3d.Vec2)}
+	if err := a.paintTiles(sheets); err != nil {
 		return nil, err
 	}
 	return a, nil
 }
 
-// paintTiles copies the fifteen finish panels from the ground and craft sheets. The sixteenth panel holds the Kiln swatches project adds, which it leaves alone, so the renderer repaints a projected atlas in place once the real sheets download.
-func (a *landscapeAtlas) paintTiles(ground, craft *image.RGBA) error {
-	for i, tile := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 5, 6, 7, 1, 1} {
-		src := craft
-		if i >= 9 && i < 14 {
-			src = ground
+// Paint around the last cell so a late zone download preserves the palette.
+func (a *landscapeAtlas) paintTiles(sheets landscapeImages) error {
+	for i := range 24 {
+		src, tile := sheets.craft, i
+		switch {
+		case i >= 15:
+			src, tile = sheets.landmarks, i-15
+		case i == 14:
+			tile = 1
+		case i >= 9:
+			src, tile = sheets.ground, i-5
 		}
 		pitch := src.Bounds().Dx() / 3
 		if pitch < panel || src.Bounds().Dy() != pitch*3 {
 			return fmt.Errorf("invalid landscape grid %v", src.Bounds())
 		}
 		margin := (pitch - panel) / 2
-		x, y := i%4*panel, i/4*panel
+		x, y := i%5*panel, i/5*panel
 		draw.Draw(a.image, image.Rect(x, y, x+panel, y+panel), src, image.Pt(tile%3*pitch+margin, tile/3*pitch+margin), draw.Src)
 	}
 	return nil
@@ -53,23 +58,23 @@ func (a *landscapeAtlas) paintTiles(ground, craft *image.RGBA) error {
 
 // ---- Landscape sheets ----
 //
-// The ground, craft and leaf sheets download with the landscape zone (scene_loader.go) instead of being embedded, which keeps them out of the web download that reaches the login screen. Renderer setup paints placeholders of the same size, and syncLandscape uploads the real pixels into the same textures once they arrive, so no material or static draw has to be rebuilt.
+// The landscape sheets download with the landscape zone (scene_loader.go) instead of being embedded, which keeps them out of the web download that reaches the login screen. Renderer setup paints placeholders of the same size, and syncLandscape uploads the real pixels into the same textures once they arrive, so no material or static draw has to be rebuilt.
 
 // landscapeSheetSize is the edge in pixels of each landscape sheet: a 3x3 grid of 418-pixel cells.
 const landscapeSheetSize = 1254
 
-// landscapeImages are the three landscape sheets, decoded.
+// landscapeImages are the landscape sheets, decoded.
 type landscapeImages struct {
-	ground, craft, leaf *image.RGBA
+	ground, craft, leaf, landmarks *image.RGBA
 }
 
-// downloadedLandscape decodes the landscape zone's sheets. It fails with errZoneAssetPending until the zone has delivered all three, and with a decode or size error for a damaged sheet.
+// downloadedLandscape decodes the landscape zone's sheets. It fails with errZoneAssetPending until the zone has delivered every sheet, and with a decode or size error for a damaged sheet.
 func downloadedLandscape() (landscapeImages, error) {
 	var out landscapeImages
 	for _, s := range []struct {
 		file string
 		dst  **image.RGBA
-	}{{"ground.jpg", &out.ground}, {"craft.jpg", &out.craft}, {"leaf.png", &out.leaf}} {
+	}{{"ground.jpg", &out.ground}, {"craft.jpg", &out.craft}, {"leaf.png", &out.leaf}, {"landmarks.png", &out.landmarks}} {
 		raw, err := readZoneFile(s.file)
 		if err != nil {
 			return landscapeImages{}, err
@@ -95,9 +100,10 @@ func placeholderLandscape() landscapeImages {
 		return img
 	}
 	return landscapeImages{
-		ground: fill(color.RGBA{R: 0x86, G: 0x9a, B: 0x6c, A: 0xff}),
-		craft:  fill(color.RGBA{R: 0xcf, G: 0xc4, B: 0xa9, A: 0xff}),
-		leaf:   image.NewRGBA(rect),
+		ground:    fill(color.RGBA{R: 0x86, G: 0x9a, B: 0x6c, A: 0xff}),
+		craft:     fill(color.RGBA{R: 0xcf, G: 0xc4, B: 0xa9, A: 0xff}),
+		leaf:      image.NewRGBA(rect),
+		landmarks: fill(color.RGBA{R: 0xc8, G: 0xb2, B: 0x91, A: 0xff}),
 	}
 }
 
@@ -133,7 +139,7 @@ func newLandscapeTextures() *landscapeTextures {
 
 // repaintImages redraws the CPU-side atlases from imgs: the district atlas panels and the house craft regions. Swatches and every other region keep their pixels.
 func (lt *landscapeTextures) repaintImages(imgs landscapeImages) error {
-	if err := lt.atlas.paintTiles(imgs.ground, imgs.craft); err != nil {
+	if err := lt.atlas.paintTiles(imgs); err != nil {
 		return err
 	}
 	for _, h := range lt.houses {
@@ -270,8 +276,25 @@ func finish(name string, col uint32) (tile int, meters float32) {
 		}
 	case 0xdbf2ff:
 		return 13, 5
+	// Kiln palette keys for the landmark sheet, in row order (districts.py).
 	case 0x987632:
-		return 8, 1
+		return 15, 1
+	case 0xddaa71:
+		return 16, 3.7
+	case 0x417c78:
+		return 17, 2.6
+	case 0xefe1cf:
+		return 18, 3.2
+	case 0xb2593b:
+		return 19, 2.3
+	case 0x794733:
+		return 20, 2.1
+	case 0xf2e1bf:
+		return 21, 1.45
+	case 0x456787:
+		return 22, 1.6
+	case 0xa64735:
+		return 23, 2.2
 	case 0x828383:
 		return 11, 5
 	case 0xc67a41:
@@ -314,9 +337,10 @@ func (a *landscapeAtlas) project(name string, src render3d.Mesh, palette image.I
 				} else if axis == 2 {
 					u = pos.Z
 				}
-				if tile == 8 {
-					u = (pos.X-float32(math.Copysign(5.29, float64(pos.X))))/4.2 + .5
-					v = (6.9 - pos.Y) / 4.2
+				if tile == 15 {
+					// One complete mural per tower. Mirror the right bird toward the opening.
+					u = .5 + (5.29-float32(math.Abs(float64(pos.X))))/3.44
+					v = (6.55 - pos.Y) / 4.8
 				}
 				uv = math3d.Vec2{X: (float32(tile)+.5)*64 + u/size, Y: v / size}
 			} else {
@@ -326,9 +350,9 @@ func (a *landscapeAtlas) project(name string, src render3d.Mesh, palette image.I
 					if j >= 400 {
 						return out, fmt.Errorf("landscape swatches exhausted at %s", name)
 					}
-					x, y := 3*panel+j%20*20, 3*panel+j/20*20
+					x, y := 4*panel+j%20*20, 4*panel+j/20*20
 					draw.Draw(a.image, image.Rect(x, y, x+20, y+20), image.NewUniform(c), image.Point{}, draw.Src)
-					uv = math3d.Vec2{X: float32(x+10) / (4 * panel), Y: float32(y+10) / (4 * panel)}
+					uv = math3d.Vec2{X: float32(x+10) / (5 * panel), Y: float32(y+10) / (5 * panel)}
 					a.spots[col] = uv
 				}
 			}
