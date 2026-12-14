@@ -426,20 +426,38 @@ func TestVRMCharacterBatchBoundaries(t *testing.T) {
 		for j := range joints {
 			joints[j] = math3d.Mat4Identity()
 		}
-		r.vrmRanges = append(r.vrmRanges, vrmDrawRange{start: start, end: len(r.charDraws), joints: joints})
+		r.vrmRanges = append(r.vrmRanges, vrmDrawRange{start: start, end: len(r.charDraws), anim: &peerAnimState{palette: pal, lastJoints: joints, paletteDirty: true}})
 	}
 	if err := r.batchVRMCharacters(dev); err != nil {
 		t.Fatal(err)
 	}
 	// The third layer must batch again after the second layer diverges. Keep the singleton and the unrelated draw before the final pair.
-	want := []int{0, 0, 2, 3, 4, 0, 5, 5, 5, -1, 6, 6, 6}
-	counts := []uint32{5, 2, 0, 0, 0, 5, 0, 0, 0, 0, 2, 2, 2}
+	want := []int{0, 0, 0, 0, 0, 5, 5, 5, -1, 6, 6, 6}
+	slots := []uint32{0, 0, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0}
+	counts := []uint32{5, 2, 0, 2, 5, 0, 0, 0, 0, 2, 2, 2}
 	if len(r.charDraws) != len(want) {
 		t.Fatalf("draw count = %d, want %d", len(r.charDraws), len(want))
 	}
 	for i, d := range r.charDraws {
-		if d.VRMInstances != counts[i] || (want[i] < 0 && !d.FaceSDF) || (want[i] >= 0 && d.SkinPalette != palettes[want[i]]) || d.HairHalo != (i == 2) {
+		if d.VRMFirst != slots[i] || d.VRMInstances != counts[i] || (want[i] < 0 && !d.FaceSDF) || (want[i] >= 0 && d.SkinPalette != palettes[want[i]]) || d.HairHalo != (i == 2) {
 			t.Fatalf("unexpected part %d: %+v", i, d)
 		}
 	}
+	for i, pal := range palettes {
+		wantJoints := []int{5, 0, 0, 0, 0, 1, 2, 0}[i] * toonchar.VRMJointCount
+		if pal.JointCount() != wantJoints {
+			t.Fatalf("actor %d uploaded %d joints, want %d", i, pal.JointCount(), wantJoints)
+		}
+	}
+	// The third actor leaves the group without evaluating a new pose.
+	follower := r.vrmRanges[2].anim
+	r.charDraws = []toonchar.Draw{{SkinPalette: follower.palette}}
+	r.vrmRanges = []vrmDrawRange{{start: 0, end: 1, anim: follower}}
+	if err := r.batchVRMCharacters(dev); err != nil {
+		t.Fatal(err)
+	}
+	if follower.paletteDirty || follower.palette.JointCount() != toonchar.VRMJointCount {
+		t.Fatal("singleton reused a stale palette")
+	}
+
 }

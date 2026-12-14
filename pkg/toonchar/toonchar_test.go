@@ -210,6 +210,19 @@ func renderToonLighting(t *testing.T, format gpu.TextureFormat) ([]byte, []byte)
 		if renderer.DrawCalls() != 2*len(draws) || !bytes.Equal(want, got) {
 			t.Fatalf("batched draws = %d, pixel differences = %d", renderer.DrawCalls(), diffPixels(want, got))
 		}
+		// A different material can split one layer into an individual draw and a later run, both using nonzero palette slots.
+		var split []toonchar.Draw
+		for _, d := range draws {
+			for _, span := range [][2]uint32{{0, 2}, {2, 1}, {3, 2}} {
+				d.VRMFirst, d.VRMInstances = span[0], span[1]
+				split = append(split, d)
+			}
+		}
+		got = renderList(split, dir)
+		if renderer.DrawCalls() != 2*len(split) || !bytes.Equal(want, got) {
+			t.Fatalf("split draws = %d, pixel differences = %d", renderer.DrawCalls(), diffPixels(want, got))
+		}
+
 	}
 	frontLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 0, Y: -0.2, Z: -1})
 	sideLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 1, Y: -0.2, Z: 0})
