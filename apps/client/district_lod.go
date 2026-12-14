@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo/gpu"
 )
 
 // The silhouette stays in the district batch. Each additional layer is one opaque draw per building, shared by all instances of its model.
@@ -55,6 +56,16 @@ func buildingRelief(name string) districtRelief {
 			place(s*w*.61, 2.18, d, 0)
 			place(s*w*.61, 2.18, -d, math.Pi)
 		}
+	case "sun_gate":
+		r.kit, r.mid, r.near = "pylon", 36, 16
+		for _, s := range []float32{-1, 1} {
+			place(s*5.29, 4.8, 2.28, 0)
+		}
+	case "sail_mill":
+		r.kit, r.mid, r.near = "mill_window", 32, 14
+		for i := range 4 {
+			place(0, 0, 0, float32(i)*math.Pi/2)
+		}
 	case "lotus_column":
 		r.kit, r.mid, r.near = "lotus", 23, 9
 		for i := range 16 {
@@ -69,22 +80,40 @@ func buildingRelief(name string) districtRelief {
 	return r
 }
 
-// Transform each rigid repeat once at load time. Rotation keeps the encoded ambient visibility in the normal length.
-func (r districtRelief) mesh(atlas *landscapeAtlas, fine bool) (render3d.Mesh, error) {
+func (r districtRelief) file(fine bool) string {
 	name := r.kit
 	if fine {
 		name += "_fine"
 	}
-	m, pal, err := paletteModel("relief/" + name + ".glb")
+	return "relief/" + name + ".glb"
+}
+
+// Several buildings share a kit. Request both layers just once per kit.
+var districtReliefFiles = func() []string {
+	var files []string
+	seen := make(map[string]bool)
+	for _, name := range districtProps {
+		kit := buildingRelief(name)
+		if kit.kit != "" && !seen[kit.kit] {
+			files = append(files, kit.file(false), kit.file(true))
+			seen[kit.kit] = true
+		}
+	}
+	return files
+}()
+
+// Transform each rigid repeat once at load time. Rotation keeps the encoded ambient visibility in the normal length.
+func (r districtRelief) mesh(atlas *landscapeAtlas, fine bool) (render3d.Mesh, error) {
+	m, pal, err := paletteModel(r.file(fine))
 	if err != nil {
 		return render3d.Mesh{}, err
 	}
-	src, err := atlas.project(name, m, pal)
+	src, err := atlas.project(r.kit, m, pal)
 	if err != nil {
 		return render3d.Mesh{}, err
 	}
 	if len(src.LinearColors) != len(src.Positions) {
-		return render3d.Mesh{}, fmt.Errorf("%s: missing relief visibility", name)
+		return render3d.Mesh{}, fmt.Errorf("%s: missing relief visibility", r.kit)
 	}
 	n := len(r.transforms) * len(src.Positions)
 	out := render3d.Mesh{
@@ -105,6 +134,37 @@ func (r districtRelief) mesh(atlas *landscapeAtlas, fine bool) (render3d.Mesh, e
 		}
 	}
 	return out, nil
+}
+
+// Relief draws are distance culled individually, so they can join the hub after
+// batching without rebuilding terrain, camera collision or the building meshes.
+func (r *toonRenderer) uploadDistrictRelief(dev *gpu.Device) error {
+	lt := r.landscape
+	add := func(p staticProp) { r.hubStaticProps = append(r.hubStaticProps, p) }
+	for _, name := range districtProps {
+		placements := lt.pendingRelief[name]
+		if len(placements) == 0 {
+			continue
+		}
+		kit := buildingRelief(name)
+		obj := r.field[name]
+		for level, reach := range []float32{kit.mid, kit.near} {
+			detail, err := kit.mesh(lt.atlas, level == 1)
+			if err != nil {
+				return fmt.Errorf("building %s: %w", name, err)
+			}
+			mesh, err := render3d.UploadMesh(r.cx, dev, detail, render3d.MeshUpload{Label: fmt.Sprintf("%s.relief.%d", name, level), Retained: true})
+			if err != nil {
+				return err
+			}
+			part := worldPropPart{mesh: mesh, mat: obj.parts[0].mat, reach: reach}
+			obj.relief = append(obj.relief, part)
+			for _, xf := range placements {
+				addRelief(add, part, xf)
+			}
+		}
+	}
+	return nil
 }
 
 type detailRange struct {

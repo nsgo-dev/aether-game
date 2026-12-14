@@ -1,4 +1,10 @@
-# Aether landscape sheets
+# Aether landscape assets
+
+## District relief
+
+The Kiln CAD generator in `assets_src/architecture.py` produces the models in `relief/` during `make build-field`. Each kit has a middle-distance layer and a `_fine.glb` layer that adds small details up close. The client downloads both layers with this zone and places them on the embedded buildings.
+
+## Painted sheets
 
 These sheets are not embedded in the client: they are NSGo resources the client downloads with the landscape zone once the login screen is up (`apps/client/scene_loader.go`). Until they arrive the renderer paints flat placeholder colours of the same size and then uploads the sheets into the same textures (`apps/client/landscape.go`).
 

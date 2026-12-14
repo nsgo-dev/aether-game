@@ -103,6 +103,8 @@ func placeholderLandscape() landscapeImages {
 
 // landscapeTextures are the GPU textures painted from the landscape sheets.
 type landscapeTextures struct {
+	// Placement transforms survive static batching until the district models arrive.
+	pendingRelief map[string][]math3d.Mat4
 	// sheets are the images setup painted: the downloaded sheets, or placeholderLandscape while they download.
 	sheets landscapeImages
 	// painted is set once the downloaded sheets are on the GPU, or once repainting failed (the placeholders then stay).
@@ -163,24 +165,48 @@ func (lt *landscapeTextures) repaint(dev *gpu.Device, imgs landscapeImages) erro
 	return nil
 }
 
-// syncLandscape runs every frame until the landscape sheets are painted: it keeps the landscape zone requested and, once the zone has downloaded, uploads the real sheets over the placeholders. A failed download leaves the placeholders until the player retries it from the download banner.
+// Paint the sheets even if a relief file failed. The base buildings remain
+// visible while the download banner offers a retry for the missing files.
 func (r *toonRenderer) syncLandscape(dev *gpu.Device) {
 	lt := r.landscape
-	if lt == nil || lt.painted {
+	if lt == nil || (lt.painted && len(lt.pendingRelief) == 0) {
 		return
 	}
 	zoneLoader.request(zoneLandscape)
-	if !zoneLoader.state(zoneLandscape).complete() {
-		return
+	// The sheets and the models can finish independently, including on retry.
+	// Check the cache first so a missing sheet never causes per-frame decoding.
+	upload := len(lt.pendingRelief) != 0 && landscapeFilesReady(districtReliefFiles)
+	if upload {
+		if err := r.uploadDistrictRelief(dev); err != nil {
+			log.Printf("aether: district relief: %v", err)
+		}
+		lt.pendingRelief = nil
 	}
-	lt.painted = true
-	imgs, err := downloadedLandscape()
-	if err == nil {
-		err = lt.repaint(dev, imgs)
-	}
-	if err != nil {
+	if !lt.painted && landscapeFilesReady(landscapeSheetFiles) {
+		lt.painted = true
+		imgs, err := downloadedLandscape()
+		if err == nil {
+			err = lt.repaint(dev, imgs)
+		}
+		if err == nil {
+			return // repaint also uploaded the new palette swatches.
+		}
 		log.Printf("aether: landscape sheets: %v (keeping placeholder colours)", err)
 	}
+	if upload {
+		if err := lt.craft.UpdateImage(dev, lt.atlas.image); err != nil {
+			log.Printf("aether: relief swatches: %v", err)
+		}
+	}
+}
+
+func landscapeFilesReady(files []string) bool {
+	for _, file := range files {
+		if _, ok := zoneAssets.get(file); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func finish(name string, col uint32) (tile int, meters float32) {
