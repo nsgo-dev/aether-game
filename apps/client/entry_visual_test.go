@@ -3,8 +3,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -187,5 +189,44 @@ func TestSimultaneousHitsStayLegible(t *testing.T) {
 	}
 	if y := hits.place(550, 260, 17); y != 260 {
 		t.Errorf("unrelated hit moved to %g", y)
+	}
+}
+
+// A touch event and a narrow window must not replace the desktop action bar.
+func TestDesktopInputLayout(t *testing.T) {
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		t.Skip("native mobile target")
+	}
+	restoreGlobals(t)
+	dir := os.Getenv("AETHER_ENTRY_AUDIT_DIR")
+	opts := []nsgotest.Option{nsgotest.Size(1280, 760), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomMac, Pointer: core.PointerCoarse})}
+	if dir == "" {
+		opts = append(opts, nsgotest.NoGPU())
+	} else if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: "desktop-input", name: "星澜", classIdx: 2, startInHub: true, ephemeralSave: true})
+		return node
+	}, opts...)
+	waitApp(t, app, "keyboard action bar", func() bool { return state.hasSnap && app.Exists("id:hud-action-bar") })
+	for _, w := range []core.Points{1280, 844, 640, 1280} {
+		app.Resize(w, max(420, w*760/1280))
+		app.Advance(time.Second / 30)
+		// Synthetic touch reports are available in the headless runner.
+		if nsgotest.Target() == "" {
+			app.Touch("id:aether-root", core.Point{X: w / 2, Y: 210}).Lift()
+		}
+		app.Advance(time.Second / 30)
+		if state.touch != nil || app.Exists("id:touch-controls") || app.Exists("id:touch-shields") || !app.Exists("id:hud-action-bar") {
+			t.Fatalf("desktop width %v: expected keyboard bar without virtual controls or press shields", w)
+		}
+		if dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("keyboard_%d.png", int(w))), app.CapturePNG(), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
