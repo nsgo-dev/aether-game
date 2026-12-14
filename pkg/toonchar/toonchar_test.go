@@ -1116,3 +1116,76 @@ func TestVRMStandingTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestVRMStopRecovery(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := func(float32, float32) float32 { return 0 }
+	t.Run("jumpDuringStop", func(t *testing.T) {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		for i := -120; i <= 10; i++ {
+			speed := float32(7.5)
+			if i > 0 {
+				speed *= float32(math.Exp(-20 * float64(i) / 60))
+			}
+			a.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Speed: speed, Time: float32(i+120) / 60})
+		}
+		before := a.JointWorld(toonchar.VRMHips)
+		a.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Airborne: true, Time: 131.0 / 60})
+		after := a.JointWorld(toonchar.VRMHips)
+		if rise := after[13] - before[13]; rise > .06 {
+			t.Fatalf("hip popped %.4f m at takeoff", rise)
+		}
+	})
+	for _, hz := range []int{20, 60, 120} {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		dt := time.Second / time.Duration(hz)
+		var loaded math3d.Vec3
+		for i := -2 * hz; i <= hz; i++ {
+			speed := float32(7.5)
+			if i > 0 {
+				speed = 7.5 * float32(math.Exp(-20*float64(i)/float64(hz)))
+			}
+			root := math3d.Translate(math3d.Vec3{Z: min(0, float32(i)*7.5/float32(hz))})
+			a.UpdateOnGround(dt, root, toonchar.AnimState{Speed: speed, Time: float32(i)/float32(hz) + 2}, flat)
+			hips := a.JointWorld(toonchar.VRMHips).TransformPoint(math3d.Vec3{})
+			if i == hz/5 {
+				loaded = hips
+			}
+			if i >= hz/5 {
+				for _, idx := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+					foot := a.JointWorld(idx)
+					for _, z := range []float32{-.065, .065, .155} {
+						probe := foot.TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[idx][13], Z: z})
+						if probe.Y < -.005 {
+							t.Fatalf("%d Hz frame %d foot %d below ground: %.5f", hz, i, idx, probe.Y)
+						}
+					}
+				}
+			}
+			if i == hz {
+				drop, shift := hips.Y-loaded.Y, hips.Z-loaded.Z
+				t.Logf("%d Hz drop %.4f m, shift %.4f m", hz, drop, shift)
+				if drop < .025 || drop > .11 || shift < .012 || shift > .07 {
+					t.Errorf("%d Hz missing or excessive braking response", hz)
+				}
+			}
+		}
+	}
+}

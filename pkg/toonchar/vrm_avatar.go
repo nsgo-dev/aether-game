@@ -891,6 +891,7 @@ type VRMAnimator struct {
 	landingTime   float32
 	landingWeight float32
 	acceleration  float32
+	braking       float32
 	slope         float32
 	downBlend     float32
 	downTime      float32
@@ -984,8 +985,22 @@ func (a *VRMAnimator) advanceGait(dt time.Duration, st AnimState) {
 	steps := max(1, int(math.Round(dt.Seconds()*120)))
 	step := float32(dt.Seconds() / float64(steps))
 	response := float32(1 - math.Exp(-18*float64(step)))
+	grounded := !st.Airborne && !st.Down && !st.Swimming && !st.Flying && st.MountPose == MountPoseNone
+	grounded = grounded && a.airBlend+a.mountBlend+a.swimBlend+a.flyBlend+a.downBlend < .01
+	recovery := float32(1 - math.Exp(-9*float64(step)))
 	for range steps {
 		a.acceleration += (clampRange((st.Speed-a.speedFilt)*.55, -1, 1) - a.acceleration) * response
+		// Absorb rapid speed loss near a stop, then release the load more slowly than it builds.
+		load := float32(0)
+		if grounded {
+			load = clamp01((-a.acceleration-.12)/.68) * clamp01((3-st.Speed)/2)
+		}
+		// Let the blended action take over any remaining compression on takeoff.
+		rate := response
+		if load < a.braking {
+			rate = recovery
+		}
+		a.braking += (load - a.braking) * rate
 		a.speedFilt += (st.Speed - a.speedFilt) * response
 		targetMove := clamp01((a.speedFilt - 0.12) / 0.55)
 		a.moveBlend += (targetMove - a.moveBlend) * response
@@ -1407,6 +1422,26 @@ func (a *VRMAnimator) JointWorld(idx int) math3d.Mat4 {
 	return a.worldBuf[idx]
 }
 
+// Lower the pelvis behind the leading foot while keeping the recorded ankle positions and orientations for the terrain solver.
+func (a *VRMAnimator) brace(load float32) {
+	joints := a.poseBuf.Joints
+	hips := joints[VRMHips]
+	shift := math3d.Vec3{Y: -.099 * load, Z: -.052 * load}
+	for _, leg := range []int{VRMLeftUpperLeg, VRMRightUpperLeg} {
+		thigh := hips.Mul(joints[leg])
+		knee := thigh.Mul(joints[leg+1])
+		ankle := knee.Mul(joints[leg+2])
+		pole := knee.Pos.Add(math3d.Vec3{Z: .17 * load})
+		_, _, swing, flex := anim3d.SolveTwoBoneIK(thigh.Pos, knee.Pos, ankle.Pos, ankle.Pos.Sub(shift), pole)
+		upper := swing.Mul(thigh.Rot)
+		lower := flex.Mul(swing).Mul(knee.Rot)
+		joints[leg].Rot = hips.Rot.Inverse().Mul(upper).Norm()
+		joints[leg+1].Rot = upper.Inverse().Mul(lower).Norm()
+		joints[leg+2].Rot = lower.Inverse().Mul(ankle.Rot).Norm()
+	}
+	joints[VRMHips].Pos = hips.Pos.Add(shift)
+}
+
 // Distribute turns along the spine, lower the centre of mass on impact and counter-rotate the ankles as the knees flex.
 func (a *VRMAnimator) balance(st AnimState, fitFeet bool) {
 	weight := (1 - a.mountBlend) * (1 - a.swimBlend) * (1 - a.flyBlend) * (1 - a.downBlend) * (1 - a.castBlend)
@@ -1424,7 +1459,8 @@ func (a *VRMAnimator) balance(st AnimState, fitFeet bool) {
 	}
 	// Relaxed breathing remains visible through the idle hold.
 	breath := float32(math.Sin(float64(a.idleTime)*2.17)) * (1 - a.moveBlend) * ground
-	lean := ground*(.105*a.acceleration+.085*speed+.17*a.slope) + .18*impact
+	brake := a.braking * ground
+	lean := ground*(.105*a.acceleration+.085*speed+.17*a.slope) + .18*impact + .24*brake
 	joints := a.poseBuf.Joints
 	rotate := func(i int, x, y, z float32) {
 		joints[i].Rot = stanceAxisQ(x, y, z).Mul(joints[i].Rot).Norm()
@@ -1433,6 +1469,9 @@ func (a *VRMAnimator) balance(st AnimState, fitFeet bool) {
 	sway := float32(math.Cos(phase)) * a.moveBlend * ground
 	joints[VRMHips].Pos.Y += .006*breath - .081*impact
 	joints[VRMHips].Pos.X += .016*sway + .035*bank
+	if brake > .001 {
+		a.brace(brake)
+	}
 	rotate(VRMSpine, lean*.59, .13*turn, -.14*bank)
 	rotate(VRMChest, lean*.41-.018*breath, .11*turn+.046*sway, -.09*bank)
 	rotate(VRMNeck, -.56*lean, .18*turn-.025*sway, .12*bank)
