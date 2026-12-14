@@ -3330,11 +3330,22 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 	}
 
 	// 2. Tab 0 (野外采集): the server only harvests nodes within reach, so a remote press on Ore Vein (0) is refused; teleport to the Sanctuary statue next to Herb Patch (1), harvest it, then spend today's single node refresh.
+	// A frame can drain several profiles. Only the system chat retains the refusal when a later update replaces LastNotice.
+	chatBefore := state.localChatVer
 	app.Press("id:gather-btn-0")
 	waitFor(func() bool {
-		up := state.profileSig.Get()
-		return up != nil && strings.Contains(protocol.RenderNotice(up.LastNotice), "太远")
+		lines := state.localSysChat
+		added := min(state.localChatVer-chatBefore, uint64(len(lines)))
+		for _, line := range lines[len(lines)-int(added):] {
+			if strings.Contains(line.text, world.GatherNodes[0].Name) && strings.Contains(line.text, "太远") {
+				return true
+			}
+		}
+		return false
 	}, "remote gather on Ore Vein node 0 refused")
+	if pv := state.activeProfessions(); pv == nil || pv.GatheredMask&1 != 0 {
+		t.Fatal("expected Ore Vein node 0 to remain available after the refusal")
+	}
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
 	waitFor(func() bool {
 		herb := world.GatherNodes[1]
