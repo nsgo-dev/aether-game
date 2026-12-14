@@ -146,6 +146,13 @@ func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, ya
 	}
 }
 
+func solePivot(forwardY float32) float32 {
+	if forwardY > 0 {
+		return -.065
+	}
+	return .155
+}
+
 // Predict the footprint from the remaining distance to mid-stance (9% of a cycle past strike). Keep it in world space until the shoe clears the floor.
 func (contact *footContact) runningOffset(root math3d.Mat4, ankle math3d.Transform, forward, foot math3d.Vec3, yaw, sole, phase, stride, blend, curvature float32) math3d.Vec3 {
 	scale := root[5]
@@ -169,10 +176,7 @@ func (contact *footContact) runningOffset(root math3d.Mat4, ankle math3d.Transfo
 	twist := float32(math.Remainder(float64(contact.runYaw-heading), 2*math.Pi))
 	contact.twist = clampRange(twist, -.55, .55) * blend
 	// The heel and toe share one flat footprint. Rotate around the lower end of the shoe as the ankle rolls forward.
-	pivot := float32(.155)
-	if forward.Y > 0 {
-		pivot = -.065
-	}
+	pivot := solePivot(forward.Y)
 	flat := math3d.Vec3{X: forward.X, Z: forward.Z}.Norm()
 	roll := flat.Scale(pivot).Sub(ankle.Rot.RotateVec3(math3d.Vec3{Y: -sole, Z: pivot}))
 	roll.Y = 0
@@ -234,12 +238,12 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		forward := l.ankle.Rot.RotateVec3(math3d.Vec3{Z: 1})
 		up := l.ankle.Rot.RotateVec3(math3d.Vec3{Y: 1})
 		clearance := sole*up.Y + max(.065*forward.Y, -.155*forward.Y)
-		var run, phase float32
+		var run, phase, support float32
 		if a.runBlend > 0 {
 			// The bundled jog samples the left strike at cycle -.10, with the right half a cycle later. Ease in before touchdown and keep full vertical support through toe-off even when horizontal locking is still blending in.
 			phase = float32(math.Remainder(float64(a.runPhase)+.1-.5*float64(i), 1))
 			v := clamp01(min((phase+.10)/.095, (.32-phase)/.10))
-			support := v * v * (3 - 2*v)
+			support = v * v * (3 - 2*v)
 			run = a.runBlend * support
 			l.weight = max(l.weight, (1-airBlend)*support)
 		}
@@ -279,22 +283,37 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 			l.weight = 0
 			continue
 		}
-		pitch := -float32(math.Atan(float64((toe - heel) / .22)))
-		roll := float32(math.Atan(float64((left - right) / .134)))
+		slopeX, slopeZ := (left-right)/.134, (toe-heel)/.22
+		pitch := -float32(math.Atan(float64(slopeZ)))
+		roll := float32(math.Atan(float64(slopeX)))
 		// Keep the recorded heel strike and toe roll. The lower end of the rotated sole determines ankle clearance.
 		center := (left + right) * .5
 		l.target.Y = max(sole, clearance) + center
 		if run > 0 {
 			l.target.Y = max(l.target.Y, l.ankle.Pos.Y+center)
 		}
-		l.rotation = stanceAxisQ(clampRange(pitch, -.54, .54), 0, clampRange(roll, -.39, .39)).Mul(stanceAxisQ(0, contact.twist, 0)).Mul(l.ankle.Rot)
+		twist := stanceAxisQ(0, contact.twist, 0)
+		l.rotation = stanceAxisQ(clampRange(pitch, -.54, .54), 0, clampRange(roll, -.39, .39)).Mul(twist).Mul(l.ankle.Rot)
 		// A step edge breaks the planar slope assumption. Check the actual tilted heel, ball and toe rather than raising both legs on every incline.
 		edge := math.Abs(float64(heel+(toe-heel)*(.065/.22)-center)) > .002
 		if !edge && run > 0 && (heel != toe || left != right) {
+			// Bank around the planted heel or toe. Rotating around the ankle alone shifts the contact point as the shoe rolls.
+			probe := math3d.Vec3{Y: -sole, Z: solePivot(forward.Y)}
+			flat := twist.RotateVec3(l.ankle.Rot.RotateVec3(probe))
+			shift := flat.Sub(l.rotation.RotateVec3(probe)).Scale(run / l.weight)
+			l.target.X += shift.X
+			l.target.Z += shift.Z
+			rise := shift.X*slopeX + shift.Z*slopeZ
+			center += rise
+			l.target.Y += rise
+			// While IK blends in, part of the recorded swing still follows level ground. Carry the uphill heel over the remaining rise until touchdown.
+			if phase < 0 && center > 0 {
+				l.target.Y += center * (1 - support) * a.runBlend
+			}
 			// Project both ends of a banked running shoe onto the sampled plane without additional terrain queries.
 			for _, z := range [...]float32{-.065, .155} {
 				offset := l.rotation.RotateVec3(math3d.Vec3{Y: -sole, Z: z})
-				h := center + offset.X*(left-right)/.134 + offset.Z*(toe-heel)/.22
+				h := center + offset.X*slopeX + offset.Z*slopeZ
 				l.target.Y = max(l.target.Y, h-offset.Y)
 			}
 		}
