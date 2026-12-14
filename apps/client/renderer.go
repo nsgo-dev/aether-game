@@ -156,6 +156,7 @@ type peerAnimState struct {
 	lodPhase       bool
 	lastJoints     []math3d.Mat4
 	lastVRMRoot    math3d.Mat4
+	lastVRMInput   toonchar.AnimState
 	lodAccumDT     time.Duration
 	steps          stepClock
 	handClear      [2]bool
