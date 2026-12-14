@@ -1370,8 +1370,12 @@ func (r *toonRenderer) updateVRMPose(anim *peerAnimState, worldMat math3d.Mat4, 
 	if anim.vrmAnim == nil {
 		anim.vrmAnim = toonchar.NewVRMAnimator(r.vrmRig)
 	}
-	if distantLOD && len(anim.lastJoints) != 0 && (uint64(r.shadowTick)+anim.lodSeed)%2 == 1 {
-		// Hold the local pose between solves, but follow the latest interpolated position, turn and mount transform.
+	// Stagger fast displays by actor. Advance on pose evaluation even when the frame is built without encoding shadows. A 9 ms window tolerates 120 Hz jitter while keeping 60 and 90 Hz motion at full cadence.
+	const maxPoseHold = 9 * time.Millisecond
+	hold := anim.lodPhase && distantLOD && len(anim.lastJoints) != 0 && dt > 0 && dt <= maxPoseHold
+	anim.lodPhase = !anim.lodPhase
+	if hold {
+		// Keep the current position, rotation and mount transform even when the local pose is held.
 		anim.lodAccumDT += dt
 		if worldMat == anim.lastVRMRoot {
 			return anim.lastJoints

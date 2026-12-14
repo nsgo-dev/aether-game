@@ -475,8 +475,8 @@ func TestDistantVRMRootMotion(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := toonRenderer{vrmRig: av.Rig}
-	actor := &peerAnimState{lodSeed: 1}
-	const dt = time.Second / 60
+	actor := &peerAnimState{}
+	const dt = time.Second / 120
 	st := toonchar.AnimState{Speed: 4}
 	draw := func(root math3d.Mat4, distant bool) []math3d.Mat4 {
 		joints := r.updateVRMPose(actor, root, st, dt, distant)
@@ -485,11 +485,9 @@ func TestDistantVRMRootMotion(t *testing.T) {
 		}
 		return joints
 	}
-	r.shadowTick = int(actor.lodSeed % 2)
 	original := append([]math3d.Mat4(nil), draw(math3d.Mat4Identity(), true)...)
 	hand := actor.vrmAnim.JointWorld(toonchar.VRMRightHand)
 	actor.paletteDirty = false
-	r.shadowTick++
 	_, rider, _, ok := computeMountTransforms(1, 4, .3, -2, .6, 1.1, 5, .3, .4)
 	if !ok {
 		t.Fatal("missing mount transform")
@@ -510,13 +508,11 @@ func TestDistantVRMRootMotion(t *testing.T) {
 	if !actor.paletteDirty || actor.lodAccumDT != dt {
 		t.Fatalf("moving skipped frame: dirty=%v dt=%v", actor.paletteDirty, actor.lodAccumDT)
 	}
-	r.shadowTick++
 	draw(rider, true)
 	if actor.lodAccumDT != 0 {
 		t.Fatal("accumulated frame time not consumed")
 	}
 	actor.paletteDirty = false
-	r.shadowTick++
 	draw(rider, true)
 	if actor.paletteDirty {
 		t.Fatal("stationary skipped frame rewrote palette")
@@ -524,5 +520,48 @@ func TestDistantVRMRootMotion(t *testing.T) {
 	draw(rider, false)
 	if actor.lodAccumDT != 0 || !actor.paletteDirty {
 		t.Fatal("near frame did not resume full solve")
+	}
+}
+
+// Compare in root space so a translated character with frozen limbs cannot pass.
+func TestDistantGaitCadence(t *testing.T) {
+	av, err := cachedVRMAvatarCPU()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hz := range []int{20, 30, 60, 90, 120, 144} {
+		dt := time.Second / time.Duration(hz)
+		for _, submit := range []bool{true, false} {
+			r := toonRenderer{vrmRig: av.Rig, shadowTick: 1}
+			actor := &peerAnimState{}
+			var prev math3d.Mat4
+			held, consecutive := 0, 0
+			for i := -hz; i < hz; i++ {
+				st := toonchar.AnimState{Speed: 4.2, Time: float32(hz+i) / float32(hz), State: toonchar.CharRun}
+				r.updateVRMPose(actor, math3d.Mat4Identity(), st, dt, true)
+				foot := actor.vrmAnim.JointWorld(toonchar.VRMLeftFoot)
+				if i >= 0 && prev == foot {
+					held++
+					consecutive++
+				} else {
+					consecutive = 0
+				}
+				if consecutive > 1 {
+					t.Errorf("%d Hz submit=%t: consecutive stale feet at frame %d", hz, submit, i)
+					break
+				}
+				prev = foot
+				if submit {
+					r.shadowTick++
+				}
+			}
+			want := 0
+			if hz >= 120 {
+				want = hz / 2
+			}
+			if held != want {
+				t.Errorf("%d Hz submit=%t: held foot %d frames, want %d", hz, submit, held, want)
+			}
+		}
 	}
 }
