@@ -1,4 +1,4 @@
-.PHONY: preview-hub build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
+.PHONY: preview-hub preview-districts build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -8,6 +8,8 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 # The gear_* parts are not shipped on their own: hero_accessories.assembly.yaml assembles them, skinned to the hero rig, into hero_accessories.glb.
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
+# Prefer a project-local preview build when KILN was not set by the caller.
+PREVIEW_KILN := $(or $(KILN),$(wildcard bin/kiln),kiln)
 KILN ?= kiln
 FIELD_OUT := apps/client/assets/models/field
 # The cloud and mountain ridge sculpts compile into the field scenery set (build-field), not by the generic loop below.
@@ -18,8 +20,11 @@ SCULPT_SRC := $(filter-out $(FIELD_SCULPT),$(sort $(shell find assets_src -name 
 MODEL_OUT := apps/client/assets/models
 WORLD_ZONE_OUT := apps/client/resources/zones/world
 
+preview-districts:
+	go run ./cmd/kilnhub -kiln "$(PREVIEW_KILN)" -district all
+
 preview-hub:
-	go run ./cmd/kilnhub -kiln "$(KILN)" -o bin/hub.png
+	go run ./cmd/kilnhub -kiln "$(PREVIEW_KILN)" -o bin/hub.png
 
 build-models: build-wardrobe build-field build-sanctuary
 	@for f in $(SCULPT_SRC); do \

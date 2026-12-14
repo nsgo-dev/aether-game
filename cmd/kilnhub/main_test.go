@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -14,7 +15,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/world3d"
 )
 
-func TestHubTerrainRoundTrip(t *testing.T) {
+func previewFixture(t *testing.T) (string, func(string) []byte) {
+	t.Helper()
 	root := t.TempDir()
 	read := func(file string) []byte {
 		t.Helper()
@@ -24,7 +26,7 @@ func TestHubTerrainRoundTrip(t *testing.T) {
 		}
 		return b
 	}
-	for _, name := range []string{"scenes/hub.scene.yaml", "resources/zones/landscape/ground.jpg", "assets/art/floor_plaza.jpg"} {
+	for _, name := range []string{"scenes/hub.scene.yaml", "resources/zones/landscape/ground.jpg", "resources/zones/landscape/leaf.png", "assets/art/floor_plaza.jpg"} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
@@ -36,8 +38,12 @@ func TestHubTerrainRoundTrip(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "stage"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	return root, read
+}
+func TestHubTerrainRoundTrip(t *testing.T) {
+	root, read := previewFixture(t)
 	original := read(filepath.Join(root, "scenes", "hub.scene.yaml"))
-	if err := stageHub(root, "stage"); err != nil {
+	if err := stageHub(root, "stage", ""); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(original, read(filepath.Join(root, "scenes", "hub.scene.yaml"))) {
@@ -97,5 +103,69 @@ func TestHubTerrainRoundTrip(t *testing.T) {
 		if decode(l.Albedo).Bounds().Empty() {
 			t.Fatal(l.Name)
 		}
+	}
+}
+
+func TestDistrictPreviews(t *testing.T) {
+	if err := renderHub("", "", "", "../canal"); err == nil || !strings.Contains(err.Error(), "unknown district") {
+		t.Fatal(err)
+	}
+	if err := renderHub("", "one.png", "", "all"); err == nil {
+		t.Fatal("all districts cannot share one output")
+	}
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		t.Run(spot.ID, func(t *testing.T) {
+			root, read := previewFixture(t)
+			if err := stageHub(root, "stage", spot.ID); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := sceneformat.Parse(read(filepath.Join(root, "stage", "hub.scene.yaml")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if doc.Name != spot.Name {
+				t.Fatal(doc.Name)
+			}
+			models := map[string]int{}
+			ids := map[string]bool{}
+			for _, layer := range doc.Layers {
+				for _, obj := range layer.Objects {
+					if ids[obj.ID] {
+						t.Fatalf("duplicate object %q", obj.ID)
+					}
+					ids[obj.ID] = true
+					if obj.ID == "main_camera" && (obj.Camera == nil || math.Hypot(float64(obj.X-spot.X), float64(obj.PosZ-spot.Z)) > 20) {
+						t.Fatal("camera outside district")
+					}
+					if obj.Model != "" {
+						base := filepath.Join("..", "..", "apps", "client")
+						if strings.HasPrefix(obj.Model, "stage/") {
+							base = root
+						}
+						if _, err := os.Stat(filepath.Join(base, obj.Model)); err != nil {
+							t.Fatal(err)
+						}
+						models[strings.TrimSuffix(filepath.Base(obj.Model), ".glb")]++
+					}
+				}
+			}
+			if !ids["main_camera"] || !ids["sun_light"] || !ids["overworld_ground"] || ids["sanctuary_paving"] {
+				t.Fatal("incorrect district layers")
+			}
+			for _, prop := range world.DistrictLayouts[spot.ID] {
+				if models[prop.Model] == 0 {
+					t.Errorf("missing %s", prop.Model)
+				}
+			}
+			if spot.ID == "azure" && (!ids["water-azure"] || models["sail_rotor"] == 0 || models["sail_rotor"] != models["sail_mill"]) {
+				t.Fatal("bay or rotor missing")
+			}
+			if spot.ID == "canal" && (!ids["water-emerald-lake"] || models["river_punt"] != 2) {
+				t.Fatal("canal or boats missing")
+			}
+			if spot.ID == "shrine" && models["flower_cherry-leaves"] != models["flower_cherry"] {
+				t.Fatal("missing cherry crowns")
+			}
+		})
 	}
 }

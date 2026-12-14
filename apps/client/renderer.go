@@ -1030,7 +1030,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		for j := range obj.relief {
 			obj.relief[j].mat = craftMat
 		}
-		mesh := botanicalMesh(name)
+		mesh := toonchar.BotanicalMesh(name)
 		if len(mesh.Indices) > 0 {
 			gm, err := uploadMesh(name+".leaves", mesh)
 			if err != nil {
@@ -1040,7 +1040,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		}
 	}
 	for _, name := range []string{"grassland", "lupine", "oats", "willow", "copse", "petals", "scrub"} {
-		gm, err := uploadMesh(name, botanicalMesh(name))
+		gm, err := uploadMesh(name, toonchar.BotanicalMesh(name))
 		if err != nil {
 			return err
 		}

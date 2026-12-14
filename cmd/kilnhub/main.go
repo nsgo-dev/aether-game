@@ -1,4 +1,4 @@
-// Command kilnhub renders the sanctuary scene with the procedural overworld terrain using Kiln.
+// Command kilnhub renders the sanctuary or a fast travel district on the procedural overworld terrain using Kiln.
 package main
 
 import (
@@ -25,23 +25,44 @@ import (
 
 func main() {
 	kiln := flag.String("kiln", "kiln", "Kiln executable")
-	out := flag.String("o", "bin/hub.png", "output PNG")
+	out := flag.String("o", "", "output PNG")
 	size := flag.String("size", "1280x720", "output WxH")
+	district := flag.String("district", "", "fast travel district ID or all")
 	flag.Parse()
-	if err := renderHub(*kiln, *out, *size); err != nil {
+	if err := renderHub(*kiln, *out, *size, *district); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func renderHub(kiln, out, size string) error {
+func renderHub(kiln, out, size, district string) error {
+	if district == "all" {
+		if out != "" {
+			return fmt.Errorf("-o requires a single district")
+		}
+		for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+			if err := renderHub(kiln, "", size, spot.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if _, ok := districtViews[district]; district != "" && !ok {
+		return fmt.Errorf("unknown district %q", district)
+	}
+	if out == "" {
+		out = "bin/hub.png"
+		if district != "" {
+			out = "bin/" + district + ".png"
+		}
+	}
 	root := filepath.Join("apps", "client")
 	dir, err := os.MkdirTemp(root, ".kiln-hub-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if err = stageHub(root, filepath.Base(dir)); err != nil {
+	if err = stageHub(root, filepath.Base(dir), district); err != nil {
 		return err
 	}
 	if err = os.MkdirAll(filepath.Dir(out), 0755); err != nil {
@@ -54,7 +75,7 @@ func renderHub(kiln, out, size string) error {
 	return cmd.Run()
 }
 
-func stageHub(root, folder string) error {
+func stageHub(root, folder, district string) error {
 	src, err := os.ReadFile(filepath.Join(root, "scenes", "hub.scene.yaml"))
 	if err != nil {
 		return err
@@ -72,10 +93,12 @@ func stageHub(root, folder string) error {
 		return err
 	}
 	hm := world.OverworldTerrain()
+	normalized := *hm
+	normalized.Heights = slices.Clone(hm.Heights)
 	lo, hi := slices.Min(hm.Heights), slices.Max(hm.Heights)
 	// Keep negative valleys and mountain peaks within the unsigned 16-bit heightmap.
 	for i, h := range hm.Heights {
-		hm.Heights[i] = (h - lo) / (hi - lo)
+		normalized.Heights[i] = (h - lo) / (hi - lo)
 	}
 	terrain := world3d.TerrainDoc{Version: 1, Name: "Overworld", Origin: &[3]float32{hm.Origin.X, hm.Origin.Y + lo*hm.HeightScale, hm.Origin.Z}, CellSize: hm.CellSize, HeightScale: (hi - lo) * hm.HeightScale, Heightmap: folder + "/height.png", SplatMaps: []string{folder + "/biomes.png", folder + "/roads.png"}}
 	write := func(path string, data []byte) error {
@@ -88,7 +111,7 @@ func stageHub(root, folder string) error {
 		}
 		return write(name, buf.Bytes())
 	}
-	if err = writePNG(terrain.Heightmap, hm.ToGray16()); err != nil {
+	if err = writePNG(terrain.Heightmap, normalized.ToGray16()); err != nil {
 		return err
 	}
 	biomes, roads := surfaceWeights(hm)
@@ -120,40 +143,45 @@ func stageHub(root, folder string) error {
 	if err = write(terrainPath, data); err != nil {
 		return err
 	}
-	floor, err := os.ReadFile(filepath.Join(root, "assets", "art", "floor_plaza.jpg"))
-	if err != nil {
-		return err
-	}
-	img, err := jpeg.Decode(bytes.NewReader(floor))
-	if err != nil {
-		return err
-	}
-	// A masked plane has the same radial UV mapping as the client's unit disc.
-	tile := image.NewNRGBA(img.Bounds())
-	for y := range tile.Rect.Dy() {
-		for x := range tile.Rect.Dx() {
-			u, v := (float64(x)+.5)*2/float64(tile.Rect.Dx())-1, (float64(y)+.5)*2/float64(tile.Rect.Dy())-1
-			if u*u+v*v <= 1 {
-				tile.Set(x, y, img.At(x, y))
+	objects := []sceneformat.ObjectDoc{{ID: "overworld_ground", Terrain: terrainPath}}
+	if district != "" {
+		if err := districtScene(doc, hm, district, root, folder, write, writePNG); err != nil {
+			return err
+		}
+	} else {
+		floor, err := os.ReadFile(filepath.Join(root, "assets", "art", "floor_plaza.jpg"))
+		if err != nil {
+			return err
+		}
+		img, err := jpeg.Decode(bytes.NewReader(floor))
+		if err != nil {
+			return err
+		}
+		// A masked plane has the same radial UV mapping as the client's unit disc.
+		tile := image.NewNRGBA(img.Bounds())
+		for y := range tile.Rect.Dy() {
+			for x := range tile.Rect.Dx() {
+				u, v := (float64(x)+.5)*2/float64(tile.Rect.Dx())-1, (float64(y)+.5)*2/float64(tile.Rect.Dy())-1
+				if u*u+v*v <= 1 {
+					tile.Set(x, y, img.At(x, y))
+				}
 			}
 		}
+		if err = writePNG(folder+"/plaza.png", tile); err != nil {
+			return err
+		}
+		stone, err := resource.Encode(&resource.Material{Header: resource.NewHeader(resource.KindMaterial), Texture: folder + "/plaza.png", Alpha: resource.AlphaSettings{Mode: "cutout"}})
+		if err != nil {
+			return err
+		}
+		mat := folder + "/plaza.material.yaml"
+		if err = write(mat, stone); err != nil {
+			return err
+		}
+		diameter := float32(world.PlazaRadius * 2)
+		objects = append(objects, sceneformat.ObjectDoc{ID: "sanctuary_paving", Mesh: "plane", Material: mat, ScaleX: &diameter, ScaleZ: &diameter, Y: .022, CastShadow: "off", Properties: map[string]any{"animeKind": "gouache_ground"}})
 	}
-	if err = writePNG(folder+"/plaza.png", tile); err != nil {
-		return err
-	}
-	stone, err := resource.Encode(&resource.Material{Header: resource.NewHeader(resource.KindMaterial), Texture: folder + "/plaza.png", Alpha: resource.AlphaSettings{Mode: "cutout"}})
-	if err != nil {
-		return err
-	}
-	mat := folder + "/plaza.material.yaml"
-	if err = write(mat, stone); err != nil {
-		return err
-	}
-	diameter := float32(world.PlazaRadius * 2)
-	doc.Layers = append(doc.Layers, sceneformat.LayerDoc{Name: "Overworld", Objects: []sceneformat.ObjectDoc{
-		{ID: "overworld_ground", Terrain: terrainPath},
-		{ID: "sanctuary_paving", Mesh: "plane", Material: mat, ScaleX: &diameter, ScaleZ: &diameter, Y: .022, CastShadow: "off", Properties: map[string]any{"animeKind": "gouache_ground"}},
-	}})
+	doc.Layers = append(doc.Layers, sceneformat.LayerDoc{Name: "Overworld", Objects: objects})
 	data, err = sceneformat.Encode(doc)
 	if err != nil {
 		return err

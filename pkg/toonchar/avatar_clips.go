@@ -34,6 +34,9 @@ type AvatarClips struct {
 	active                     *gltf.Animation
 	elapsed, fade              float32
 	initialized                bool
+	localSource                []math3d.Transform
+	offset, sourceOffset       math3d.Vec3
+	poseReady, localFade       bool
 }
 
 func newAvatarClips(doc *gltf.Document, mapped []uint16, normalize math3d.Mat4) (*AvatarClips, []uint16) {
@@ -146,9 +149,45 @@ func (p *AvatarClips) selectClip(st AnimState) (*gltf.Animation, bool) {
 	}
 }
 
-func (p *AvatarClips) sample(clip *gltf.Animation, t float32) bool {
+func (p *AvatarClips) applyLocal(clip *gltf.Animation, t float32) {
 	copy(p.pose.Nodes, p.rest)
 	clip.Apply(&p.pose, t)
+}
+
+func (p *AvatarClips) sample(clip *gltf.Animation, t float32) bool {
+	p.applyLocal(clip, t)
+	return p.pose.ComputeWorldMatrices() == nil
+}
+
+func (p *AvatarClips) sampleFrame(clip *gltf.Animation) bool {
+	p.applyLocal(clip, p.elapsed)
+	// The server moves the avatar. Remove net ground travel in model space, including animated ancestors, but keep cyclic sway.
+	p.offset = p.travel.Scale(-p.elapsed / clip.Duration)
+	blend := p.localFade && p.fade < 1
+	if clip == p.clips["jump"] {
+		// Measure the unblended hip height before removing the airborne arc. Keep the crouch.
+		if p.pose.ComputeWorldMatrices() != nil {
+			return false
+		}
+		p.offset.Y = min(0, p.rest[p.hips].WorldMatrix[13]-p.pose.Nodes[p.hips].WorldMatrix[13])
+		if !blend {
+			return true
+		}
+	}
+	if blend {
+		// Blend joint transforms before inverse bind matrices so a rotation stays centered on its authored pivot.
+		for i := range p.pose.Nodes {
+			n := &p.pose.Nodes[i]
+			if n.HasMatrix {
+				continue
+			}
+			to := math3d.Transform{Pos: n.Translation, Rot: n.Rotation, Scale: n.Scale}
+			local := p.localSource[i].Lerp(to, p.fade)
+			n.Translation, n.Rotation, n.Scale = local.Pos, local.Rot, local.Scale
+		}
+
+		p.offset = p.sourceOffset.Lerp(p.offset, p.fade)
+	}
 	return p.pose.ComputeWorldMatrices() == nil
 }
 
@@ -256,7 +295,19 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 	}
 	clip, loop := p.selectClip(st)
 	if !p.initialized || p.active != clip {
-		copy(p.previous, p.palette)
+		// A procedural palette has no matching local hierarchy. Preserve its displayed matrices through an interrupted fallback fade.
+		p.localFade = p.poseReady && clip != nil
+		if p.localFade {
+			if p.localSource == nil {
+				p.localSource = make([]math3d.Transform, len(p.pose.Nodes))
+			}
+			for i, n := range p.pose.Nodes {
+				p.localSource[i] = math3d.Transform{Pos: n.Translation, Rot: n.Rotation, Scale: n.Scale}
+			}
+			p.sourceOffset = p.offset
+		} else {
+			copy(p.previous, p.palette)
+		}
 		for _, m := range p.morphs.nodes {
 			copy(m.previous, m.current)
 		}
@@ -320,25 +371,20 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 		} else {
 			p.elapsed = min(p.elapsed, clip.Duration)
 		}
-		if !p.sample(clip, p.elapsed) {
+		if !p.sampleFrame(clip) {
 			clip = nil
 		} else {
-			// The server moves the avatar. Remove net ground travel in model space, including animated ancestors, but keep cyclic sway.
-			offset := p.travel.Scale(-p.elapsed / clip.Duration)
-			if clip == p.clips["jump"] {
-				// Keep the crouch, but the simulation already supplies the airborne arc.
-				offset.Y = min(0, p.rest[p.hips].WorldMatrix[13]-p.pose.Nodes[p.hips].WorldMatrix[13])
-			}
-			normalize = normalize.Mul(math3d.Translate(offset))
+			normalize = normalize.Mul(math3d.Translate(p.offset))
 		}
 	}
+	p.poseReady = clip != nil && (p.localFade || p.fade >= 1)
 	p.morphs.sample(p.weights[clip], p.elapsed, p.fade)
 	for i, j := range p.joints {
 		m := procedural[p.fallback[i]]
 		if clip != nil {
 			m = normalize.Mul(p.pose.Nodes[j].WorldMatrix).Mul(p.inverse[i])
 		}
-		if p.fade < 1 {
+		if p.fade < 1 && !p.localFade {
 			a, ra, sa, okA := p.previous[i].Decompose()
 			b, rb, sb, okB := m.Decompose()
 			if okA && okB {
