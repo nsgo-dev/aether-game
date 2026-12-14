@@ -468,3 +468,61 @@ func TestStrideSwitchToSnapshots(t *testing.T) {
 		}
 	}
 }
+
+func TestDistantVRMRootMotion(t *testing.T) {
+	av, err := cachedVRMAvatarCPU()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := toonRenderer{vrmRig: av.Rig}
+	actor := &peerAnimState{lodSeed: 1}
+	const dt = time.Second / 60
+	st := toonchar.AnimState{Speed: 4}
+	draw := func(root math3d.Mat4, distant bool) []math3d.Mat4 {
+		joints := r.updateVRMPose(actor, root, st, dt, distant)
+		if len(joints) != toonchar.VRMJointCount {
+			t.Fatalf("got %d joints", len(joints))
+		}
+		return joints
+	}
+	r.shadowTick = int(actor.lodSeed % 2)
+	original := append([]math3d.Mat4(nil), draw(math3d.Mat4Identity(), true)...)
+	hand := actor.vrmAnim.JointWorld(toonchar.VRMRightHand)
+	actor.paletteDirty = false
+	r.shadowTick++
+	_, rider, _, ok := computeMountTransforms(1, 4, .3, -2, .6, 1.1, 5, .3, .4)
+	if !ok {
+		t.Fatal("missing mount transform")
+	}
+	check := func(label string, got, want math3d.Mat4) {
+		t.Helper()
+		for j, v := range got {
+			if math.Abs(float64(v-want[j])) > 1e-5 {
+				t.Fatalf("%s element %d = %v, want %v", label, j, v, want[j])
+			}
+		}
+	}
+	moved := draw(rider, true)
+	for i, m := range moved {
+		check("skin", m, rider.Mul(original[i]))
+	}
+	check("hand", actor.vrmAnim.JointWorld(toonchar.VRMRightHand), rider.Mul(hand))
+	if !actor.paletteDirty || actor.lodAccumDT != dt {
+		t.Fatalf("moving skipped frame: dirty=%v dt=%v", actor.paletteDirty, actor.lodAccumDT)
+	}
+	r.shadowTick++
+	draw(rider, true)
+	if actor.lodAccumDT != 0 {
+		t.Fatal("accumulated frame time not consumed")
+	}
+	actor.paletteDirty = false
+	r.shadowTick++
+	draw(rider, true)
+	if actor.paletteDirty {
+		t.Fatal("stationary skipped frame rewrote palette")
+	}
+	draw(rider, false)
+	if actor.lodAccumDT != 0 || !actor.paletteDirty {
+		t.Fatal("near frame did not resume full solve")
+	}
+}

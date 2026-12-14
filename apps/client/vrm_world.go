@@ -1366,6 +1366,31 @@ func (wm *vrmWardrobeGPUMeshes) offhandWorldPoint(kind string, joints []math3d.M
 	return joints[toonchar.VRMLeftHand].TransformPoint(a.mid), true
 }
 
+func (r *toonRenderer) updateVRMPose(anim *peerAnimState, worldMat math3d.Mat4, st toonchar.AnimState, dt time.Duration, distantLOD bool) []math3d.Mat4 {
+	if anim.vrmAnim == nil {
+		anim.vrmAnim = toonchar.NewVRMAnimator(r.vrmRig)
+	}
+	if distantLOD && len(anim.lastJoints) != 0 && (uint64(r.shadowTick)+anim.lodSeed)%2 == 1 {
+		// Hold the local pose between solves, but follow the latest interpolated position, turn and mount transform.
+		anim.lodAccumDT += dt
+		if worldMat == anim.lastVRMRoot {
+			return anim.lastJoints
+		}
+		anim.lastJoints = anim.vrmAnim.PlacePose(worldMat)
+	} else {
+		stepDT := dt + anim.lodAccumDT
+		anim.lodAccumDT = 0
+		var height func(float32, float32) float32
+		if !distantLOD && st.OnTerrain {
+			height = r.supportHeight
+		}
+		anim.lastJoints = anim.vrmAnim.UpdateOnGround(stepDT, worldMat, st, height)
+	}
+	anim.lastVRMRoot = worldMat
+	anim.paletteDirty = true
+	return anim.lastJoints
+}
+
 func (r *toonRenderer) appendVRMCharacterDraws(
 	dev *gpu.Device,
 	anim *peerAnimState,
@@ -1379,27 +1404,9 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	if r.vrmRig == nil || len(r.vrmParts) == 0 {
 		return nil
 	}
-	if anim.vrmAnim == nil {
-		anim.vrmAnim = toonchar.NewVRMAnimator(r.vrmRig)
-	}
 	st.Weapon = toonchar.WeaponStanceForKind(wear.weaponKind)
 	st.Offhand = toonchar.OffhandStanceForKind(wear.offhandKind)
-	var joints []math3d.Mat4
-	if distantLOD && len(anim.lastJoints) != 0 && (uint64(r.shadowTick)+anim.lodSeed)%2 == 1 {
-		// Reuse the previous pose for distant actors on alternate frames. The group and its palette can still change.
-		anim.lodAccumDT += dt
-		joints = anim.lastJoints
-	} else {
-		stepDT := dt + anim.lodAccumDT
-		anim.lodAccumDT = 0
-		var height func(float32, float32) float32
-		if !distantLOD && st.OnTerrain {
-			height = r.supportHeight
-		}
-		joints = anim.vrmAnim.UpdateOnGround(stepDT, worldMat, st, height)
-		anim.paletteDirty = true
-		anim.lastJoints = joints
-	}
+	joints := r.updateVRMPose(anim, worldMat, st, dt, distantLOD)
 	start := len(r.charDraws)
 	look := r.resolveVRMLook(dev, wear.hairHex, wear.eyeHex)
 	replaceModernClothes := r.vrmWardrobe != nil && len(r.vrmWardrobe.outfitPartsFor(wear.outfitModel)) > 0

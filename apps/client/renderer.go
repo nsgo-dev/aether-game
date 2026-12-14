@@ -155,6 +155,7 @@ type peerAnimState struct {
 	paletteDirty   bool
 	lodSeed        uint64
 	lastJoints     []math3d.Mat4
+	lastVRMRoot    math3d.Mat4
 	lodAccumDT     time.Duration
 	steps          stepClock
 	handClear      [2]bool

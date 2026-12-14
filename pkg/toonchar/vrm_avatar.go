@@ -1392,8 +1392,12 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 		a.feet = footSolver{}
 	}
 
-	// Fuse world-matrix propagation and skinning-matrix evaluation in a single L1-warm pass
-	// using cached integer parent indices (zero cross-package rig.Parent calls).
+	return a.PlacePose(rootWorld)
+}
+
+// PlacePose rebuilds world joints and skin matrices for the last evaluated local pose without advancing gait, foot solving or secondary motion. Call Update or UpdateOnGround first.
+func (a *VRMAnimator) PlacePose(rootWorld math3d.Mat4) []math3d.Mat4 {
+	// Fuse world propagation and skinning using cached parent indices.
 	var local math3d.Mat4
 	joints := a.poseBuf.Joints
 	worldBuf := a.worldBuf
