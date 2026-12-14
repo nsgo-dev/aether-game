@@ -984,6 +984,16 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	return a.UpdateOnGround(dt, rootWorld, st, nil)
 }
 
+// Measured ankle sweeps during support in the bundled walk, jog and sprint clips, in metres per cycle.
+func gaitCadence(speed float32) float32 {
+	jog := clamp01((speed - 1.65) / 2.55)
+	sprint := clamp01((speed - 4.2) / 2.35)
+	cadence := min(2.32, speed/1.32)
+	cadence += (speed/3.72 - cadence) * jog
+	cadence += (speed/3.27 - cadence) * sprint
+	return min(2.36, cadence)
+}
+
 // Integrate only the gait filters and clock at short intervals. A distant character can accumulate two frames, longer than the spring solver's 80 ms limit.
 func (a *VRMAnimator) advanceGait(dt time.Duration, st AnimState) {
 	if dt <= 0 {
@@ -1018,14 +1028,8 @@ func (a *VRMAnimator) advanceGait(dt time.Duration, st AnimState) {
 		targetMove := clamp01((a.speedFilt - 0.12) / 0.55)
 		a.moveBlend += (targetMove - a.moveBlend) * response
 
-		// Measured ankle sweeps during support in the bundled walk, jog and sprint clips, in metres per cycle.
 		if a.moveBlend > .005 {
-			jog := clamp01((a.speedFilt - 1.65) / 2.55)
-			sprint := clamp01((a.speedFilt - 4.2) / 2.35)
-			cadence := min(2.32, a.speedFilt/1.32)
-			cadence += (a.speedFilt/3.72 - cadence) * jog
-			cadence += (a.speedFilt/3.27 - cadence) * sprint
-			a.locoPhase += step * min(2.36, cadence) / scale
+			a.locoPhase += step * gaitCadence(a.speedFilt) / scale
 		}
 	}
 	a.locoPhase -= float32(math.Floor(float64(a.locoPhase)))

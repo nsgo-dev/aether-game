@@ -13,13 +13,17 @@ type footContact struct {
 	supportY, toeLift         float32
 	twist, stepLift, yaw      float32
 	onEdge                    bool
+	runPlant                  bool
+	runAnchor                 math3d.Vec3
+	runYaw                    float32
 }
 
 type footSolver struct {
-	contacts   [2]footContact
-	pelvisDrop float32
-	turn       standingTurn
-	launching  bool
+	contacts                      [2]footContact
+	pelvisDrop                    float32
+	turn                          standingTurn
+	launching                     bool
+	runBlend, runPhase, runStride float32
 }
 
 // Keep one foot facing its planted direction while the other catches up with the body.
@@ -142,6 +146,45 @@ func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, ya
 	}
 }
 
+// Predict the footprint from the remaining distance to mid-stance (9% of a cycle past strike). Keep it in world space until the shoe clears the floor.
+func (contact *footContact) runningOffset(root math3d.Mat4, ankle math3d.Transform, forward, foot math3d.Vec3, yaw, sole, phase, stride, blend, curvature float32) math3d.Vec3 {
+	scale := root[5]
+	heading := yaw + float32(math.Atan2(float64(forward.X), float64(forward.Z)))
+	if !contact.runPlant {
+		contact.runPlant = true
+		contact.runYaw = heading
+		center := ankle.Pos
+		center.Z = (.09 - phase) * stride
+		// Follow the turn around the hip, including the lateral distance of the inner or outer foot.
+		if math.Abs(float64(curvature)) > .001 {
+			angle := center.Z * curvature
+			contact.runYaw += angle
+			sin, cos := math.Sincos(float64(angle))
+			radius := 1/curvature - center.X
+			center.X += radius * float32(1-cos)
+			center.Z = radius * float32(sin)
+		}
+		contact.runAnchor = root.TransformPoint(center)
+	}
+	twist := float32(math.Remainder(float64(contact.runYaw-heading), 2*math.Pi))
+	contact.twist = clampRange(twist, -.55, .55) * blend
+	// The heel and toe share one flat footprint. Rotate around the lower end of the shoe as the ankle rolls forward.
+	pivot := float32(.155)
+	if forward.Y > 0 {
+		pivot = -.065
+	}
+	flat := math3d.Vec3{X: forward.X, Z: forward.Z}.Norm()
+	roll := flat.Scale(pivot).Sub(ankle.Rot.RotateVec3(math3d.Vec3{Y: -sole, Z: pivot}))
+	roll.Y = 0
+	offset := root.TransformDir(stanceAxisQ(0, contact.twist, 0).RotateVec3(roll))
+	delta := contact.runAnchor.Add(offset).Sub(foot)
+	delta.Y = 0
+	if d := delta.Len(); d > .26*scale {
+		delta = delta.Scale(.26 * scale / d)
+	}
+	return delta
+}
+
 func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) float32, dt, yawSpeed float32) {
 	joints := a.poseBuf.Joints
 	var chains [2][]math3d.Transform
@@ -151,6 +194,12 @@ func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) fl
 		soles[i] = a.bundle.RestWorld[base+2][13]
 	}
 	a.feet.launching = a.acceleration > .04 && a.moveBlend < .62
+	a.feet.runBlend = 0
+	if a.speedFilt > 2.5 && a.mocap != nil && a.mocap.clipIdle != nil && a.mocap.clipWalk != nil && a.mocap.clipJog != nil && !a.feet.launching {
+		a.feet.runPhase = a.locoPhase
+		a.feet.runStride = a.speedFilt / gaitCadence(a.speedFilt)
+		a.feet.runBlend = clamp01((a.speedFilt-2.5)/.5) * (1 - a.airBlend)
+	}
 	a.feet.turn.advance(root, dt, a.speedFilt, a.airBlend)
 	a.feet.fit(&joints[VRMHips], chains, soles, root, height, dt, yawSpeed, a.speedFilt, a.airBlend)
 }
@@ -182,6 +231,18 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		// Roll off smoothly from flat support to a free toe. Avoid pulling the knees down during the flight phase of a run.
 		w := clamp01((.103 - lift) / .078)
 		l.weight = w * w * (3 - 2*w) * (1 - airBlend)
+		forward := l.ankle.Rot.RotateVec3(math3d.Vec3{Z: 1})
+		up := l.ankle.Rot.RotateVec3(math3d.Vec3{Y: 1})
+		clearance := sole*up.Y + max(.065*forward.Y, -.155*forward.Y)
+		var run, phase float32
+		if a.runBlend > 0 {
+			// The bundled jog samples the left strike at cycle -.10, with the right half a cycle later. Ease in before touchdown and keep full vertical support through toe-off even when horizontal locking is still blending in.
+			phase = float32(math.Remainder(float64(a.runPhase)+.1-.5*float64(i), 1))
+			v := clamp01(min((phase+.10)/.095, (.32-phase)/.10))
+			support := v * v * (3 - 2*v)
+			run = a.runBlend * support
+			l.weight = max(l.weight, (1-airBlend)*support)
+		}
 		if l.weight < .001 {
 			*contact = footContact{}
 			continue
@@ -195,8 +256,15 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 			push = dxHip*dxHip+dzHip*dzHip < .29*.29*scale*scale
 		}
 		contact.place(foot, scale, l.weight, dt, speed, yawSpeed, yaw, &a.turn, i, push)
-		foot = foot.Add(contact.release)
-		dx, dz := contact.release.X, contact.release.Z
+		release := contact.release
+		if run > .001 {
+			delta := contact.runningOffset(root, l.ankle, forward, foot, yaw, sole, phase, a.runStride, a.runBlend, yawSpeed*scale/speed)
+			release = release.Lerp(delta, run/l.weight)
+		} else {
+			contact.runPlant = false
+		}
+		foot = foot.Add(release)
+		dx, dz := release.X, release.Z
 		l.target = l.ankle.Pos
 		l.target.X += (dx*root[0] + dz*root[2]) / (scale * scale)
 		l.target.Z += (dx*root[8] + dz*root[10]) / (scale * scale)
@@ -214,14 +282,22 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		pitch := -float32(math.Atan(float64((toe - heel) / .22)))
 		roll := float32(math.Atan(float64((left - right) / .134)))
 		// Keep the recorded heel strike and toe roll. The lower end of the rotated sole determines ankle clearance.
-		forward := l.ankle.Rot.RotateVec3(math3d.Vec3{Z: 1})
-		up := l.ankle.Rot.RotateVec3(math3d.Vec3{Y: 1})
-		clearance := sole*up.Y + max(.065*forward.Y, -.155*forward.Y)
 		center := (left + right) * .5
 		l.target.Y = max(sole, clearance) + center
+		if run > 0 {
+			l.target.Y = max(l.target.Y, l.ankle.Pos.Y+center)
+		}
 		l.rotation = stanceAxisQ(clampRange(pitch, -.54, .54), 0, clampRange(roll, -.39, .39)).Mul(stanceAxisQ(0, contact.twist, 0)).Mul(l.ankle.Rot)
 		// A step edge breaks the planar slope assumption. Check the actual tilted heel, ball and toe rather than raising both legs on every incline.
 		edge := math.Abs(float64(heel+(toe-heel)*(.065/.22)-center)) > .002
+		if !edge && run > 0 && (heel != toe || left != right) {
+			// Project both ends of a banked running shoe onto the sampled plane without additional terrain queries.
+			for _, z := range [...]float32{-.065, .155} {
+				offset := l.rotation.RotateVec3(math3d.Vec3{Y: -sole, Z: z})
+				h := center + offset.X*(left-right)/.134 + offset.Z*(toe-heel)/.22
+				l.target.Y = max(l.target.Y, h-offset.Y)
+			}
+		}
 		if edge {
 			for _, probe := range [...]math3d.Vec3{{Z: -.065}, {}, {Z: .065}, {Z: .155}, {X: .067}, {X: -.067}} {
 				probe.Y = -sole

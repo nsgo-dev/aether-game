@@ -1312,3 +1312,74 @@ func TestVRMWalkingTurn(t *testing.T) {
 		}
 	}
 }
+
+// Check both ends of the rolling sole in world space. A solver that never lands or that drags both feet along the ground must fail too.
+func TestVRMRunningContacts(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hz := range []int{30, 60, 120} {
+		for _, tc := range []struct{ speed, rate, scale, grade float32 }{
+			{3.2, 1.57, 1, 0}, {4.2, 0, 1, 0}, {4.2, 1.57, 1, 0}, {4.2, -1.57, .92, 0}, {7.5, 1.57, 1.08, 0}, {4.2, 1.57, 1, .12},
+			{4.2, 3, 1, 0}, {4.2, -3, 1, 0},
+		} {
+			ground := func(x, z float32) float32 { return tc.grade * z }
+			a := toonchar.NewVRMAnimator(avatar.Rig)
+			a.SetMocap(lib)
+			var prev [2][2]math3d.Vec3
+			var slip, low, flight float32
+			var contacts [2]int
+			for i := 0; i <= 4*hz; i++ {
+				sec := float32(i) / float32(hz)
+				theta := float64(tc.rate * sec)
+				pos := math3d.Vec3{Z: tc.speed * sec}
+				if tc.rate != 0 {
+					r := tc.speed / tc.rate
+					pos = math3d.Vec3{X: r * float32(1-math.Cos(theta)), Z: r * float32(math.Sin(theta))}
+				}
+				pos.Y = ground(pos.X, pos.Z)
+				root := math3d.Translate(pos).Mul(math3d.RotateY(float32(theta))).Mul(math3d.Scale(math3d.Vec3{X: tc.scale, Y: tc.scale, Z: tc.scale}))
+				a.UpdateOnGround(time.Second/time.Duration(hz), root, toonchar.AnimState{Speed: tc.speed, YawVel: tc.rate, Time: sec, BodyScale: tc.scale}, ground)
+				gap := float32(math.MaxFloat32)
+				for k, j := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+					m := a.JointWorld(j)
+					for idx, z := range []float32{-.065, .155} {
+						q := m.TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[j][13], Z: z})
+						q.Y -= ground(q.X, q.Z)
+						last := prev[k][idx]
+						prev[k][idx] = q
+						gap = min(gap, q.Y)
+						if i > hz && max(q.Y, last.Y) <= .006 {
+							contacts[k]++
+							slip += float32(math.Hypot(float64(q.X-last.X), float64(q.Z-last.Z)))
+						}
+					}
+				}
+				if i > hz {
+					low = min(low, gap)
+					flight = max(flight, gap)
+				}
+			}
+			maxDrift := float32(.025)
+			if tc.grade != 0 {
+				maxDrift = .08
+			}
+			if min(contacts[0], contacts[1]) < 1 || slip > maxDrift || low < -.0005 || flight < .10 {
+				t.Errorf("%d Hz %+v: contacts %v, drift %.4f m, floor %.4f m, flight %.4f m", hz, tc, contacts, slip, low, flight)
+			}
+		}
+	}
+}
