@@ -143,6 +143,7 @@ type peerAnimState struct {
 	prevZ          float32
 	facing         float32
 	sampleSpeed    float32
+	movingFrames   uint8
 	lastZone       uint8
 	lastSimMoveSec float32
 	smoothSpeed    float32
@@ -192,21 +193,32 @@ func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, 
 		a.prevX, a.prevY, a.prevZ = p.X, p.Y, p.Z
 		a.facing, a.lastSimMoveSec = p.Yaw, now
 		a.sampleSpeed, a.smoothSpeed, a.smoothYawVel = 0, 0, 0
+		a.movingFrames = 0
 		a.vrmAnim = nil
 		a.paletteReady = false
 		a.lodAccumDT = 0
 		return p.Yaw
 	}
 	dt = max(dt, .001)
+	// Six consecutive updates distinguish a per-frame trajectory from 20 Hz snapshots repeated at common render rates, including 24 Hz.
+	const continuousFrames = 6
+	const hold = .075
 	if d2 > 0.0005*0.0005 {
 		elapsed := now - a.lastSimMoveSec
-		if elapsed > .16 || elapsed <= 0 {
-			elapsed = max(dt, .05)
+		// Use the observed cadence after a stop. One missing frame can still be a coalesced update.
+		if a.movingFrames == continuousFrames && a.sampleSpeed == 0 && (elapsed > hold || elapsed > 2.5*dt) {
+			elapsed = dt
+		} else if elapsed > 1.5*dt || elapsed <= 0 {
+			a.movingFrames = 0
+			if elapsed > hold+dt*.5 || elapsed <= 0 {
+				elapsed = max(dt, .05)
+			}
 		}
+		a.movingFrames = min(a.movingFrames+1, continuousFrames)
 		a.sampleSpeed = min(12, float32(math.Sqrt(float64(d2)))/elapsed)
 		a.lastSimMoveSec = now
 		a.prevX, a.prevZ = p.X, p.Z
-	} else if now-a.lastSimMoveSec > .075 {
+	} else if a.movingFrames == continuousFrames || now-a.lastSimMoveSec > hold {
 		a.sampleSpeed = 0
 	}
 	a.prevY = p.Y
