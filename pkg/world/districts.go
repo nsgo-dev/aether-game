@@ -245,3 +245,84 @@ func DistrictRoof(hm *world3d.Heightmap, x, z float32) (float32, bool) {
 	}
 	return top, found
 }
+
+// The rotor pivot in the mill tower's local coordinates.
+const (
+	MillHubHeight  = 6.95
+	MillHubForward = 2.62
+)
+
+// DistrictPropHeight places bridge spans at bank height and boats on the water.
+func DistrictPropHeight(hm *world3d.Heightmap, s FastTravelSpot, p DistrictProp) float32 {
+	x, z := s.X+p.X, s.Z+p.Z
+	if p.Model == "river_punt" {
+		y, _, _ := WaterSurfaceAt(hm, x, z)
+		return y
+	}
+	if p.Model == "moon_bridge" || p.Model == "lantern_rope" && s.ID == "canal" && p.X == 0 {
+		x += 6
+	}
+	return GroundHeight(hm, x, z)
+}
+
+type PavingSegment struct{ Y, Z, Pitch, ScaleZ float32 }
+
+func PavingHalfWidth(model string) float32 {
+	if model == "tile_walk" {
+		return 1.25
+	}
+	return 2
+}
+
+// Each five-metre run follows two heightmap cells. Split only at grade changes so flat streets keep one draw per run.
+func PavingSegments(terrain *world3d.Heightmap, x, z, halfWidth float32) []PavingSegment {
+	height := func(at float32) float32 {
+		return max(GroundHeight(terrain, x-halfWidth, at), GroundHeight(terrain, x, at), GroundHeight(terrain, x+halfWidth, at))
+	}
+	a, m, b := height(z-2.5), height(z), height(z+2.5)
+	segment := func(center, length, lo, hi float32) PavingSegment {
+		dy := lo - hi
+		return PavingSegment{Y: (lo + hi) * .5, Z: center, Pitch: float32(math.Atan2(float64(dy), float64(length))), ScaleZ: float32(math.Hypot(float64(length), float64(dy))) / 5}
+	}
+	if math.Abs(float64(m-(a+b)*.5)) < .002 {
+		return []PavingSegment{segment(z, 5, a, b)}
+	}
+	return []PavingSegment{segment(z-1.25, 2.5, a, m), segment(z+1.25, 2.5, m, b)}
+}
+
+// Small street furnishings are visual only. All walking surfaces and building walls stay in the shared world layout.
+var StreetDetails = map[string][]DistrictProp{
+	"canal": {
+		{Model: "tea_stand", X: -6.79, Z: 1.97, Yaw: .65, Scale: 1.08},
+		{Model: "tea_stand", X: 8.69, Z: -9.44, Yaw: -1.04, Scale: .82},
+		{Model: "lantern_rope", X: -5.53, Z: -5.27, Yaw: math.Pi / 2, Scale: .89},
+		{Model: "lantern_rope", X: 5.53, Z: -6.34, Yaw: math.Pi / 2, Scale: .93},
+		// Keep the cross-canal span clear of the camera orbit on the bridge deck.
+		{Model: "lantern_rope", Z: -13.22, Scale: 1.79},
+	},
+	"shrine": {
+		{Model: "ema_rack", X: -4.11, Z: .14, Yaw: .63, Scale: 1.03},
+		{Model: "ema_rack", X: 4.06, Z: -8.59, Yaw: -1.01, Scale: .89},
+		{Model: "ema_rack", X: -4.85, Z: -17.21, Yaw: .75, Scale: .92},
+		{Model: "lantern_rope", X: -3.92, Z: -4.91, Yaw: 1.57, Scale: .99},
+		{Model: "lantern_rope", X: 4.08, Z: -3.69, Yaw: 1.57, Scale: .91},
+	},
+	"fjord": {
+		{Model: "firewood_sled", X: -3.49, Z: .74, Yaw: -.36, Scale: 1.09},
+		{Model: "firewood_sled", X: 4.58, Z: -9.46, Yaw: 1.15, Scale: .93},
+		{Model: "firewood_sled", X: -5.87, Z: -22, Yaw: .36, Scale: .87},
+	},
+	"sun": {
+		{Model: "amphorae", X: -4.36, Z: -1.41, Yaw: .32, Scale: 1.32},
+		{Model: "amphorae", X: 3.62, Z: -4.14, Yaw: -.82, Scale: 1.14},
+		{Model: "amphorae", X: 5.06, Z: -4.27, Yaw: -.31, Scale: .73},
+		{Model: "amphorae", X: -4.59, Z: -13, Yaw: .77, Scale: 1.09},
+		{Model: "souk", X: 7.68, Z: 2.18, Yaw: -1.67, Scale: 1.07},
+	},
+	"azure": {
+		{Model: "pergola", X: -3.59, Z: -4.13, Yaw: 1.28, Scale: .9},
+		{Model: "amphorae", X: -3.11, Z: -1.88, Yaw: .14, Scale: .92},
+		{Model: "amphorae", X: 2.08, Z: -1.77, Yaw: -.41, Scale: .87},
+		{Model: "amphorae", X: -3.62, Z: -13.7, Yaw: .57, Scale: 1.19},
+	},
+}

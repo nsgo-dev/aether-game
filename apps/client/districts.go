@@ -13,27 +13,15 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-func pavingHalfWidth(model string) float32 {
-	if model == "tile_walk" {
-		return 1.25
-	}
-	return 2
-}
+func pavingHalfWidth(model string) float32 { return world.PavingHalfWidth(model) }
 
-// Each five-metre run follows two heightmap cells. Split only at grade changes so flat streets keep one draw per run.
 func pavingTransforms(terrain *world3d.Heightmap, x, z, halfWidth float32) []math3d.Mat4 {
-	height := func(at float32) float32 {
-		return max(world.GroundHeight(terrain, x-halfWidth, at), world.GroundHeight(terrain, x, at), world.GroundHeight(terrain, x+halfWidth, at))
+	segments := world.PavingSegments(terrain, x, z, halfWidth)
+	out := make([]math3d.Mat4, 0, len(segments))
+	for _, seg := range segments {
+		out = append(out, composeNodeMat(x, seg.Y, seg.Z, seg.Pitch, 0, 0, math3d.Vec3{X: 1, Y: 1, Z: seg.ScaleZ}))
 	}
-	a, m, b := height(z-2.5), height(z), height(z+2.5)
-	segment := func(center, length, lo, hi float32) math3d.Mat4 {
-		dy := lo - hi
-		return composeNodeMat(x, (lo+hi)*.5, center, float32(math.Atan2(float64(dy), float64(length))), 0, 0, math3d.Vec3{X: 1, Y: 1, Z: float32(math.Hypot(float64(length), float64(dy))) / 5})
-	}
-	if math.Abs(float64(m-(a+b)*.5)) < .002 {
-		return []math3d.Mat4{segment(z, 5, a, b)}
-	}
-	return []math3d.Mat4{segment(z-1.25, 2.5, a, m), segment(z+1.25, 2.5, m, b)}
+	return out
 }
 
 type districtMotion uint8
@@ -62,18 +50,15 @@ func (motion districtMotion) pose(rest math3d.Mat4, seconds float32) math3d.Mat4
 }
 
 func millHub(tower math3d.Mat4) math3d.Mat4 {
-	return tower.Mul(math3d.Translate(math3d.Vec3{Y: 6.95, Z: 2.62}))
+	return tower.Mul(math3d.Translate(math3d.Vec3{Y: world.MillHubHeight, Z: world.MillHubForward}))
 }
 
 func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 	add := func(p staticProp) { *dst = append(*dst, p) }
 	for _, s := range world.FastTravelSpots[world.FirstDistrict:] {
-		for _, obj := range streetDetails[s.ID] {
+		for _, obj := range world.StreetDetails[s.ID] {
 			x, z := s.X+obj.X, s.Z+obj.Z
-			y := world.GroundHeight(r.terrain, x, z)
-			if obj.Model == "lantern_rope" && s.ID == "canal" && obj.X == 0 {
-				y = world.GroundHeight(r.terrain, x+6, z)
-			}
+			y := world.DistrictPropHeight(r.terrain, s, obj)
 			size := obj.Scale
 			xf := composeNodeMat(x, y, z, 0, obj.Yaw, 0, math3d.Vec3{X: size, Y: size, Z: size})
 			addStaticWorldProp(add, r.field[obj.Model], x, y, z, 6*size, 72, xf, true)
@@ -81,7 +66,7 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 		}
 		for _, obj := range world.DistrictLayouts[s.ID] {
 			x, z := s.X+obj.X, s.Z+obj.Z
-			y := world.GroundHeight(r.terrain, x, z)
+			y := world.DistrictPropHeight(r.terrain, s, obj)
 			size := obj.Scale
 			scale := math3d.Vec3{X: size, Y: size, Z: size}
 			if strings.HasSuffix(obj.Model, "_walk") {
@@ -89,12 +74,6 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 					addStaticWorldProp(add, r.field[obj.Model], x, xf[13], xf[14], 6, 96, xf, false)
 				}
 				continue
-			}
-			if obj.Model == "moon_bridge" {
-				y = world.GroundHeight(r.terrain, x+6, z)
-			}
-			if obj.Model == "river_punt" {
-				y, _, _ = world.WaterSurfaceAt(r.terrain, x, z)
 			}
 			xf := composeNodeMat(x, y, z, 0, obj.Yaw, 0, scale)
 			radius, reach := float32(10)*size, float32(96)
@@ -120,43 +99,6 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 			}
 		}
 	}
-}
-
-// Small street furnishings are visual only. All walking surfaces and building walls stay in the shared world layout.
-var streetDetails = map[string][]world.DistrictProp{
-	"canal": {
-		{Model: "tea_stand", X: -6.79, Z: 1.97, Yaw: .65, Scale: 1.08},
-		{Model: "tea_stand", X: 8.69, Z: -9.44, Yaw: -1.04, Scale: .82},
-		{Model: "lantern_rope", X: -5.53, Z: -5.27, Yaw: math.Pi / 2, Scale: .89},
-		{Model: "lantern_rope", X: 5.53, Z: -6.34, Yaw: math.Pi / 2, Scale: .93},
-		// Keep the cross-canal span clear of the camera orbit on the bridge deck.
-		{Model: "lantern_rope", Z: -13.22, Scale: 1.79},
-	},
-	"shrine": {
-		{Model: "ema_rack", X: -4.11, Z: .14, Yaw: .63, Scale: 1.03},
-		{Model: "ema_rack", X: 4.06, Z: -8.59, Yaw: -1.01, Scale: .89},
-		{Model: "ema_rack", X: -4.85, Z: -17.21, Yaw: .75, Scale: .92},
-		{Model: "lantern_rope", X: -3.92, Z: -4.91, Yaw: 1.57, Scale: .99},
-		{Model: "lantern_rope", X: 4.08, Z: -3.69, Yaw: 1.57, Scale: .91},
-	},
-	"fjord": {
-		{Model: "firewood_sled", X: -3.49, Z: .74, Yaw: -.36, Scale: 1.09},
-		{Model: "firewood_sled", X: 4.58, Z: -9.46, Yaw: 1.15, Scale: .93},
-		{Model: "firewood_sled", X: -5.87, Z: -22, Yaw: .36, Scale: .87},
-	},
-	"sun": {
-		{Model: "amphorae", X: -4.36, Z: -1.41, Yaw: .32, Scale: 1.32},
-		{Model: "amphorae", X: 3.62, Z: -4.14, Yaw: -.82, Scale: 1.14},
-		{Model: "amphorae", X: 5.06, Z: -4.27, Yaw: -.31, Scale: .73},
-		{Model: "amphorae", X: -4.59, Z: -13, Yaw: .77, Scale: 1.09},
-		{Model: "souk", X: 7.68, Z: 2.18, Yaw: -1.67, Scale: 1.07},
-	},
-	"azure": {
-		{Model: "pergola", X: -3.59, Z: -4.13, Yaw: 1.28, Scale: .9},
-		{Model: "amphorae", X: -3.11, Z: -1.88, Yaw: .14, Scale: .92},
-		{Model: "amphorae", X: 2.08, Z: -1.77, Yaw: -.41, Scale: .87},
-		{Model: "amphorae", X: -3.62, Z: -13.7, Yaw: .57, Scale: 1.19},
-	},
 }
 
 // A soft occlusion footprint anchors contact points even outside the directional shadow cascade.
