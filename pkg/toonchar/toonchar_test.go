@@ -1189,3 +1189,63 @@ func TestVRMStopRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestVRMLaunch(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := func(float32, float32) float32 { return 0 }
+	for _, hz := range []int{20, 60, 120} {
+		for _, speed := range []float32{1.65, 4, 7.5} {
+			a := toonchar.NewVRMAnimator(avatar.Rig)
+			a.SetMocap(lib)
+			dt := time.Second / time.Duration(hz)
+			var start [2]math3d.Vec3
+			var idleHip float32
+			for i := -hz; i <= hz/5; i++ {
+				sec := float32(max(i, 0)) / float32(hz)
+				// Match the client speed filter while the root already travels at the requested velocity.
+				v := speed * float32(1-math.Exp(-20*float64(sec)))
+				root := math3d.Translate(math3d.Vec3{Z: sec * speed})
+				a.UpdateOnGround(dt, root, toonchar.AnimState{Speed: v, Time: float32(i)/float32(hz) + 1}, flat)
+				var displacement, height [2]float32
+				for k, j := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+					p := a.JointWorld(j).TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[j][13], Z: .065})
+					if i == 0 {
+						start[k] = p
+					}
+					displacement[k] = p.Z - start[k].Z
+					height[k] = p.Y
+				}
+				if i == hz/20 && (math.Abs(float64(displacement[0])) > .04 || height[0] > .025 || height[1] < .01) {
+					t.Errorf("%d Hz %.2f m/s at 50 ms: slide %.4f, support %.4f, swing %.4f", hz, speed, displacement[0], height[0], height[1])
+				}
+				hip := a.JointWorld(toonchar.VRMHips)[14] - sec*speed
+				if i == 0 {
+					idleHip = hip
+				}
+				if speed == 7.5 {
+					if i == hz/20 && (hip-idleHip < .02 || hip-idleHip > .045) {
+						t.Errorf("%d Hz: sprint weight transfer %.4f", hz, hip-idleHip)
+					}
+					if i == hz/5 && (height[0] < .1 || math.Abs(float64(hip-idleHip)) > .005) {
+						t.Errorf("%d Hz: foot or pelvis held past push-off, lift %.4f hip offset %.4f", hz, height[0], hip-idleHip)
+					}
+				}
+			}
+		}
+	}
+}
