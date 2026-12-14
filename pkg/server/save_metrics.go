@@ -28,7 +28,7 @@ func SocialQueueCollector(h *sim.SocialHub) func(io.Writer) {
 	}
 }
 
-// SaveQueueCollector returns a collector for gameserver.Health.AddCollector that exports the character save queue as aether_save_queue_pending, aether_save_queue_inflight and aether_save_queue_failing gauges and the aether_save_writes_total and aether_save_write_failures_total counters. The framework has no generic gauge/counter registry yet (nsgo-dev/nsgo-game#3901), so it writes the Prometheus text format directly, like the framework's own collectors.
+// SaveQueueCollector returns a collector for gameserver.Health.AddCollector that exports the character save queue as aether_save_queue_pending, aether_save_queue_inflight and aether_save_queue_failing gauges and the aether_save_writes_total and aether_save_write_failures_total counters. The framework has no generic gauge/counter registry yet (https://github.com/nsgo-dev/nsgo-game/issues/3901), so it writes the Prometheus text format directly, like the framework's own collectors.
 func SaveQueueCollector(q *progression.SaveQueue) func(io.Writer) {
 	return func(w io.Writer) {
 		if q == nil {

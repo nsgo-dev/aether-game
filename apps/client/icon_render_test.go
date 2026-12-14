@@ -173,7 +173,7 @@ func TestGenerate3DItemIcons(t *testing.T) {
 	loadOutfitGarment := func(def aeloriaOutfitDef) []iconDrawItem {
 		parts, ok := outfitCache[def.modelKey]
 		if !ok {
-			raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + def.modelKey + ".glb")
+			raw, err := readModelAsset(outfitModelFile(def.modelKey))
 			if err != nil {
 				t.Fatalf("read outfit_%s.glb: %v", def.modelKey, err)
 			}
@@ -329,19 +329,19 @@ func TestGenerate3DItemIcons(t *testing.T) {
 	jobs := []iconJob{
 		// 6 Mainhand Weapons (matching exact 3D weapon_*.glb models!)
 		{fileName: "item_starter_blade.jpg", glowRGB: glowUncommon, yaw: 0.28, pitch: 0.06, tiltZ: -0.68, zoomMul: 1.05, parts: loadRawWeapon("dagger", [3]float32{1, 1, 1})},
-		{fileName: "item_skyward_blade.jpg", glowRGB: glowRare, yaw: 0.28, pitch: 0.06, tiltZ: -0.68, zoomMul: 1.08, parts: loadRawWeapon("sword", [3]float32{1, 1, 1})},
+		{fileName: "item_zenith_blade.jpg", glowRGB: glowRare, yaw: 0.28, pitch: 0.06, tiltZ: -0.68, zoomMul: 1.08, parts: loadRawWeapon("sword", [3]float32{1, 1, 1})},
 		{fileName: "item_celestial_staff.jpg", glowRGB: glowEpic, yaw: 0.22, pitch: 0.05, tiltZ: -0.68, zoomMul: 1.06, parts: loadRawWeapon("staff", [3]float32{1, 1, 1})},
 		{fileName: "item_glacier_blade.jpg", glowRGB: glowFrost, yaw: 0.28, pitch: 0.06, tiltZ: -0.68, zoomMul: 1.08, parts: loadRawWeapon("frost", [3]float32{1, 1, 1})},
 		{fileName: "item_aether_relic_blade.jpg", glowRGB: glowLegend, yaw: 0.25, pitch: 0.06, tiltZ: -0.68, zoomMul: 1.08, parts: loadRawWeapon("hammer", [3]float32{1, 1, 1})},
 		{fileName: "item_astral_greatsword.jpg", glowRGB: glowLegend, yaw: 0.28, pitch: 0.06, tiltZ: -0.68, zoomMul: 1.08, parts: loadRawWeapon("astral", [3]float32{1, 1, 1})},
 
 		// 6 Chest Armor / Dresses (matching exact 3D outfit_*.glb + palette tiers in wardrobe_catalog.go!)
-		{fileName: "item_starter_cuirass.jpg", glowRGB: glowUncommon, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[0])}, // 晨曦圣殿 (outfit_royal)
-		{fileName: "item_knight_cuirass.jpg", glowRGB: glowRare, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[1])},      // 绯红骑士 (outfit_royal crimson)
-		{fileName: "item_starweave_robe.jpg", glowRGB: glowEpic, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[4])},      // 星落礼服 (outfit_starfall)
-		{fileName: "item_frostweave_mantle.jpg", glowRGB: glowFrost, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[5])}, // 霜雪圣使 (outfit_tide ice-blue)
+		{fileName: "item_starter_cuirass.jpg", glowRGB: glowUncommon, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[0])},  // 晨曦圣殿 (outfit_royal)
+		{fileName: "item_knight_cuirass.jpg", glowRGB: glowRare, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[1])},       // 绯红骑士 (outfit_royal crimson)
+		{fileName: "item_starweave_robe.jpg", glowRGB: glowEpic, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[4])},       // 星落礼服 (outfit_starfall)
+		{fileName: "item_frostweave_mantle.jpg", glowRGB: glowFrost, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[5])},   // 霜雪圣使 (outfit_tide ice-blue)
 		{fileName: "item_aether_aegis_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[2])}, // 潮汐礼装 (outfit_tide azure)
-		{fileName: "item_astral_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[6])},      // 曜金王庭 (outfit_royal gold)
+		{fileName: "item_astral_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[6])},       // 曜金王庭 (outfit_royal gold)
 
 		// 3 Offhand Shields & Grimoire (matching exact 3D offhand_*.glb models!)
 		{fileName: "gear_offhand.jpg", glowRGB: glowRare, yaw: 0.30, pitch: 0.08, zoomMul: 1.06, parts: loadRawOffhand("round")},
@@ -617,7 +617,7 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		})
 	}, nsgotest.Size(320, 320), nsgotest.ManualFrames())
 
-	// Render each job, composite over crisp Genshin dark slate-navy vignette + rarity aura, downsample 320->160.
+	// Render each job, composite over crisp dark slate-navy vignette + rarity aura, downsample 320->160.
 	for i := range jobs {
 		job := &jobs[i]
 		activeJob = job
@@ -655,7 +655,7 @@ func compositeStudioIcon(fg *image.RGBA, glowRGB [3]float64, outSize int) *image
 	for y := 0; y < sh; y++ {
 		for x := 0; x < sw; x++ {
 			d := math.Hypot(float64(x)-cx, float64(y)-cy) / maxR
-			// Base dark slate-navy radial gradient matching our existing Genshin icon palette (#181c2e -> #0d101b)
+			// Base dark slate-navy radial gradient matching our existing icon palette (#181c2e -> #0d101b)
 			bgR := 28.0*(1.0-d) + 12.0*d
 			bgG := 33.0*(1.0-d) + 15.0*d
 			bgB := 52.0*(1.0-d) + 27.0*d
@@ -730,7 +730,7 @@ func TestAuditAll3DGearSlots(t *testing.T) {
 		{
 			name: "setA",
 			eq: [protocol.EquipSlots]string{
-				0:  "skyward-blade",
+				0:  "zenith-blade",
 				1:  "knight-cuirass",
 				3:  "starlight-helm",
 				4:  "crescent-pendant",
@@ -893,8 +893,8 @@ func TestAuditAllWeaponsNoClip(t *testing.T) {
 	}
 	shots := []shot{
 		{"dagger_front", "starter-blade", -0.22},
-		{"sword_front", "skyward-blade", -0.22},
-		{"sword_side", "skyward-blade", -1.15},
+		{"sword_front", "zenith-blade", -0.22},
+		{"sword_side", "zenith-blade", -1.15},
 		{"staff_front", "celestial-staff", -0.22},
 		{"staff_side", "celestial-staff", -1.15},
 		{"frost_front", "glacier-blade", -0.22},

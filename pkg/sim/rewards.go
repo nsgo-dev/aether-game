@@ -1,7 +1,6 @@
 package sim
 
 import (
-	"fmt"
 	"math"
 	"time"
 
@@ -18,19 +17,19 @@ const (
 	rewardMinPresentPct = 50
 	// rewardMinAlivePct is the share of a boss fight a player must have spent alive to earn its rewards.
 	rewardMinAlivePct = 35
-	// keystoneTimerMult scales an encounter's effective (difficulty-scaled) enrage limit into its Mythic+ keystone run timer.
+	// keystoneTimerMult scales an encounter's effective (difficulty-scaled) enrage limit into its Mythic Ascent keystone run timer.
 	keystoneTimerMult = 1.15
 	// runBlockedNoticeSec throttles repeated "cannot enter" notices (e.g. while standing in a portal).
 	runBlockedNoticeSec = 2.0
 )
 
-// rewardRuntimeState holds the World's wall clock, cycle check schedule, and the active Mythic+ keystone run.
+// rewardRuntimeState holds the World's wall clock, cycle check schedule, and the active Mythic Ascent keystone run.
 type rewardRuntimeState struct {
 	clock func() time.Time
 	run   keystoneRunState
 }
 
-// keystoneRunState is one timed Mythic+ run started from the room leader's owned keystone.
+// keystoneRunState is one timed Mythic Ascent run started from the room leader's owned keystone.
 type keystoneRunState struct {
 	active    bool // a keystone run was started in this instance
 	done      bool // the run finished (boss killed) or was abandoned; no further keystone rewards
@@ -60,39 +59,6 @@ type keystoneOutcome struct {
 	owner    netplay.PeerID
 }
 
-// SetClock replaces the wall clock used for daily/weekly cycle rollovers (tests). nil restores time.Now.
-func (w *World) SetClock(now func() time.Time) { w.rewards.clock = now }
-
-func (w *World) now() time.Time {
-	if w.rewards.clock != nil {
-		return w.rewards.clock()
-	}
-	return time.Now()
-}
-
-// stepCycleRollover advances online players' daily/weekly quest cycles, weekly raid/dungeon lockouts and vaults, and the weekly leaderboard claim by wall clock, so a session that stays online across UTC midnight or the ISO week boundary is reset without relogging.
-func (w *World) stepCycleRollover() {
-	now := w.now()
-	for _, id := range w.sortedPeerIDs() {
-		p := w.players[id]
-		if p == nil || p.isBot || p.profile == nil {
-			continue
-		}
-		daily, weekly := p.profile.EnsureQuestCycles(now)
-		instance := p.profile.EnsureInstanceCycle(now)
-		rank := p.profile.EnsureRealmWeeklyCycle(now)
-		if !daily && !weekly && !instance && !rank {
-			continue
-		}
-		w.persistProfile(p)
-		notice := "新的一天：每日任务与每日奖励已刷新"
-		if weekly || instance || rank {
-			notice = "新的一周：周常任务、团本锁定、周宝库与排行榜奖励已重置"
-		}
-		w.markProfileDirty(p.peerID, notice)
-	}
-}
-
 // trackEncounterParticipation runs once per active boss-fight tick: it records who was seated and alive for reward eligibility and announces an expired keystone timer.
 func (w *World) trackEncounterParticipation() {
 	for _, p := range w.sortedPlayers {
@@ -105,7 +71,7 @@ func (w *World) trackEncounterParticipation() {
 	if r.active && !r.done && !r.timeUp && w.keystoneElapsedSec() > r.limitSec {
 		r.timeUp = true
 		for _, p := range w.humanPlayers {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("史诗钥石 +%d 计时结束：完成后钥石将降级", r.level))
+			w.markProfileDirty(p.peerID, protocol.Noticef("秘境钥石 +%d 计时结束：完成后钥石将降级", r.level))
 		}
 	}
 }
@@ -114,14 +80,14 @@ func (w *World) trackEncounterParticipation() {
 func (w *World) rewardEligible(p *playerState) (bool, string) {
 	total := max(uint64(1), w.encounterTicks)
 	if p.part.presentTicks*100 < total*rewardMinPresentPct {
-		return false, "加入战斗过晚，未获得首领奖励"
+		return false, protocol.Noticef("加入战斗过晚，未获得首领奖励")
 	}
 	if p.part.aliveTicks*100 < total*rewardMinAlivePct {
-		return false, "战斗中阵亡时间过长，未获得首领奖励"
+		return false, protocol.Noticef("战斗中阵亡时间过长，未获得首领奖励")
 	}
 	// Damage taken alone does not count: an AFK player standing in boss swings would otherwise qualify.
 	if int64(p.damageDone)+int64(p.healingDone) <= 0 {
-		return false, "未对首领战作出贡献，未获得首领奖励"
+		return false, protocol.Noticef("未对首领战作出贡献，未获得首领奖励")
 	}
 	return true, ""
 }
@@ -137,7 +103,7 @@ func (w *World) runLeader() *playerState {
 	return nil
 }
 
-// runEntryBlock returns why leader may not open encounter wing on diff, or "" when allowed. Mythic+ 5-player runs need the leader's own keystone for that wing; raid bosses and Mythic 5-player wings already looted in the leader's weekly lockout stay closed until the weekly reset (or a paid raid reset).
+// runEntryBlock returns why leader may not open encounter wing on diff, or "" when allowed. Mythic Ascent 5-player runs need the leader's own keystone for that wing; raid bosses and Mythic 5-player wings already looted in the leader's weekly lockout stay closed until the weekly reset (or a paid raid reset).
 func (w *World) runEntryBlock(leader *playerState, wing, diff uint8) string {
 	if leader == nil || leader.profile == nil {
 		return ""
@@ -145,13 +111,13 @@ func (w *World) runEntryBlock(leader *playerState, wing, diff uint8) string {
 	diff %= data.DifficultyCount
 	enc := w.bundle.EncounterByIndex(wing)
 	prof := leader.profile
-	if diff == data.DiffMythicPlus && !enc.IsRaid {
+	if diff == data.DiffAscent && !enc.IsRaid {
 		lvl, kw, ok := prof.Keystone()
 		if !ok {
-			return "史诗秘境需要持有钥石：通关史诗难度 5 人地下城即可获得"
+			return protocol.Noticef("史诗秘境需要持有钥石：通关史诗难度 5 人地下城即可获得")
 		}
 		if kw != wing {
-			return fmt.Sprintf("你的 +%d 钥石对应地下城：%s", lvl, w.bundle.EncounterByIndex(kw).Name)
+			return protocol.Noticef("你的 +%d 钥石对应地下城：%s", lvl, w.bundle.EncounterByIndex(kw).Name)
 		}
 		return ""
 	}
@@ -161,11 +127,11 @@ func (w *World) runEntryBlock(leader *playerState, wing, diff uint8) string {
 	label := data.DifficultyByID(diff).Label
 	if enc.IsRaid {
 		if prof.RaidDefeatedCount(diff) >= data.RaidBossCount {
-			return fmt.Sprintf("本周团本（%s）已全部通关，等待每周重置", label)
+			return protocol.Noticef("本周团本（%s）已全部通关，等待每周重置", label)
 		}
-		return fmt.Sprintf("本周已击败 %s（%s），首领已锁定", enc.BossName, label)
+		return protocol.Noticef("本周已击败 %s（%s），首领已锁定", enc.BossName, label)
 	}
-	return fmt.Sprintf("本周已通关 %s（%s），副本已锁定", enc.Name, label)
+	return protocol.Noticef("本周已通关 %s（%s），副本已锁定", enc.Name, label)
 }
 
 // restartBlock reports why leader may not reset an encounter that was already won, or "" when it may. Re-fighting a boss whose lockout the kill just set (or a keystone run that already settled) would farm the locked-kill shards and boss-kill quest credit without new content.
@@ -174,14 +140,14 @@ func (w *World) restartBlock(leader *playerState) string {
 		return ""
 	}
 	enc := w.bundle.EncounterByIndex(w.encounterIdx)
-	if w.difficulty == data.DiffMythicPlus && !enc.IsRaid {
+	if w.difficulty == data.DiffAscent && !enc.IsRaid {
 		if r := &w.rewards.run; !r.active || r.done {
-			return "钥石挑战已结算，无法重置首领战，请返回主城开启新的挑战"
+			return protocol.Noticef("钥石挑战已结算，无法重置首领战，请返回主城开启新的挑战")
 		}
 		return ""
 	}
 	if leader.profile.BossLootLocked(enc, w.difficulty) {
-		return "首领已击败并锁定，无法重置战斗再次挑战"
+		return protocol.Noticef("首领已击败并锁定，无法重置战斗再次挑战")
 	}
 	return ""
 }
@@ -199,9 +165,9 @@ func (w *World) notifyRunBlocked(leader *playerState, notice string) {
 	w.markProfileDirty(leader.peerID, notice)
 }
 
-// keystoneTimerSec is the Mythic+ run timer for encounter wing: a margin over the boss's effective, difficulty-scaled enrage, so the timer can actually expire before the enrage wipes the party.
+// keystoneTimerSec is the Mythic Ascent run timer for encounter wing: a margin over the boss's effective, difficulty-scaled enrage, so the timer can actually expire before the enrage wipes the party.
 func (w *World) keystoneTimerSec(wing uint8) float64 {
-	return math.Round(w.enrageLimitSecFor(wing) * keystoneTimerMult)
+	return math.Round(w.enrageLimitSecFor(wing)*keystoneTimerMult + wingRouteTimerSec(w.bundle.EncounterByIndex(wing)))
 }
 
 func (w *World) keystoneElapsedSec() float64 {
@@ -216,12 +182,12 @@ func (w *World) keystoneElapsedSec() float64 {
 	return float64(end-r.startTick) / float64(max(1, w.tickRate))
 }
 
-// configureRun sets the keystone level and affixes for a run of wing on w.difficulty led by leader, abandoning any unfinished keystone run first. A 5-player Mythic+ run consumes the leader's owned keystone (validated by runEntryBlock) and starts its timer; a Mythic+ raid has no keystone and uses the base tier.
+// configureRun sets the keystone level and affixes for a run of wing on w.difficulty led by leader, abandoning any unfinished keystone run first. A 5-player Mythic Ascent run consumes the leader's owned keystone (validated by runEntryBlock) and starts its timer; a Mythic Ascent raid has no keystone and uses the base tier.
 func (w *World) configureRun(leader *playerState, wing uint8) {
 	w.abandonKeystoneRun()
 	w.rewards.run = keystoneRunState{}
 	w.keystoneLevel = 0
-	if w.difficulty == data.DiffMythicPlus {
+	if w.difficulty == data.DiffAscent {
 		enc := w.bundle.EncounterByIndex(wing)
 		w.keystoneLevel = progression.MinKeystoneLevel
 		if !enc.IsRaid && leader != nil && leader.profile != nil && leader.profile.HasKeystone() {
@@ -238,7 +204,8 @@ func (w *World) configureRun(leader *playerState, wing uint8) {
 			}
 		}
 	}
-	w.affixMask = data.ActiveAffixesForRun(w.difficulty, w.keystoneLevel)
+	w.affixMask = w.runAffixes(w.difficulty, w.keystoneLevel)
+	w.beginWingRun(wing)
 }
 
 // abandonKeystoneRun depletes the owner's keystone when an unfinished keystone run is left (recall, new instance, difficulty change, or the owner disconnecting).
@@ -255,7 +222,7 @@ func (w *World) abandonKeystoneRun() {
 	}
 	newLevel := owner.profile.DepleteKeystone(r.level)
 	w.persistProfile(owner)
-	w.markProfileDirty(owner.peerID, fmt.Sprintf("放弃史诗钥石 +%d：钥石降级为 +%d", r.level, newLevel))
+	w.markProfileDirty(owner.peerID, protocol.Noticef("放弃秘境钥石 +%d：钥石降级为 +%d", r.level, newLevel))
 }
 
 // onRunMemberLeave settles state tied to a departing player: the keystone owner leaving abandons the run.
@@ -271,7 +238,7 @@ func (w *World) onRunMemberLeave(p *playerState) {
 // settleKeystoneRun completes the active keystone run when its boss dies: the owner's key upgrades by KeystoneUpgradeLevels when timed, or depletes one level when over time, and moves to a newly rolled dungeon.
 func (w *World) settleKeystoneRun() keystoneOutcome {
 	r := &w.rewards.run
-	if !r.active || r.done || w.difficulty != data.DiffMythicPlus || w.encounterIdx != r.wing {
+	if !r.active || r.done || w.difficulty != data.DiffAscent || w.encounterIdx != r.wing {
 		return keystoneOutcome{}
 	}
 	r.done = true
@@ -307,12 +274,12 @@ func (w *World) keystoneClearNotice(out keystoneOutcome, p *playerState) string 
 	}
 	var s string
 	if out.timed {
-		s = fmt.Sprintf("钥石 +%d 限时完成（+%d）", out.level, out.upgrade)
+		s = protocol.Noticef("钥石 +%d 限时完成（+%d）", out.level, out.upgrade)
 	} else {
-		s = fmt.Sprintf("钥石 +%d 超时完成", out.level)
+		s = protocol.Noticef("钥石 +%d 超时完成", out.level)
 	}
 	if p.peerID == out.owner && out.newLevel > 0 {
-		s += fmt.Sprintf(" · 新钥石 +%d %s", out.newLevel, w.bundle.EncounterByIndex(p.profile.Instance.KeystoneWing).Name)
+		s = protocol.JoinNotices(s, protocol.Noticef("新钥石 +%d %s", out.newLevel, w.bundle.EncounterByIndex(p.profile.Instance.KeystoneWing).Name))
 	}
 	return s
 }

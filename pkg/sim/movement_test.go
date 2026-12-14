@@ -134,6 +134,84 @@ func TestMovementAllModesWalkJumpSwimFlyMountTeleport(t *testing.T) {
 	}
 }
 
+// A horizontal step more than movement.speedTolerance above the mode's maximum speed is clamped to the maximum and flagged; steps within the tolerance pass untouched.
+func TestSpeedLimitClampsAndFlagsOverspeed(t *testing.T) {
+	w, err := NewWorld(910, DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(7)
+	if err := w.AddPlayer(peer, "Runner", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	p := w.players[peer]
+	dt := float32(1.0 / float64(w.tickRate))
+	limit := w.maxHorizontalSpeed(p)
+	tol := float32(w.rules.Movement.SpeedTolerance)
+	if tol != 0.10 {
+		t.Fatalf("speed tolerance %.2f, want the documented 10%%", tol)
+	}
+	cases := []struct {
+		name    string
+		factor  float32
+		clamped bool
+	}{
+		{"at the limit", 1.0, false},
+		{"5% over (within tolerance)", 1.05, false},
+		{"15% over", 1.15, true},
+		{"teleport-sized jump", 40, true},
+	}
+	for _, tc := range cases {
+		fromX, fromZ := float32(50), float32(50)
+		p.x, p.z = fromX+limit*dt*tc.factor, fromZ
+		flags := p.cr.speedFlags
+		if got := w.enforceSpeedLimit(p, fromX, fromZ, dt); got != tc.clamped {
+			t.Fatalf("%s: clamped %v, want %v", tc.name, got, tc.clamped)
+		}
+		if tc.clamped {
+			if math.Abs(float64(p.x-(fromX+limit*dt))) > 1e-4 || p.cr.speedFlags != flags+1 || w.SpeedViolations(peer) != flags+1 {
+				t.Fatalf("%s: clamped to x=%.4f (want %.4f), flags %d", tc.name, p.x, fromX+limit*dt, p.cr.speedFlags)
+			}
+			if p.ac.flags&protocol.AntiCheatFlagSpeed == 0 {
+				t.Fatalf("%s: overspeed not flagged to anti-cheat", tc.name)
+			}
+		} else if p.x != fromX+limit*dt*tc.factor || p.cr.speedFlags != flags {
+			t.Fatalf("%s: legal move altered", tc.name)
+		}
+	}
+}
+
+// Legitimate movement at every buff-stacked mode never trips the speed limit.
+func TestLegitimateMovementNeverTripsTheSpeedLimit(t *testing.T) {
+	w, err := NewWorld(911, DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(8)
+	if err := w.AddPlayer(peer, "Sprinter", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	p := w.players[peer]
+	for _, eff := range []string{"rocket-boots-buff", "scroll-haste-buff", "cooked-skewers-buff", "festival-blessing", "homestead-rested", "sanctuary-blessing"} {
+		w.applyNamedBuff(p, "test", eff)
+	}
+	p.x, p.z = 60, 60
+	for i := range 240 {
+		in := protocol.Input{Seq: uint32(i + 1), MoveX: 1, MoveZ: 0.3}
+		if i%40 < 30 {
+			in.Flags |= protocol.InputFlagDash
+		}
+		w.ApplyInput(peer, in)
+		w.Step()
+		p.stamina = p.maxStamina()
+	}
+	if p.cr.speedFlags != 0 {
+		t.Fatalf("legitimate buffed sprinting tripped the speed limit %d times", p.cr.speedFlags)
+	}
+}
+
 func TestScenicDistrictTravel(t *testing.T) {
 	w, err := NewWorld(909, 20)
 	if err != nil {

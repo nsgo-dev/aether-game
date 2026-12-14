@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -43,6 +44,76 @@ type minimapSnapshot struct {
 	weX, weZ      float32
 	weRadius      float32
 	adds          [][2]float32
+	questMarks    []minimapQuestMark
+}
+
+// minimapQuestMark is a quest marker on the minimap: a gold "?" at the giver of a quest ready to hand in, or a blue "!" at the region of a tracked active quest.
+type minimapQuestMark struct {
+	x, z  float32
+	ready bool
+}
+
+// buildMinimapQuestMarks appends one marker per quest giver with a quest ready to hand in (at the giver's live position when the snapshot carries it) and one per region of a tracked active quest (its fast-travel spot), without duplicates.
+func buildMinimapQuestMarks(dst []minimapQuestMark, quests []protocol.QuestView, npcs []protocol.NPCSnapshot) []minimapQuestMark {
+	dst = dst[:0]
+	add := func(m minimapQuestMark) {
+		for _, o := range dst {
+			if o == m {
+				return
+			}
+		}
+		dst = append(dst, m)
+	}
+	for _, q := range quests {
+		meta := data.MetaForQuest(q.ID)
+		switch {
+		case q.State == protocol.QuestStateReadyClaim && !meta.AutoClaim:
+			for i, n := range world.TownNPCs {
+				if n.YarnNode != meta.GiverNPC {
+					continue
+				}
+				x, z := n.X, n.Z
+				for _, live := range npcs {
+					if int(live.NPCIdx) == i {
+						x, z = live.X, live.Z
+					}
+				}
+				add(minimapQuestMark{x: x, z: z, ready: true})
+				break
+			}
+		case q.State == protocol.QuestStateActive && (q.Tracked || meta.Category == data.QuestCatMain) && meta.FastTravelIdx > 0 && meta.FastTravelIdx < len(world.FastTravelSpots):
+			spot := world.FastTravelSpots[meta.FastTravelIdx]
+			add(minimapQuestMark{x: spot.X, z: spot.Z})
+		}
+	}
+	return dst
+}
+
+// drawQuestMark draws one quest marker; markers outside the minimap are pinned to its rim so the player can follow the direction.
+func drawQuestMark(d *core.Drawing, x, y, cx, cy, rim float32, ready bool) {
+	dx, dy := x-cx, y-cy
+	if dist := float32(math.Hypot(float64(dx), float64(dy))); dist > rim {
+		x, y = cx+dx/dist*rim, cy+dy/dist*rim
+	}
+	col := core.RGB(0x38bdf8)
+	if ready {
+		col = core.RGB(0xfacc15)
+	}
+	d.BeginPath().Arc(x, y, 5.4, 0, float32(2*math.Pi), false).ClosePath()
+	d.SetFillColor(core.RGBA(0x0f172a, 0.85)).Fill()
+	d.SetStrokeColor(col).SetLineWidth(1.6).Stroke()
+	if ready {
+		// "?" glyph: an open hook plus a dot.
+		d.BeginPath().Arc(x, y-1.4, 2.0, float32(math.Pi), float32(2.4*math.Pi), false)
+		d.LineTo(x, y+1.0)
+		d.SetStrokeColor(col).SetLineWidth(1.3).Stroke()
+	} else {
+		// "!" glyph: a bar plus a dot.
+		d.BeginPath().MoveTo(x, y-3.0).LineTo(x, y+0.8)
+		d.SetStrokeColor(col).SetLineWidth(1.5).Stroke()
+	}
+	d.BeginPath().Arc(x, y+2.6, 0.8, 0, float32(2*math.Pi), false).ClosePath()
+	d.SetFillColor(col).Fill()
 }
 
 func buildMinimapSnapshot(snap protocol.Snapshot, localPeer, allyTarget netplay.PeerID, camYaw float32) minimapSnapshot {
@@ -118,6 +189,7 @@ func buildMinimapSnapshotInto(dst *minimapSnapshot, snap protocol.Snapshot, loca
 }
 
 func (a *clientApp) minimapWidget() core.Node {
+	a.bindWeatherClock()
 	return core.View{
 		TestID: "minimap-widget",
 		Style: core.Style{
@@ -181,6 +253,30 @@ func (a *clientApp) minimapWidget() core.Node {
 						gMask = pv.GatheredMask
 					}
 					drawMinimap(d, float32(size.Width), float32(size.Height), *ms, false, gMask, a.minimapZoom.Get(), a.minimapRotate.Get(), a.minimapFilters.Get())
+					if o, _, _, ok := a.activeObjective(); ok {
+						drawMinimapObjective(d, float32(size.Width), float32(size.Height), ms, a.minimapZoom.Get(), a.minimapRotate.Get(), o.area)
+					}
+				},
+			},
+			core.Show{
+				When: func() bool {
+					_ = a.minimap.Get()
+					_, _, _, ok := a.activeObjective()
+					return ok
+				},
+				Then: func(cx *core.Scope) core.Node {
+					return core.Text{
+						TestID: "minimap-objective",
+						ContentFunc: func() string {
+							_ = a.minimap.Get()
+							o, px, pz, ok := a.activeObjective()
+							if !ok {
+								return ""
+							}
+							return objectiveCompassLine(o, px, pz)
+						},
+						Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightSemibold, MaxWidth: core.Pt(164)},
+					}
 				},
 			},
 			// Compact Minimap Control Bar: Live (X, Z) coords + Zoom (-/+) + Rotate (北/转) + Layer Filter
@@ -220,7 +316,7 @@ func (a *clientApp) minimapWidget() core.Node {
 									}
 									a.saveUIConfig()
 								},
-								Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+								Style:    core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 								Children: []core.Node{core.Text{Content: "-", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}}},
 							},
 							base.Button{
@@ -234,7 +330,7 @@ func (a *clientApp) minimapWidget() core.Node {
 									}
 									a.saveUIConfig()
 								},
-								Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+								Style:    core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 								Children: []core.Node{core.Text{Content: "+", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}}},
 							},
 							base.Button{
@@ -511,24 +607,24 @@ func gatherNodeMapColor(kind world.GatherKind) core.Color {
 	}
 }
 
-func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded bool, gatheredMask uint16, zoom float32, rotate bool, filters uint8) {
-	if w <= 8 || h <= 8 {
-		return
-	}
+// minimapProjection maps world positions onto a minimap of w x h points: centered on the local player in the open world (on the arena center in a dungeon), scaled by zoom, and turned with the camera when rotate is set.
+type minimapProjection struct {
+	cx, cy, radius, scale float32
+	originX, originZ      float32
+	rotate                bool
+	cosR, sinR            float32
+}
+
+func newMinimapProjection(w, h float32, ms *minimapSnapshot, expanded bool, zoom float32, rotate bool) minimapProjection {
 	if zoom < 0.5 || zoom > 2.0 {
 		zoom = 1.0
 	}
-	if filters == 0 {
-		filters = mmFilterAll
-	}
-	cx := w * 0.5
-	cy := h * 0.5
-	radius := float32(math.Min(float64(w), float64(h)))*0.5 - 4
+	pr := minimapProjection{cx: w * 0.5, cy: h * 0.5, rotate: rotate}
+	pr.radius = float32(math.Min(float64(w), float64(h)))*0.5 - 4
 	worldSpan := sim.DefaultArenaRadius + 3.0
 	if !expanded {
 		worldSpan = sim.DefaultArenaRadius + 2.0
 	}
-	originX, originZ := float32(0), float32(0)
 	if ms.zone == protocol.ZoneHub {
 		worldSpan = 46.0
 		if expanded {
@@ -536,29 +632,104 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		}
 		for _, p := range ms.players {
 			if p.isLocal {
-				originX, originZ = p.x, p.z
+				pr.originX, pr.originZ = p.x, p.z
 				break
 			}
 		}
 	}
-	scale := ((radius - 4) / worldSpan) * zoom
-
+	pr.scale = ((pr.radius - 4) / worldSpan) * zoom
 	rotAngle := float64(0)
 	if rotate {
 		// Rotate map so camera forward (-sin(camYaw), -cos(camYaw)) points straight UP (0, -1).
 		rotAngle = -float64(ms.camYaw)
 	}
-	cosR, sinR := float32(math.Cos(rotAngle)), float32(math.Sin(rotAngle))
-	toMap := func(wx, wz float32) (float32, float32) {
-		dx := (wx - originX) * scale
-		dz := (wz - originZ) * scale
-		if rotate {
-			rx := dx*cosR - dz*sinR
-			rz := dx*sinR + dz*cosR
-			return cx + rx, cy + rz
-		}
-		return cx + dx, cy + dz
+	pr.cosR, pr.sinR = float32(math.Cos(rotAngle)), float32(math.Sin(rotAngle))
+	return pr
+}
+
+func (pr *minimapProjection) toMap(wx, wz float32) (float32, float32) {
+	dx := (wx - pr.originX) * pr.scale
+	dz := (wz - pr.originZ) * pr.scale
+	if pr.rotate {
+		rx := dx*pr.cosR - dz*pr.sinR
+		rz := dx*pr.sinR + dz*pr.cosR
+		return pr.cx + rx, pr.cy + rz
 	}
+	return pr.cx + dx, pr.cy + dz
+}
+
+// activeObjective returns the quest objective the minimap points to (activeQuestObjective over the profile's objective areas, from the local player's position) and that player's position; ok is false outside the open world or without an objective.
+func (a *clientApp) activeObjective() (o worldMapObjective, px, pz float32, ok bool) {
+	players, _, px, pz := a.localOverworldPlayers()
+	prof := a.profileSig.Get()
+	if players == nil || prof == nil {
+		return o, 0, 0, false
+	}
+	areas, has := protocol.ProfileQuestObjectives(*prof)
+	if !has {
+		return o, 0, 0, false
+	}
+	i, ok := activeQuestObjective(areas, px, pz)
+	if !ok {
+		return o, 0, 0, false
+	}
+	return worldMapObjective{area: areas[i], label: a.worldMapQuestTitle(int(areas[i].QuestIndex))}, px, pz, true
+}
+
+// objectiveCompassLine is the compass line under the minimap: the active objective's quest, direction and distance from the player.
+func objectiveCompassLine(o worldMapObjective, px, pz float32) string {
+	dx, dz := o.area.X-px, o.area.Z-pz
+	dist := float32(math.Hypot(float64(dx), float64(dz)))
+	label := o.label
+	if label == "" {
+		label = "任务目标"
+	}
+	if o.area.Objective == protocol.QuestObjectiveTurnIn {
+		label += "（交付）"
+	}
+	if dist <= max(o.area.Radius, 1) {
+		return fmt.Sprintf("◆ %s · 已到达", label)
+	}
+	return fmt.Sprintf("◆ %s · %s %.0f 米", label, cardinalFromVector(dx, dz), dist)
+}
+
+// drawMinimapObjective points the minimap at the active quest objective: its area when it is in range, else a gold arrow on the rim in its direction.
+func drawMinimapObjective(d *core.Drawing, w, h float32, ms *minimapSnapshot, zoom float32, rotate bool, o protocol.QuestObjectiveArea) {
+	if w <= 8 || h <= 8 || ms.zone != protocol.ZoneHub {
+		return
+	}
+	pr := newMinimapProjection(w, h, ms, false, zoom, rotate)
+	x, y := pr.toMap(o.X, o.Z)
+	dx, dy := x-pr.cx, y-pr.cy
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	gold, ink := core.RGB(0xfde047), core.RGB(0x0f172a)
+	rim := pr.radius - 9
+	if dist <= rim {
+		r := max(4, o.Radius*pr.scale)
+		d.BeginPath().Arc(x, y, r, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGBA(0xfbbf24, 0.18)).Fill()
+		d.SetStrokeColor(gold).SetLineWidth(1.6).Stroke()
+		drawDiamond(d, x, y, 4.2, gold)
+		return
+	}
+	ux, uy := dx/dist, dy/dist
+	tipX, tipY := pr.cx+ux*(rim+6), pr.cy+uy*(rim+6)
+	baseX, baseY := pr.cx+ux*(rim-4), pr.cy+uy*(rim-4)
+	d.BeginPath().MoveTo(tipX, tipY).LineTo(baseX-uy*5.5, baseY+ux*5.5).LineTo(baseX+uy*5.5, baseY-ux*5.5).ClosePath()
+	d.SetFillColor(gold).Fill()
+	d.SetStrokeColor(ink).SetLineWidth(1.2).Stroke()
+}
+
+func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded bool, gatheredMask uint16, zoom float32, rotate bool, filters uint8) {
+	if w <= 8 || h <= 8 {
+		return
+	}
+	if filters == 0 {
+		filters = mmFilterAll
+	}
+	pr := newMinimapProjection(w, h, &ms, expanded, zoom, rotate)
+	cx, cy, radius, scale := pr.cx, pr.cy, pr.radius, pr.scale
+	toMap := pr.toMap
 
 	const twoPiF = float32(2 * math.Pi)
 	rClip := radius - 3
@@ -578,7 +749,7 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 
 	// Bright lush meadow island / rune arena circle.
 	arenaR := sim.DefaultArenaRadius * scale
-	if idx := world.DistrictAt(originX, originZ); ms.zone == protocol.ZoneHub && idx >= 0 {
+	if idx := world.DistrictAt(pr.originX, pr.originZ); ms.zone == protocol.ZoneHub && idx >= 0 {
 		spot := world.FastTravelSpots[idx]
 		land := uint32(0x85bc91)
 		switch spot.ID {
@@ -667,6 +838,12 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 			}
 		}
 
+		// Quest markers: hand-in givers and tracked quest regions.
+		for _, qm := range ms.questMarks {
+			qx, qy := toMap(qm.x, qm.z)
+			drawQuestMark(d, qx, qy, cx, cy, rClip-6, qm.ready)
+		}
+
 		// Nearby wild monsters & world bosses (crimson dots on overworld radar).
 		if filters&mmFilterMobs != 0 {
 			for _, add := range ms.adds {
@@ -681,19 +858,10 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 			}
 		}
 	} else {
-		// Active Boss floor telegraph (Avoid red / Stack gold).
+		// Active Boss floor telegraph, in the accessibility palette's color with a per-kind shape cue.
 		if ms.teleKind != protocol.TelegraphNone && ms.teleRadius > 0 {
 			tx, ty := toMap(ms.teleX, ms.teleZ)
-			tr := ms.teleRadius * scale
-			fill := core.RGBA(0xef4444, 0.28)
-			stroke := core.RGBA(0xf87171, 0.85)
-			if ms.teleKind == protocol.TelegraphStack {
-				fill = core.RGBA(0xfacc15, 0.28)
-				stroke = core.RGBA(0xfde047, 0.90)
-			}
-			d.BeginPath().Arc(tx, ty, tr, 0, twoPiF, false).ClosePath()
-			d.SetFillColor(fill).Fill()
-			d.SetStrokeColor(stroke).SetLineWidth(1.4).Stroke()
+			drawTelegraphMarker(d, tx, ty, ms.teleRadius*scale, ms.teleKind, activeRenderSettings().Palette)
 		}
 
 		// Adds (Frost Crystals / Astral Orbs).
@@ -766,7 +934,7 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		d.BeginPath().MoveTo(px, py).Arc(px, py, 20, fwdAngle-0.48, fwdAngle+0.48, false).ClosePath()
 		d.SetFillColor(core.RGBA(0xfef08a, 0.20)).Fill()
 
-	// Crisp white directional player arrow (matching 07_world.png).
+		// Crisp white directional player arrow (matching 07_world.png).
 		d.Save()
 		d.Translate(px, py).Rotate(fwdAngle + float32(math.Pi/2))
 		d.BeginPath().MoveTo(0, -7.5).LineTo(5.0, 5.0).LineTo(0, 2.2).LineTo(-5.0, 5.0).ClosePath()
@@ -780,6 +948,33 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 	// Outer golden bezel ring (#E8C77A) matching 07_world.png.
 	d.BeginPath().Arc(cx, cy, radius, 0, float32(2*math.Pi), false).ClosePath()
 	d.SetStrokeColor(core.RGB(0xe8c77a)).SetLineWidth(2.8).Stroke()
+}
+
+// drawTelegraphMarker draws a boss floor telegraph of radius r at (x, y): a translucent fill and ring in the palette's color, plus the kind's shape cue (telegraphShapes) so the kinds stay distinct without color.
+func drawTelegraphMarker(d *core.Drawing, x, y, r float32, kind uint8, pal colorPalette) {
+	const twoPiF = float32(2 * math.Pi)
+	rgb, ok := (a11yParams{Palette: pal}).telegraphRGB(kind)
+	if !ok {
+		return
+	}
+	d.BeginPath().Arc(x, y, r, 0, twoPiF, false).ClosePath()
+	d.SetFillColor(core.RGBA(rgb, 0.28)).Fill()
+	d.SetStrokeColor(core.RGBA(rgb, 0.9)).SetLineWidth(1.4).Stroke()
+	cue := core.RGBA(0xffffff, 0.9)
+	switch telegraphShape(kind) {
+	case "double-ring":
+		d.BeginPath().Arc(x, y, r*0.55, 0, twoPiF, false).ClosePath()
+		d.SetStrokeColor(cue).SetLineWidth(1.2).Stroke()
+	case "crosshair":
+		d.BeginPath().MoveTo(x-r, y).LineTo(x+r, y).MoveTo(x, y-r).LineTo(x, y+r)
+		d.SetStrokeColor(cue).SetLineWidth(1.2).Stroke()
+	case "dashed-rings":
+		for i := range 8 {
+			a0 := float32(i) * twoPiF / 8
+			d.BeginPath().Arc(x, y, r*0.6, a0, a0+twoPiF/16, false)
+			d.SetStrokeColor(cue).SetLineWidth(1.2).Stroke()
+		}
+	}
 }
 
 func drawDiamond(d *core.Drawing, x, y, r float32, col core.Color) {

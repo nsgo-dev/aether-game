@@ -1,0 +1,2 @@
+// Package upstreamcheck keeps framework issue references traceable: its test scans the comments of every Go and YAML file in the repository and fails when a comment that talks about bypassing an NSGo or NSGo Game defect carries no link to the filed issue (https://github.com/nsgo-dev/nsgo/issues/N, https://github.com/nsgo-dev/game/issues/N or https://github.com/nsgo-dev/nsgo-game/issues/N), or when it cites an issue only by a bare "#N" number.
+package upstreamcheck

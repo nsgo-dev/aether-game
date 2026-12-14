@@ -1,0 +1,31 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 1400 -color-texture 256
+# Marsh reed clump: a tussock of long blade-like reeds leaning out in every direction, four of them carrying velvety brown seed heads, about 1.8 x 2.5 x 1.8 m. The blade material is named bush so the client sways it in the wind.
+version: 1
+name: world_wet_reeds
+resolution: 112
+smoothness: 0.03
+color: '#6f9a4a'
+roughness: 0.85
+materials:
+  - {name: bush, color: '#6f9a4a', roughness: 0.85}
+  - {name: blade_pale, color: '#a6c46a', roughness: 0.85}
+  - {name: tussock, color: '#4d6b3a'}
+  - {name: seedhead, color: '#6b4429', roughness: 0.95}
+primitives:
+  - {name: tussock, shape: ellipsoid, pos: [0, 0.1, 0], radii: [0.45, 0.22, 0.42], material: tussock, k: 0.05}
+  - {name: blade_a, shape: capsule, a: [0, 0.1, 0], b: [0.35, 2.1, 0.1], radius: 0.06, radiusB: 0.035, material: bush, k: 0.04}
+  - {name: blade_b, shape: capsule, a: [0, 0.1, 0], b: [-0.4, 2.0, 0.2], radius: 0.06, radiusB: 0.035, material: bush, k: 0.04}
+  - {name: blade_c, shape: capsule, a: [0, 0.1, 0], b: [0.1, 2.3, -0.4], radius: 0.06, radiusB: 0.035, material: blade_pale, k: 0.04}
+  - {name: blade_d, shape: capsule, a: [0, 0.1, 0], b: [-0.2, 1.7, 0.6], radius: 0.06, radiusB: 0.035, material: bush, k: 0.04}
+  - {name: blade_e, shape: capsule, a: [0, 0.1, 0], b: [0.75, 1.5, -0.25], radius: 0.06, radiusB: 0.035, material: blade_pale, k: 0.04}
+  - {name: blade_f, shape: capsule, a: [0, 0.1, 0], b: [-0.7, 1.4, -0.5], radius: 0.06, radiusB: 0.035, material: bush, k: 0.04}
+  - {name: blade_g, shape: capsule, a: [0, 0.1, 0], b: [0.55, 1.2, 0.7], radius: 0.06, radiusB: 0.035, material: bush, k: 0.04}
+  - {name: blade_h, shape: capsule, a: [0, 0.1, 0], b: [-0.85, 1.0, 0.45], radius: 0.06, radiusB: 0.035, material: blade_pale, k: 0.04}
+  - {name: stalk_a, shape: capsule, a: [0, 0.1, 0], b: [0.2, 2.35, 0.25], radius: 0.045, material: tussock, k: 0.04}
+  - {name: stalk_b, shape: capsule, a: [0, 0.1, 0], b: [-0.25, 2.2, -0.2], radius: 0.045, material: tussock, k: 0.04}
+  - {name: stalk_c, shape: capsule, a: [0, 0.1, 0], b: [0.45, 1.9, -0.45], radius: 0.045, material: tussock, k: 0.04}
+  - {name: stalk_d, shape: capsule, a: [0, 0.1, 0], b: [-0.5, 1.8, 0.4], radius: 0.045, material: tussock, k: 0.04}
+  - {name: head_a, shape: capsule, a: [0.17, 2.05, 0.21], b: [0.2, 2.4, 0.25], radius: 0.08, material: seedhead, k: 0.02}
+  - {name: head_b, shape: capsule, a: [-0.21, 1.9, -0.17], b: [-0.25, 2.25, -0.2], radius: 0.08, material: seedhead, k: 0.02}
+  - {name: head_c, shape: capsule, a: [0.39, 1.62, -0.39], b: [0.45, 1.95, -0.45], radius: 0.075, material: seedhead, k: 0.02}
+  - {name: head_d, shape: capsule, a: [-0.44, 1.52, 0.35], b: [-0.5, 1.85, 0.4], radius: 0.075, material: seedhead, k: 0.02}

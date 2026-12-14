@@ -1,0 +1,262 @@
+title: Forgemaster
+---
+Dorn the Starforger: Welcome to the Sanctuary Forge! Bring me the Aether Shards and gold you win in dungeons and I can raise your gear to +10, or forge a 5-star starforged weapon outright.
+<<jump Forgemaster_Menu>>
+===
+
+title: Forgemaster_Menu
+---
+-> Open enhancement and bag
+    <<open_bag>>
+-> Open the shard forge
+    <<open_forge>>
+-> Open the six profession workshops
+    <<open_professions>>
+-> Ask about enhancement and enchanting
+    Dorn the Starforger: Reaching +3, +6 and +9 unlocks milestone bonuses. Buy elemental gems from the merchant too: socketed gems lift your critical rate and cooldown reduction.
+    <<jump Forgemaster_Menu>>
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump Forgemaster_Menu>>
+-> Not now, thanks
+===
+
+title: QuestKeeper
+---
+Elena the Star Herald: Welcome to the Starward Quest Hall! Main story, side quests, daily commissions, weekly challenges and world bounties of the windswept continent all start here.
+Elena the Star Herald: Turn in 4 daily commissions in one day and the daily commission chest opens, with gold, Aether Shards and a star diamond.
+<<jump QuestKeeper_Menu>>
+===
+
+title: QuestKeeper_Menu
+---
+-> Open the quest log
+    <<open_quests>>
+-> Open the hall of achievements and titles
+    <<open_achievements>>
+-> Open the events and season center
+    <<open_events>>
+-> Accept all of my daily commissions
+    <<accept_daily_quests>>
+-> Accept my continental world bounties
+    <<accept_world_quests>>
+-> Open the world map
+    <<open_map>>
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump QuestKeeper_Menu>>
+-> Ask about the Sundered Aether
+    <<jump QuestKeeper_Story>>
+-> I am off to adventure
+===
+
+title: QuestKeeper_Story
+---
+Elena the Star Herald: Three hundred years ago a falling star shattered the Aether Core. Its shards fell into four lands, and the plains, the snowfields, the canyon and the wetlands each guard one.
+Elena the Star Herald: Lately the shards whisper louder, and the Eclipse Emperor uses them to tear open the abyss. Find the four outpost wardens; they will lead you to the truth.
+-> I will find them
+    <<jump QuestKeeper_Menu>>
+-> That is all for now
+===
+
+title: Merchant
+---
+Liora the Trader: Welcome, traveler of the windswept lands! I sell potions, battle scrolls and elemental gems, buy your spare gear at a fair price, and keep 8 slots of buyback for mistaken sales.
+<<jump Merchant_Menu>>
+===
+
+title: Merchant_Menu
+---
+-> Open the supply shop
+    <<open_shop>>
+-> Sell items / view buyback
+    <<open_shop_sell>>
+-> Open my warehouse and vault
+    <<open_warehouse>>
+-> Brew potions and cook in the workshops
+    <<open_professions>>
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump Merchant_Menu>>
+-> Maybe next time
+===
+
+title: DungeonGuide
+---
+Ister the Dungeon Guide: Ready for a group dungeon? Pick a difficulty first (Normal, Heroic or Mythic); the higher it is, the more gold and Aether Shards the bosses drop.
+<<jump DungeonGuide_Menu>>
+===
+
+title: DungeonGuide_Menu
+---
+-> Enter the Aether Spire on Normal
+    <<enter_dungeon 0 0>>
+-> Enter the Frostspire Sanctum on Heroic
+    <<enter_dungeon 1 1>>
+-> Challenge the Astral Citadel on Mythic
+    <<enter_dungeon 2 2>>
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump DungeonGuide_Menu>>
+-> Ask about the three dungeons
+    <<jump DungeonGuide_Story>>
+-> Let me prepare in town first
+===
+
+title: DungeonGuide_Story
+---
+Ister the Dungeon Guide: The Aether Spire is the first rift the falling star tore open, the Frostspire Sanctum holds the Glacial Sovereign, and the Astral Citadel is the court of the Astral Arbiter.
+Ister the Dungeon Guide: All three lead to the same abyss, and the Eclipse Emperor's throne waits at its bottom.
+-> Understood, take me back
+    <<jump DungeonGuide_Menu>>
+-> I will go now
+===
+
+title: ClassTrainer
+---
+Elsa the Class Mentor: Welcome to the Dawn Sanctuary training ground! Whether you want to train your 6 class skills, respec your talents or switch between tank, healer and damage, I will teach you myself.
+<<jump ClassTrainer_Menu>>
+===
+
+title: ClassTrainer_Menu
+---
+-> Open the class trainer
+    <<open_trainer>>
+-> Open the companion and summon center
+    <<open_pets>>
+-> Receive the mentor's battle blessing
+    <<npc_bless>>
+-> Ask about combos and interrupts
+    Elsa the Class Mentor: When field elites and abyss warlocks cast, a golden ring glows under their feet. Interrupt them in time and they become exposed, taking 30% extra damage!
+    <<jump ClassTrainer_Menu>>
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump ClassTrainer_Menu>>
+-> I will come back later
+===
+
+title: SanctuaryGuard
+---
+Captain Rhein of the Sanctuary Watch: The Dawnport ward holds! I patrol the outer ring of the plaza; any wild monster that chases you to the edge of the safe zone is forced to break off and return to its camp.
+<<jump SanctuaryGuard_Menu>>
+===
+
+title: SanctuaryGuard_Menu
+---
+-> Receive the Sanctuary Watch blessing
+    <<npc_bless>>
+-> Open the map of camps and waypoints
+    <<open_map>>
+-> Ask about the habits of wild monsters
+    Captain Rhein of the Sanctuary Watch: Slimes pounce with their element, ruin sentinels cleave through armor with their shields, and abyss warlocks kite you while casting. They call allies within 9 meters, so pull carefully!
+    <<jump SanctuaryGuard_Menu>>
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump SanctuaryGuard_Menu>>
+-> Thanks for keeping watch
+===
+
+title: PlainsRanger
+---
+Vera the Plains Ranger: The wind over Windcliff has turned, and the aether at the old ruins is burning hot. You came from Dawnport? Good, I need a hand.
+<<jump PlainsRanger_Menu>>
+===
+
+title: PlainsRanger_Menu
+---
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump PlainsRanger_Menu>>
+-> What happened at the ruins?
+    <<jump PlainsRanger_Story>>
+-> Open the world map
+    <<open_map>>
+-> I will look around first
+===
+
+title: PlainsRanger_Story
+---
+Vera the Plains Ranger: The ruin pillars glow at night and the sentinels wake in waves. The shard I found at a pillar's foot is identical to the ones inside the Aether Spire.
+-> I will check the ruins
+    <<jump PlainsRanger_Menu>>
+-> Farewell for now
+===
+
+title: FrostWarden
+---
+Berg the Frost Warden: Dragonfrost Peaks has no room for the faint of heart. Frost mages have formed a circle at the pass, and the Sanctum's seal grows thinner by the day.
+<<jump FrostWarden_Menu>>
+===
+
+title: FrostWarden_Menu
+---
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump FrostWarden_Menu>>
+-> Who is the Glacial Sovereign?
+    <<jump FrostWarden_Story>>
+-> Open the world map
+    <<open_map>>
+-> I will be careful
+===
+
+title: FrostWarden_Story
+---
+Berg the Frost Warden: The Glacial Sovereign once ruled and guarded these snowfields. After the star fell, a shard ate into him; he sealed himself inside the Frostspire Sanctum and made the whole range his throne.
+-> I will set him free
+    <<jump FrostWarden_Menu>>
+-> Another time
+===
+
+title: CanyonScholar
+---
+Selene the Canyon Scholar: Watch your step! The runes on these red rocks are the colossus inscriptions, and I am rubbing them line by line.
+<<jump CanyonScholar_Menu>>
+===
+
+title: CanyonScholar_Menu
+---
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump CanyonScholar_Menu>>
+-> What do the inscriptions say?
+    <<jump CanyonScholar_Story>>
+-> Open the world map
+    <<open_map>>
+-> I will leave you to your work
+===
+
+title: CanyonScholar_Story
+---
+Selene the Canyon Scholar: The inscriptions say the colossi were built as gatekeepers to hold down a shard. But the shard woke, and the gatekeepers became its servants.
+Selene the Canyon Scholar: The last line points to the sunken temple in the wetlands, where the fourth shard lies under the water.
+-> I will go to the wetlands
+    <<jump CanyonScholar_Menu>>
+-> Farewell
+===
+
+title: TempleKeeper
+---
+Neo the Temple Keeper: The tide rises higher every day and the temple steps are already underwater. Can you feel it? That is the seal trembling.
+<<jump TempleKeeper_Menu>>
+===
+
+title: TempleKeeper_Menu
+---
+-> Quests (accept / turn in)
+    <<open_npc_quests>>
+    <<jump TempleKeeper_Menu>>
+-> What does the temple seal?
+    <<jump TempleKeeper_Story>>
+-> Open the world map
+    <<open_map>>
+-> I should go
+===
+
+title: TempleKeeper_Story
+---
+Neo the Temple Keeper: The temple seals the fourth shard. Once all four shards ring together, the gate to the Astral Abyss opens, and that is the moment the Eclipse Emperor is waiting for.
+-> Then we seal it before he does
+    <<jump TempleKeeper_Menu>>
+-> I need to think
+===

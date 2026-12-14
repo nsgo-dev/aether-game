@@ -1,0 +1,30 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 1200 -color-texture 256
+# Canyon thornbrush: a low tangle of wiry grey-olive branches fanning out of a sandy root mound, tipped with small saffron seed tufts, about 2.4 x 1.6 x 2.2 m. The tuft material is named bush so the client sways it in the wind.
+version: 1
+name: world_amber_shrub
+resolution: 88
+smoothness: 0.04
+color: '#7d7a55'
+roughness: 0.9
+materials:
+  - {name: twig, color: '#7d7a55'}
+  - {name: mound, color: '#c99a62'}
+  - {name: bush, color: '#e9a93c', roughness: 0.8}
+primitives:
+  - {name: mound, shape: ellipsoid, pos: [0, 0.08, 0], radii: [0.6, 0.22, 0.55], material: mound, k: 0.06}
+  - {name: branch_a, shape: capsule, a: [0, 0.2, 0], b: [0.95, 1.15, 0.35], radius: 0.07, radiusB: 0.03, material: twig, k: 0.05}
+  - {name: branch_b, shape: capsule, a: [0, 0.2, 0], b: [-0.85, 1.3, 0.25], radius: 0.07, radiusB: 0.03, material: twig, k: 0.05}
+  - {name: branch_c, shape: capsule, a: [0, 0.2, 0], b: [0.2, 1.5, -0.85], radius: 0.07, radiusB: 0.03, material: twig, k: 0.05}
+  - {name: branch_d, shape: capsule, a: [0, 0.2, 0], b: [-0.35, 1.05, 0.95], radius: 0.06, radiusB: 0.03, material: twig, k: 0.05}
+  - {name: branch_e, shape: capsule, a: [0, 0.2, 0], b: [0.75, 0.9, -0.6], radius: 0.06, radiusB: 0.03, material: twig, k: 0.05}
+  - {name: branch_f, shape: capsule, a: [0, 0.2, 0], b: [-0.9, 0.8, -0.55], radius: 0.06, radiusB: 0.03, material: twig, k: 0.05}
+  - {name: twig_a, shape: capsule, a: [0.55, 0.85, 0.2], b: [1.15, 1.05, 0.7], radius: 0.03, material: twig, k: 0.03}
+  - {name: twig_b, shape: capsule, a: [-0.5, 0.95, 0.15], b: [-1.1, 1.25, -0.15], radius: 0.03, material: twig, k: 0.03}
+  - {name: twig_c, shape: capsule, a: [0.1, 1.0, -0.5], b: [-0.3, 1.45, -1.0], radius: 0.03, material: twig, k: 0.03}
+  - {name: tuft_a, shape: sphere, pos: [0.95, 1.18, 0.35], radius: 0.16, material: bush, k: 0.04}
+  - {name: tuft_b, shape: sphere, pos: [-0.85, 1.33, 0.25], radius: 0.16, material: bush, k: 0.04}
+  - {name: tuft_c, shape: sphere, pos: [0.2, 1.53, -0.85], radius: 0.17, material: bush, k: 0.04}
+  - {name: tuft_d, shape: sphere, pos: [-0.35, 1.08, 0.95], radius: 0.14, material: bush, k: 0.04}
+  - {name: tuft_e, shape: sphere, pos: [1.15, 1.08, 0.7], radius: 0.12, material: bush, k: 0.04}
+  - {name: tuft_f, shape: sphere, pos: [-1.1, 1.28, -0.15], radius: 0.12, material: bush, k: 0.04}
+  - {name: tuft_g, shape: sphere, pos: [-0.3, 1.48, -1.0], radius: 0.12, material: bush, k: 0.04}

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("@1x2y3z\x1faether-shard\x1f3")

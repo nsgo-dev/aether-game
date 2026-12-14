@@ -3,8 +3,12 @@ package sim
 import (
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
+	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -35,6 +39,9 @@ type playerSocial struct {
 	fight    *pvpFight
 	// partyMirror lists the canonical names of the registry party mates last mirrored into the profile, so a mate who left is removed on the next sync.
 	partyMirror []string
+	// friendPage and blockPage select the friend and block list pages sent in protocol.ExtTagFriendPage; board and boardPage select the leaderboard page sent in protocol.ExtTagLeaderboardPage.
+	friendPage, blockPage int
+	board, boardPage      int
 }
 
 // SetRoomTag records the server room tag of w, so other rooms can send players here (party invites, LFG groups) and presence can show it.
@@ -94,6 +101,15 @@ func (w *World) onSocialLogin(p *playerState) {
 		return
 	}
 	hub := w.social()
+	// The Mythic Ascent time boards rank the five-player dungeons, in encounter table order.
+	var dungeons, names []string
+	for i, enc := range w.bundle.Encounters.Encounters {
+		if i >= data.FivePlayerWingCount {
+			break
+		}
+		dungeons, names = append(dungeons, enc.ID), append(names, enc.Name)
+	}
+	hub.SetDungeons(dungeons, names)
 	hub.SetOnline(w, p.peerID, w.socialPresence(p), p.profile.LeaderboardScores())
 	p.profile.EnsureEconomyInitialized()
 	mine, refunds := p.profile.TakeLegacyAuctions()
@@ -153,6 +169,9 @@ func (w *World) syncSocial(p *playerState, force bool) {
 	if prof.SyncFriends(friends, pending, reqs) {
 		statsChanged = true
 	}
+	if prof.SyncFriendBlocks(func(name string) bool { return hub.IsBlocked(p.name, name) }) {
+		statsChanged = true
+	}
 	joined := false
 	for _, j := range hub.TakePartyJoins(p.name) {
 		if err := prof.InviteOnlinePlayer(j.name, j.class, j.level); err != nil {
@@ -165,7 +184,7 @@ func (w *World) syncSocial(p *playerState, force bool) {
 	}
 	// Mirror the authoritative party registry into the profile, so every member's save lists the same party.
 	mates := hub.PartyMates(p.name)
-	if prof.SyncPartyRegistry(mates, p.soc.partyMirror) {
+	if prof.SyncPartyRegistryMode(mates, p.soc.partyMirror, hub.PartyIsRaid(p.name)) {
 		joined = true
 	}
 	p.soc.partyMirror = p.soc.partyMirror[:0]
@@ -193,7 +212,7 @@ func (w *World) flushGuildContribution(p *playerState) {
 	}
 	if w.social().ContributeGuild(p.name, xp, funds) {
 		if g, _, ok := w.social().GuildOf(p.name); ok {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("公会「%s」升至 Lv.%d！", g.Name, g.Level))
+			w.markProfileDirty(p.peerID, protocol.Noticef("公会「%s」升至 Lv.%d！", g.Name, g.Level))
 		}
 	}
 }
@@ -229,11 +248,14 @@ func (w *World) stepSocial() {
 		}
 	}
 	hub.MaybeRefreshLeaderboards()
+	hub.StepParties()
+	hub.StepRoleFinder()
+	w.stepRoleGroups()
 	hub.ExpireAuctions(w.itemDisplayName)
 	w.pumpAuctionLetters()
 	for _, name := range hub.StepPvP() {
 		if p := w.humanByName(name); p != nil {
-			w.markProfileDirty(p.peerID, "PvP 队列暂未凑齐真实玩家，可在 PvP 面板开始「AI 陪练赛」（真实战斗，不计积分）")
+			w.markProfileDirty(p.peerID, protocol.Noticef("PvP 队列暂未凑齐真实玩家，可在 PvP 面板开始「AI 陪练赛」（真实战斗，不计积分）"))
 		}
 	}
 	w.startReadyPvPMatches()
@@ -301,6 +323,7 @@ func (w *World) rebuildLFGMatched(p *playerState, keep func(progression.PartyMem
 	} else {
 		q.matched = p.profile.BuildMatchedSquad(q.assignedRole, entropy, humans)
 	}
+	q.matched = dropFinderCompanions(q.isRaid, q.diff, q.matched)
 	q.baseMembers = min(len(humans), len(q.matched))
 	q.crossRealm = len(humans) > 0
 	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(q.isRaid, q.assignedRole, q.matched[:q.baseMembers])
@@ -401,7 +424,7 @@ func (w *World) handleGuildAction(p *playerState, arg uint8) {
 		return
 	}
 	if err != nil {
-		w.markProfileDirty(p.peerID, "公会操作失败："+err.Error())
+		w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainGuild, protocol.GuildFailRefused, err))
 		return
 	}
 	w.flushGuildContribution(p)
@@ -442,11 +465,11 @@ func (w *World) handleFriendAction(p *playerState, arg uint8) {
 	var notice string
 	var err error
 	switch {
-	case arg < progression.MaxFriends:
+	case arg < progression.LegacyFriendSlots:
 		notice, err = w.sendFriendGift(p, int(arg))
-	case arg >= protocol.FriendActClaimGiftBase && arg < protocol.FriendActClaimGiftBase+progression.MaxFriends:
+	case arg >= protocol.FriendActClaimGiftBase && arg < protocol.FriendActClaimGiftBase+progression.LegacyFriendSlots:
 		notice, err = w.claimFriendGift(p, int(arg-protocol.FriendActClaimGiftBase))
-	case arg >= protocol.FriendActRemoveBase && arg < protocol.FriendActRemoveBase+progression.MaxFriends:
+	case arg >= protocol.FriendActRemoveBase && arg < protocol.FriendActRemoveBase+progression.LegacyFriendSlots:
 		f, ok := friendAt(int(arg - protocol.FriendActRemoveBase))
 		if !ok {
 			return
@@ -454,15 +477,13 @@ func (w *World) handleFriendAction(p *playerState, arg uint8) {
 		if err = hub.RemoveFriend(p.name, f.Name); err == nil {
 			notice = "已删除好友 " + f.Name
 		}
-	case arg >= protocol.FriendActToggleBlockBase && arg < protocol.FriendActToggleBlockBase+progression.MaxFriends:
-		var name string
-		var blocked bool
-		if name, blocked, err = prof.ToggleBlockFriend(int(arg - protocol.FriendActToggleBlockBase)); err == nil {
-			notice = "已取消屏蔽 " + name
-			if blocked {
-				notice = "已屏蔽 " + name
-			}
+	case arg >= protocol.FriendActToggleBlockBase && arg < protocol.FriendActToggleBlockBase+progression.LegacyFriendSlots:
+		f, ok := friendAt(int(arg - protocol.FriendActToggleBlockBase))
+		if !ok {
+			return
 		}
+		// The server block list is authoritative: blocking stops whispers, invites, trades, duels and mail from the friend, wherever either player is.
+		notice, err = w.toggleBlock(p, f.Name)
 	case arg >= protocol.FriendActAcceptReqBase && arg < protocol.FriendActAcceptReqBase+progression.MaxFriendRequests,
 		arg >= protocol.FriendActDeclineReqBase && arg < protocol.FriendActDeclineReqBase+progression.MaxFriendRequests:
 		accept := arg < protocol.FriendActDeclineReqBase
@@ -557,10 +578,10 @@ func (w *World) auctionCharge(p *playerState) func(uint32) error {
 	return func(cost uint32) error {
 		// The bought item (or a later bid refund) arrives by mail, so refuse before any gold moves when the buyer's mail queue is already full.
 		if !p.profile.CanQueueMail(1) {
-			return fmt.Errorf("邮箱已满，请先领取邮件后再购买")
+			return protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailMailboxFull)
 		}
 		if p.profile.Gold < int(cost) {
-			return fmt.Errorf("金币不足（需要 %d 金，当前持有 %d 金）", cost, p.profile.Gold)
+			return protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailNoGold, cost, p.profile.Gold)
 		}
 		p.profile.Gold -= int(cost)
 		return nil
@@ -583,7 +604,7 @@ func (w *World) handleAuctionAction(p *playerState, arg uint8) {
 	case arg < protocol.EconActBuyoutBase+protocol.MaxAuctionListings:
 		id, ok := w.auctionIDAt(p, int(arg-protocol.EconActBuyoutBase))
 		if !ok {
-			err = fmt.Errorf("无效拍品编号")
+			err = protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailBadListing)
 			break
 		}
 		vendor := func(i int) (progression.AuctionRecord, bool) {
@@ -595,38 +616,38 @@ func (w *World) handleAuctionAction(p *playerState, arg uint8) {
 		}
 		var price uint32
 		if price, err = hub.BuyoutAuction(p.name, id, w.itemDisplayName, vendor, w.auctionCharge(p)); err == nil {
-			notice = fmt.Sprintf("一口价成交（-%d 金），物品已寄至邮箱", price)
+			notice = protocol.Noticef("一口价成交（-%d 金），物品已寄至邮箱", price)
 		}
 	case arg >= protocol.EconActBidBase && arg < protocol.EconActBidBase+protocol.MaxAuctionListings:
 		id, ok := w.auctionIDAt(p, int(arg-protocol.EconActBidBase))
 		if !ok {
-			err = fmt.Errorf("无效拍品编号")
+			err = protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailBadListing)
 			break
 		}
 		var bid uint32
 		var won bool
 		if bid, won, err = hub.BidAuction(p.name, id, w.itemDisplayName, w.auctionCharge(p)); err == nil {
-			notice = fmt.Sprintf("出价领先：当前竞价 %d 金（被超过时全额退回邮箱）", bid)
+			notice = protocol.Noticef("出价领先：当前竞价 %d 金（被超过时全额退回邮箱）", bid)
 			if won {
-				notice = fmt.Sprintf("出价达到一口价 %d 金，物品已寄至邮箱", bid)
+				notice = protocol.Noticef("出价达到一口价 %d 金，物品已寄至邮箱", bid)
 			}
 		}
 	case arg >= protocol.EconActCancelAHBase && arg < protocol.EconActCancelAHBase+protocol.MaxAuctionListings:
 		id, ok := w.auctionIDAt(p, int(arg-protocol.EconActCancelAHBase))
 		if !ok {
-			err = fmt.Errorf("无效拍品编号")
+			err = protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailBadListing)
 			break
 		}
 		if err = hub.CancelAuction(p.name, id, w.itemDisplayName); err == nil {
-			notice = "已下架，原物品已退回邮箱（押金不退）"
+			notice = protocol.Noticef("已下架，原物品已退回邮箱（押金不退）")
 		}
 	case arg >= protocol.EconActSettleAHBase && arg < protocol.EconActSettleAHBase+protocol.MaxAuctionListings:
-		notice = "寄售由真实玩家买下或到期结算：有人出价则到期成交，无人出价则物品退回邮箱"
+		notice = protocol.Noticef("寄售由真实玩家买下或到期结算：有人出价则到期成交，无人出价则物品退回邮箱")
 	case arg >= protocol.EconActPostBagBase && arg < protocol.EconActPostBagBase+progression.BagSize:
 		slot := int(arg - protocol.EconActPostBagBase)
 		st := p.profile.Bag.Slot(slot)
 		if st.Empty() {
-			err = fmt.Errorf("该背包格为空")
+			err = protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailEmptySlot)
 			break
 		}
 		buyout := p.profile.DefaultAuctionBuyout(st.Item, st.Count)
@@ -640,15 +661,15 @@ func (w *World) handleAuctionAction(p *playerState, arg uint8) {
 			err = e
 			break
 		}
-		notice = fmt.Sprintf("已上架全服拍卖行：%s ×%d（一口价 %d 金，押金 %d 金不退）", w.itemDisplayName(itemID), qty, buyout, deposit)
+		notice = protocol.Noticef("已上架全服拍卖行：%s ×%d（一口价 %d 金，押金 %d 金不退）", itemID, qty, buyout, deposit)
 	case arg == protocol.EconActRefreshAH:
 		p.soc.ahPage++
-		notice = "拍卖行翻页"
+		notice = protocol.Noticef("拍卖行翻页")
 	default:
 		return
 	}
 	if err != nil {
-		w.markProfileDirty(p.peerID, err.Error())
+		w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainAuction, protocol.AuctionFailRefused, err))
 		return
 	}
 	w.pumpAuctionLetters()
@@ -658,7 +679,7 @@ func (w *World) handleAuctionAction(p *playerState, arg uint8) {
 
 // buildAuctionViews renders p's current shared Auction House page and remembers the listing IDs behind each row for index-based commands.
 func (w *World) buildAuctionViews(p *playerState) []protocol.AuctionListingView {
-	rows, pages := w.social().AuctionPage(p.profile, p.soc.ahPage)
+	rows, pages := w.auctionSearchPage(p)
 	p.soc.ahPages = pages
 	p.soc.ahPage = ((p.soc.ahPage % pages) + pages) % pages
 	p.soc.ahIDs = p.soc.ahIDs[:0]
@@ -746,12 +767,464 @@ func (w *World) buildSocialView(p *playerState) *protocol.SocialView {
 	return sv
 }
 
+// buildSocialExt builds the social extension fields of p's profile update (social_ext.go), most important first: protocol.MaxExtBytes is shared by the whole block, and fields past it are dropped.
+func (w *World) buildSocialExt(p *playerState) []protocol.ExtField {
+	if p == nil || p.profile == nil {
+		return nil
+	}
+	hub := w.social()
+	var ext []protocol.ExtField
+	chat := protocol.ChatState{MutedSec: uint16(min(w.chatMuteLeft(p), math.MaxUint16)), ReplyTo: hub.ReplyTarget(p.name)}
+	if chat.MutedSec > 0 || chat.ReplyTo != "" {
+		ext = protocol.ExtSet(ext, protocol.ExtTagChatState, protocol.AppendChatState(nil, chat))
+	}
+	if v, ok := w.roleQueueView(p); ok {
+		ext = protocol.ExtSet(ext, protocol.ExtTagRoleQueue, protocol.AppendRoleQueue(nil, v))
+	}
+	if d, ok := hub.PartyDetail(p.name); ok {
+		ext = protocol.ExtSet(ext, protocol.ExtTagPartyDetail, protocol.AppendPartyDetail(nil, d))
+	}
+	if g, rank, ok := hub.GuildOf(p.name); ok {
+		ext = protocol.ExtSet(ext, protocol.ExtTagGuildDetail, protocol.AppendGuildDetail(nil, guildDetailView(g, rank, p.name, hub.clock())))
+	}
+	ext = protocol.ExtSet(ext, protocol.ExtTagLeaderboardPage, protocol.AppendLeaderboardPage(nil, w.leaderboardPageView(p)))
+	ext = protocol.ExtSet(ext, protocol.ExtTagFriendPage, protocol.AppendFriendPage(nil, w.friendPageView(p)))
+	if len(ext) == 0 {
+		return nil
+	}
+	return ext
+}
+
+// guildDetailView is the protocol view of guild g for a member of rank rank named name.
+func guildDetailView(g progression.GuildRecord, rank uint8, name string, now time.Time) protocol.GuildDetail {
+	d := protocol.GuildDetail{MyRank: rank, Level: g.Level, XP: g.XP, NextXP: progression.GuildXPForNextLevel(g.Level), MOTD: g.Notice, BankGold: g.BankGold}
+	for r := range protocol.GuildRankSlots {
+		perm := g.RankPerm(uint8(r))
+		d.Ranks[r] = protocol.GuildRankView{Flags: perm.Flags, GoldPerDay: perm.GoldPerDay, ItemsPerDay: perm.ItemsPerDay}
+	}
+	d.GoldLeft, d.ItemsLeft = g.WithdrawRemaining(progression.CanonicalName(name), now)
+	for _, s := range g.Bank {
+		if len(d.Bank) >= protocol.MaxGuildBankView {
+			break
+		}
+		d.Bank = append(d.Bank, protocol.GuildBankSlotView{ItemID: s.ItemID, Count: s.Count})
+	}
+	log := g.BankLog
+	if len(log) > protocol.MaxGuildLogView {
+		log = log[len(log)-protocol.MaxGuildLogView:]
+	}
+	for _, tx := range log {
+		d.Log = append(d.Log, protocol.GuildLogView{At: tx.At, Member: tx.Member, Withdraw: tx.Kind == progression.GuildTxWithdraw, ItemID: tx.ItemID, Count: tx.Count})
+	}
+	return d
+}
+
+// leaderboardPageView is the leaderboard page p selected (SocialOpBoardPage).
+func (w *World) leaderboardPageView(p *playerState) protocol.LeaderboardPage {
+	bp := w.social().LeaderboardPage(p.name, p.soc.board, p.soc.boardPage)
+	out := protocol.LeaderboardPage{Board: uint8(bp.Board), Page: uint8(bp.Page), Total: uint16(min(bp.Total, math.MaxUint16)), OwnRank: bp.OwnRank, OwnScore: bp.OwnScore, AgeSec: uint16(min(bp.Age.Seconds(), math.MaxUint16))}
+	for _, r := range bp.Rows {
+		out.Rows = append(out.Rows, protocol.LeaderboardPageRow{Rank: r.Rank, Name: r.Name, Class: r.Class, Score: r.Score})
+	}
+	return out
+}
+
+// friendPageView is the friend and block list pages p selected (SocialOpFriendPage), with live presence from every room.
+func (w *World) friendPageView(p *playerState) protocol.FriendPage {
+	hub := w.social()
+	friends := p.profile.Friends
+	pages := max(1, (len(friends)+protocol.MaxFriendPageRows-1)/protocol.MaxFriendPageRows)
+	page := min(max(p.soc.friendPage, 0), pages-1)
+	out := protocol.FriendPage{Page: uint8(page), Total: uint16(len(friends))}
+	for _, f := range friends[min(page*protocol.MaxFriendPageRows, len(friends)):min((page+1)*protocol.MaxFriendPageRows, len(friends))] {
+		pres := hub.PresenceOf(f.Name)
+		out.Rows = append(out.Rows, protocol.FriendRow{Name: f.Name, Class: pres.Class, Level: pres.Level, Zone: pres.Zone, Online: pres.Online, Affinity: f.Affinity, Blocked: f.Blocked})
+	}
+	blocked := hub.BlockList(p.name)
+	bpages := max(1, (len(blocked)+protocol.MaxBlockPageRows-1)/protocol.MaxBlockPageRows)
+	bpage := min(max(p.soc.blockPage, 0), bpages-1)
+	out.BlockPage, out.BlockedTotal = uint8(bpage), uint16(len(blocked))
+	out.Blocked = blocked[min(bpage*protocol.MaxBlockPageRows, len(blocked)):min((bpage+1)*protocol.MaxBlockPageRows, len(blocked))]
+	return out
+}
+
+// ---- name-addressed social commands (protocol.ExtTagSocialCmd) ----
+
+// toggleBlock blocks name for p, or unblocks it when p already blocks it.
+func (w *World) toggleBlock(p *playerState, name string) (string, error) {
+	hub := w.social()
+	if hub.IsBlocked(p.name, name) {
+		if err := hub.Unblock(p.name, name); err != nil {
+			return "", err
+		}
+		return "已取消屏蔽 " + name, nil
+	}
+	display, err := hub.Block(p.name, name)
+	if err != nil {
+		return "", err
+	}
+	if from := w.players[p.soc.duelFrom]; from != nil && progression.CanonicalName(from.name) == progression.CanonicalName(display) {
+		p.soc.duelFrom = 0
+	}
+	return "已屏蔽 " + display + "：对方无法再密语、邀请、交易、切磋或寄信给你", nil
+}
+
+// guildMemberIndex returns the roster index of member name in p's guild, or -1.
+func (w *World) guildMemberIndex(p *playerState, name string) int {
+	g, _, ok := w.social().GuildOf(p.name)
+	if !ok {
+		return -1
+	}
+	key := progression.CanonicalName(name)
+	for i, m := range g.Members {
+		if progression.CanonicalName(m.Name) == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// handleSocialCmd applies a name-addressed social command from p and reports the outcome as a profile notice.
+func (w *World) handleSocialCmd(p *playerState, c protocol.SocialCmd) {
+	if p == nil || p.isBot || p.profile == nil {
+		return
+	}
+	notice, err := w.runSocialCmd(p, c)
+	if err != nil {
+		w.markProfileDirty(p.peerID, err.Error())
+		return
+	}
+	w.syncSocial(p, true)
+	w.persistProfileSoon(p)
+	w.markProfileDirty(p.peerID, notice)
+}
+
+// runSocialCmd carries out one social command for p (from the social panels or a chat command).
+func (w *World) runSocialCmd(p *playerState, c protocol.SocialCmd) (string, error) {
+	hub := w.social()
+	prof := p.profile
+	switch c.Op {
+	case protocol.SocialOpReport:
+		if c.A > 0xFF {
+			return "", fmt.Errorf("举报失败：%w", ErrReportCategory)
+		}
+		rp, err := w.ensureOpsHub().SubmitReport(p.name, c.Name, uint8(c.A), c.Text)
+		if err != nil {
+			return "", fmt.Errorf("举报失败：%w", err)
+		}
+		return fmt.Sprintf("已受理举报 #%d：%s（%s），运营团队将核查其最近的聊天记录", rp.ID, rp.Target, reportCategoryLabel(rp.Category)), nil
+	case protocol.SocialOpFriendRequest:
+		name, accepted, err := hub.RequestFriend(p.name, c.Name, c.Text)
+		if err != nil {
+			return "", fmt.Errorf("添加好友失败：%w", err)
+		}
+		if accepted {
+			return "已与 " + name + " 成为好友", nil
+		}
+		return "已向 " + name + " 发送好友申请，等待对方同意", nil
+	case protocol.SocialOpFriendAccept, protocol.SocialOpFriendDecline:
+		accept := c.Op == protocol.SocialOpFriendAccept
+		if err := hub.RespondFriendRequest(p.name, c.Name, accept); err != nil {
+			return "", fmt.Errorf("处理好友申请失败：%w", err)
+		}
+		if accept {
+			return "已添加好友 " + c.Name, nil
+		}
+		return "已拒绝 " + c.Name + " 的好友申请", nil
+	case protocol.SocialOpFriendRemove:
+		if err := hub.RemoveFriend(p.name, c.Name); err != nil {
+			return "", fmt.Errorf("删除好友失败：%w", err)
+		}
+		return "已删除好友 " + c.Name, nil
+	case protocol.SocialOpBlock:
+		if hub.IsBlocked(p.name, c.Name) {
+			return "", fmt.Errorf("%s 已在屏蔽列表中", c.Name)
+		}
+		return w.toggleBlock(p, c.Name)
+	case protocol.SocialOpUnblock:
+		if err := hub.Unblock(p.name, c.Name); err != nil {
+			return "", err
+		}
+		return "已取消屏蔽 " + c.Name, nil
+	case protocol.SocialOpFriendPage:
+		p.soc.friendPage, p.soc.blockPage = int(min(c.A, 255)), int(min(c.B, 255))
+		return "", nil
+	case protocol.SocialOpBoardPage:
+		p.soc.board, p.soc.boardPage = int(min(c.A, 255)), int(min(c.B, 255))
+		return "", nil
+	case protocol.SocialOpGuildCreate:
+		g, err := hub.RegisterGuild(p.name, c.Name, c.Text, prof.ChargeGuildFounding)
+		if err != nil {
+			return "", fmt.Errorf("创建公会失败：%w", err)
+		}
+		return fmt.Sprintf("已创建公会「%s」[%s]（-%d 金币）", g.Name, g.Tag, progression.GuildCreateGoldCost), nil
+	case protocol.SocialOpGuildInvite:
+		name, err := hub.InviteToGuild(p.name, c.Name)
+		if err != nil {
+			return "", fmt.Errorf("公会邀请失败：%w", err)
+		}
+		return "已邀请 " + name + " 加入公会", nil
+	case protocol.SocialOpGuildMOTD:
+		if err := hub.SetGuildNotice(p.name, c.Text); err != nil {
+			return "", fmt.Errorf("修改公告失败：%w", err)
+		}
+		return "公会公告已更新", nil
+	case protocol.SocialOpGuildRankPerm:
+		rank := uint8(c.A & 0xFF)
+		perm := progression.GuildRankPerm{Flags: uint8(c.A >> 8), ItemsPerDay: uint16(c.A >> 16), GoldPerDay: c.B}
+		if err := hub.SetGuildRankPerm(p.name, rank, perm); err != nil {
+			return "", fmt.Errorf("修改权限失败：%w", err)
+		}
+		return "已更新「" + guildRankLabel(rank) + "」的权限", nil
+	case protocol.SocialOpGuildLeader:
+		name, err := hub.TransferGuildLeader(p.name, c.Name)
+		if err != nil {
+			return "", fmt.Errorf("转让会长失败：%w", err)
+		}
+		return "已将会长转让给 " + name, nil
+	case protocol.SocialOpGuildDisband:
+		name, err := hub.DisbandGuild(p.name)
+		if err != nil {
+			return "", fmt.Errorf("解散公会失败：%w", err)
+		}
+		return "公会「" + name + "」已解散", nil
+	case protocol.SocialOpGuildDepGold:
+		amount := c.A
+		err := hub.GuildBankDepositGold(p.name, amount, func() error {
+			if amount == 0 || uint64(prof.Gold) < uint64(amount) {
+				return fmt.Errorf("金币不足")
+			}
+			prof.Gold -= int(amount)
+			return nil
+		})
+		if err != nil {
+			return "", fmt.Errorf("存入公会银行失败：%w", err)
+		}
+		return fmt.Sprintf("已向公会银行存入 %d 金币", amount), nil
+	case protocol.SocialOpGuildDrawGold:
+		amount := c.A
+		err := hub.GuildBankWithdrawGold(p.name, amount, func() error {
+			if amount == 0 || uint64(prof.Gold)+uint64(amount) > progression.MaxGold {
+				return fmt.Errorf("携带金币已达上限")
+			}
+			prof.Gold += int(amount)
+			return nil
+		})
+		if err != nil {
+			return "", fmt.Errorf("从公会银行取出失败：%w", err)
+		}
+		return fmt.Sprintf("已从公会银行取出 %d 金币", amount), nil
+	case protocol.SocialOpGuildDepItem:
+		id, n, err := hub.GuildBankDepositItem(p.name, func() (string, int, error) {
+			return prof.TakeBagStackForGuildBank(int(c.A), int(c.B))
+		}, func(itemID string, n int) {
+			prof.AddBagItemOrMail(itemID, n, "公会银行", "公会银行存入失败退回")
+		})
+		if err != nil {
+			return "", fmt.Errorf("存入公会银行失败：%w", err)
+		}
+		return fmt.Sprintf("已向公会银行存入 %s ×%d", w.itemDisplayName(id), n), nil
+	case protocol.SocialOpGuildDrawItem:
+		id, n, err := hub.GuildBankWithdrawItem(p.name, int(c.A), int(c.B), prof.AddBagItemStrict)
+		if err != nil {
+			return "", fmt.Errorf("从公会银行取出失败：%w", err)
+		}
+		return fmt.Sprintf("已从公会银行取出 %s ×%d", w.itemDisplayName(id), n), nil
+	case protocol.SocialOpGuildKick, protocol.SocialOpGuildPromote, protocol.SocialOpGuildDemote:
+		idx := w.guildMemberIndex(p, c.Name)
+		if idx < 0 {
+			return "", fmt.Errorf("「%s」不是公会成员", c.Name)
+		}
+		if c.Op == protocol.SocialOpGuildKick {
+			name, err := hub.KickGuildMember(p.name, idx)
+			if err != nil {
+				return "", fmt.Errorf("公会操作失败：%w", err)
+			}
+			return "已将 " + name + " 移出公会", nil
+		}
+		up := c.Op == protocol.SocialOpGuildPromote
+		name, rank, err := hub.SetGuildMemberRank(p.name, idx, up)
+		if err != nil {
+			return "", fmt.Errorf("公会操作失败：%w", err)
+		}
+		return fmt.Sprintf("已将 %s 设为 %s", name, guildRankLabel(rank)), nil
+	case protocol.SocialOpGuildLeave:
+		name, err := hub.LeaveGuild(p.name)
+		if err != nil {
+			return "", fmt.Errorf("退出公会失败：%w", err)
+		}
+		return "已退出公会「" + name + "」", nil
+	case protocol.SocialOpPartyInvite:
+		name, err := hub.InviteToParty(p.name, c.Name)
+		if err != nil {
+			return "", fmt.Errorf("邀请入队失败：%w", err)
+		}
+		return "已向 " + name + " 发出组队邀请", nil
+	case protocol.SocialOpPartyAccept, protocol.SocialOpPartyDecline:
+		line := "/decline"
+		if c.Op == protocol.SocialOpPartyAccept {
+			line = "/accept"
+		}
+		reply, _ := w.handleSocialChat(p, line, line)
+		return reply, nil
+	case protocol.SocialOpPartyLeader:
+		if err := hub.TransferPartyLeader(p.name, c.Name); err != nil {
+			return "", fmt.Errorf("转让队长失败：%w", err)
+		}
+		return "已将队长转让给 " + c.Name, nil
+	case protocol.SocialOpPartyKick:
+		if hub.PartyLeaderName(p.name) == "" || progression.CanonicalName(hub.PartyLeaderName(p.name)) != progression.CanonicalName(p.name) {
+			return "", fmt.Errorf("只有队长可以移出队员")
+		}
+		key := progression.CanonicalName(c.Name)
+		for i, m := range prof.Party.Members {
+			if progression.CanonicalName(m.Name) == key {
+				if _, err := prof.KickPartyMember(i); err != nil {
+					return "", err
+				}
+				break
+			}
+		}
+		hub.KickFromParty(p.name, c.Name)
+		w.applyProfileStats(p, false)
+		w.syncBots()
+		return "已将 " + c.Name + " 移出队伍", nil
+	case protocol.SocialOpPartyReady:
+		waiting, err := hub.StartPartyReadyCheck(p.name)
+		if err != nil {
+			return "", fmt.Errorf("就位确认：%w", err)
+		}
+		_, _ = prof.TriggerPartyReadyCheck()
+		return fmt.Sprintf("就位确认已发起，等待 %d 名队员响应", waiting), nil
+	case protocol.SocialOpPartyReadyVote:
+		if err := hub.AnswerPartyReadyCheck(p.name, c.A != 0); err != nil {
+			return "", err
+		}
+		if c.A != 0 {
+			return "你已确认就位", nil
+		}
+		return "你已标记为未就位", nil
+	case protocol.SocialOpPartyRaid:
+		if err := hub.SetPartyRaid(p.name, c.A != 0); err != nil {
+			return "", err
+		}
+		if prof.Party.IsRaid != (c.A != 0) {
+			prof.TogglePartyRaidMode()
+		}
+		w.applyProfileStats(p, false)
+		w.syncBots()
+		if c.A != 0 {
+			return "已转为 10 人团队", nil
+		}
+		return "已转回 5 人小队", nil
+	case protocol.SocialOpRoleQueueJoin, protocol.SocialOpRoleQueueLeave, protocol.SocialOpRoleQueueAnswer:
+		return w.handleRoleQueueCmd(p, c)
+	case protocol.SocialOpPartyLeave:
+		_ = prof.LeaveParty()
+		hub.LeavePlayerParty(p.name)
+		p.soc.partyMirror = nil
+		w.applyProfileStats(p, false)
+		w.syncBots()
+		return "已离开队伍", nil
+	}
+	return "", fmt.Errorf("未知的社交操作 %d", c.Op)
+}
+
+// socialChatCmd maps the name-addressed social chat commands onto protocol.SocialCmd.
+func socialChatCmd(text, lower string) (protocol.SocialCmd, bool) {
+	arg := func(prefix string) string { return strings.TrimSpace(text[len(prefix):]) }
+	num := func(s string) uint32 {
+		v, err := strconv.ParseUint(strings.TrimSpace(s), 10, 32)
+		if err != nil {
+			return 0
+		}
+		return uint32(v)
+	}
+	switch {
+	case strings.HasPrefix(lower, "/block "):
+		return protocol.SocialCmd{Op: protocol.SocialOpBlock, Name: arg("/block ")}, true
+	case strings.HasPrefix(lower, "/unblock "):
+		return protocol.SocialCmd{Op: protocol.SocialOpUnblock, Name: arg("/unblock ")}, true
+	case strings.HasPrefix(lower, "/friend accept "):
+		return protocol.SocialCmd{Op: protocol.SocialOpFriendAccept, Name: arg("/friend accept ")}, true
+	case strings.HasPrefix(lower, "/friend decline "):
+		return protocol.SocialCmd{Op: protocol.SocialOpFriendDecline, Name: arg("/friend decline ")}, true
+	case strings.HasPrefix(lower, "/guild leader "):
+		return protocol.SocialCmd{Op: protocol.SocialOpGuildLeader, Name: arg("/guild leader ")}, true
+	case lower == "/guild disband":
+		return protocol.SocialCmd{Op: protocol.SocialOpGuildDisband}, true
+	case lower == "/guild leave" || lower == "/gquit":
+		return protocol.SocialCmd{Op: protocol.SocialOpGuildLeave}, true
+	case strings.HasPrefix(lower, "/guild kick "):
+		return protocol.SocialCmd{Op: protocol.SocialOpGuildKick, Name: arg("/guild kick ")}, true
+	case strings.HasPrefix(lower, "/guild promote "):
+		return protocol.SocialCmd{Op: protocol.SocialOpGuildPromote, Name: arg("/guild promote ")}, true
+	case strings.HasPrefix(lower, "/guild demote "):
+		return protocol.SocialCmd{Op: protocol.SocialOpGuildDemote, Name: arg("/guild demote ")}, true
+	case strings.HasPrefix(lower, "/guild deposit "):
+		return protocol.SocialCmd{Op: protocol.SocialOpGuildDepGold, A: num(arg("/guild deposit "))}, true
+	case strings.HasPrefix(lower, "/guild withdraw "):
+		return protocol.SocialCmd{Op: protocol.SocialOpGuildDrawGold, A: num(arg("/guild withdraw "))}, true
+	case strings.HasPrefix(lower, "/party leader "), strings.HasPrefix(lower, "/promote "):
+		fields := strings.Fields(text)
+		return protocol.SocialCmd{Op: protocol.SocialOpPartyLeader, Name: fields[len(fields)-1]}, true
+	case strings.HasPrefix(lower, "/party kick "):
+		return protocol.SocialCmd{Op: protocol.SocialOpPartyKick, Name: arg("/party kick ")}, true
+	case lower == "/party raid":
+		return protocol.SocialCmd{Op: protocol.SocialOpPartyRaid, A: 1}, true
+	case lower == "/party unraid":
+		return protocol.SocialCmd{Op: protocol.SocialOpPartyRaid, A: 0}, true
+	case lower == "/lfg leave":
+		return protocol.SocialCmd{Op: protocol.SocialOpRoleQueueLeave}, true
+	case lower == "/lfg accept", lower == "/lfg decline":
+		var a uint32
+		if lower == "/lfg accept" {
+			a = 1
+		}
+		return protocol.SocialCmd{Op: protocol.SocialOpRoleQueueAnswer, A: a}, true
+	case strings.HasPrefix(lower, "/lfg join "):
+		// /lfg join <roles: any of t h d> [dungeon 1..3, default random] [difficulty 0..2, default normal]
+		fields := append(strings.Fields(lower[len("/lfg join "):]), "")
+		var roles uint8
+		for _, r := range fields[0] {
+			switch r {
+			case 't':
+				roles |= protocol.QueueRoleTank
+			case 'h':
+				roles |= protocol.QueueRoleHealer
+			case 'd':
+				roles |= protocol.QueueRoleDPS
+			}
+		}
+		wing, diff := protocol.QueueWingRandom, uint8(0)
+		if len(fields) > 1 {
+			if n := num(fields[1]); n >= 1 && n <= data.FivePlayerWingCount {
+				wing = uint8(n - 1)
+			}
+		}
+		if len(fields) > 2 {
+			diff = uint8(min(num(fields[2]), 255))
+		}
+		return protocol.SocialCmd{Op: protocol.SocialOpRoleQueueJoin, A: protocol.PackRoleQueueJoin(wing, diff, roles)}, true
+	}
+	return protocol.SocialCmd{}, false
+}
+
 // ---- chat ----
 
 // handleSocialChat handles the social slash commands and whispers. reply (when not empty) goes to the sender only, never to the room.
 func (w *World) handleSocialChat(p *playerState, text, lower string) (reply string, handled bool) {
 	hub := w.social()
 	argAfter := func(prefix string) string { return strings.TrimSpace(text[len(prefix):]) }
+	if c, ok := socialChatCmd(text, lower); ok {
+		notice, err := w.runSocialCmd(p, c)
+		if err != nil {
+			return err.Error(), true
+		}
+		w.syncSocial(p, true)
+		w.persistProfileSoon(p)
+		return notice, true
+	}
 	switch {
 	case strings.HasPrefix(lower, "/g "), strings.HasPrefix(lower, "/gc "):
 		body := strings.TrimSpace(text[strings.IndexByte(text, ' ')+1:])
@@ -761,6 +1234,7 @@ func (w *World) handleSocialChat(p *playerState, text, lower string) (reply stri
 		if _, err := hub.GuildChat(p.name, body); err != nil {
 			return "公会频道：" + err.Error(), true
 		}
+		w.ensureOpsHub().LogChat(p.name, "guild", "", body)
 		return "", true
 	case strings.HasPrefix(lower, "/guild create "):
 		args := strings.Fields(argAfter("/guild create "))
@@ -835,7 +1309,7 @@ func (w *World) handleSocialChat(p *playerState, text, lower string) (reply stri
 		if err := p.profile.InviteOnlinePlayer(pres.Name, pres.Class, pres.Level); err == nil {
 			w.syncBots()
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "已加入 "+inviter+" 的队伍")
+			w.markProfileDirty(p.peerID, protocol.Noticef("已加入 %s 的队伍", inviter))
 		}
 		return "已加入 " + inviter + " 的队伍", true
 	case strings.HasPrefix(text, "@"):

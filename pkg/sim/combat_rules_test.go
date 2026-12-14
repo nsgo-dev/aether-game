@@ -2,12 +2,16 @@ package sim
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/stats"
+	"github.com/nsgo-dev/game/pkg/world3d"
 )
 
 // newEncounterTestWorld seats one player per class index (peers 1..n) inside encounter encIdx at difficulty diff, with no AI companions.
@@ -39,9 +43,10 @@ func newEncounterTestWorld(t *testing.T, encIdx, diff uint8, classes ...uint8) (
 
 func hp(p *playerState) float64 { return p.sheet.Value("health") }
 
-// expectHit checks that p lost exactly want health since before, or dodged (dodge rolls are part of the damage pipeline).
+// expectHit checks that p lost exactly one hit of raw damage want since before, after p's defense mitigation (combat_rules.yaml stats.defense), or dodged (dodge rolls are part of the damage pipeline).
 func expectHit(t *testing.T, w *World, p *playerState, before, want float64) {
 	t.Helper()
+	want = math.Max(1, math.Round(want*(1-p.mitigation())))
 	lost := before - hp(p)
 	if math.Abs(lost-want) < 0.5 {
 		return
@@ -178,30 +183,36 @@ func TestWipeResetsThePartyAtTheEntrance(t *testing.T) {
 	}
 }
 
-func TestOpenWorldDeathRevivesAtTheTownGraveyard(t *testing.T) {
+// An open-world death auto-releases after death.autoReleaseSec to the nearest unlocked waypoint (the starting Sanctuary obelisk here).
+func TestOpenWorldDeathAutoReleasesToTheNearestWaypoint(t *testing.T) {
 	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 2)
 	p := ps[0]
 	w.returnToHub()
 	p.x, p.z = 120, 120
 	_ = p.sheet.SetBase("health", 0)
-	delay := w.secToTicks(hubRespawnSec)
+	delay := w.secToTicks(w.rules.Death.AutoReleaseSec)
 	for range delay {
 		w.Step()
 	}
 	if hp(p) > 0 {
-		t.Fatal("open-world death revived before the respawn delay elapsed")
+		t.Fatal("open-world death released before the auto-release delay elapsed")
 	}
 	w.Step()
-	if want := math.Round(p.maxHealth * hubRespawnPct); hp(p) != want {
-		t.Fatalf("graveyard revive health = %.0f, want %.0f", hp(p), want)
+	// The starting obelisk is a statue waypoint, whose blessing may top the released player up on arrival.
+	if want := math.Round(p.maxHealth * w.rules.Death.ReleaseHealthPct); hp(p) < want {
+		t.Fatalf("released health = %.0f, want at least %.0f", hp(p), want)
 	}
-	if p.x != hubGraveyardX || p.z != hubGraveyardZ || !w.inTownSafePoint(p.x, p.z) {
-		t.Fatalf("revived at (%.1f,%.1f), want the town graveyard (%.1f,%.1f) inside the safe zone", p.x, p.z, hubGraveyardX, hubGraveyardZ)
+	if !p.sheet.HasTag("status.debuff.weakened") || p.cr.immuneTicks == 0 {
+		t.Fatal("auto-release skipped the death cost or respawn protection")
+	}
+	wp := world.Waypoints[0]
+	if p.x != wp.X || p.z != wp.Z || !w.inTownSafePoint(p.x, p.z) {
+		t.Fatalf("released at (%.1f,%.1f), want waypoint %s (%.1f,%.1f) inside the safe zone", p.x, p.z, wp.ID, wp.X, wp.Z)
 	}
 }
 
 func TestHubReturnClearsDifficultyAndEnrage(t *testing.T) {
-	w, ps := newEncounterTestWorld(t, 0, data.DiffMythicPlus, 2)
+	w, ps := newEncounterTestWorld(t, 0, data.DiffAscent, 2)
 	p := ps[0]
 	w.keystoneLevel = 10
 	w.boss.enraged = true
@@ -553,5 +564,521 @@ func TestSignatureEclipseJudgmentHitsTheRaidUnlessInterrupted(t *testing.T) {
 	}
 	if w.boss.castKind != bossCastNone || w.boss.abilityCooldown != w.secToTicks(3.2) {
 		t.Fatalf("after interrupt: cast %d cooldown %d", w.boss.castKind, w.boss.abilityCooldown)
+	}
+}
+
+// castFails returns the reason codes of every EventCastFail sent to p that is still in the event stream.
+func castFails(w *World, p *playerState) []uint8 {
+	var out []uint8
+	for _, te := range w.events {
+		if te.ev.Kind == protocol.EventCastFail && te.ev.SourcePeer == uint32(p.peerID) {
+			out = append(out, uint8(te.ev.Value))
+		}
+	}
+	return out
+}
+
+// hubTestWorld is a one-player open-world room with p standing at (x, z) outside the town safe zone.
+func hubTestWorld(t *testing.T, cls uint8, x, z float32) (*World, *playerState) {
+	t.Helper()
+	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, cls)
+	w.returnToHub()
+	p := ps[0]
+	p.x, p.z = x, z
+	p.y = world.GroundHeight(w.terrain, x, z)
+	return w, p
+}
+
+// wallTerrain is a flat 40 m test heightmap around (200, 200) crossed by a 10 m wall along x = 200.
+func wallTerrain() *world3d.Heightmap {
+	hm := world3d.NewHeightmap(41, 41, 1.0, 1.0)
+	hm.Origin.X, hm.Origin.Z = 180, 180
+	for r := range 41 {
+		hm.Heights[r*41+20] = 10
+	}
+	return hm
+}
+
+// Every cast failure reason code is produced by the server-side validation it names, and travels in the event's Value with a matching fallback label.
+func TestCastValidationReportsEveryReasonCode(t *testing.T) {
+	cases := []struct {
+		name string
+		want uint8
+		run  func(t *testing.T) (*World, *playerState)
+	}{
+		{"generic: non-healer resurrection", protocol.CastFailGeneric, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)
+			_ = ps[1].sheet.SetBase("health", 0)
+			w.resurrectAlly(ps[0])
+			return w, ps[0]
+		}},
+		{"out of range: boss beyond Shield Slam reach", protocol.CastFailOutOfRange, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+			ps[0].x, ps[0].z = w.boss.x+20, w.boss.z
+			w.tryCastSlot(ps[0], 1, w.sortedPeerIDs())
+			return w, ps[0]
+		}},
+		{"line of sight: terrain wall between caster and mob", protocol.CastFailLineOfSight, func(t *testing.T) (*World, *playerState) {
+			w, p := hubTestWorld(t, 2, 192, 200)
+			w.terrain = wallTerrain()
+			m := w.wildMobs[0]
+			m.x, m.y, m.z = 208, 0, 200
+			p.y = 0
+			p.targetID, p.targetAuto = m.entityID, false
+			w.tryCastSlot(p, 1, w.sortedPeerIDs())
+			return w, p
+		}},
+		{"cooldown: Taunt Roar recast", protocol.CastFailCooldown, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+			p := ps[0]
+			p.x, p.z = w.boss.x, w.boss.z-3
+			w.tryCastSlot(p, 2, w.sortedPeerIDs())
+			p.caster.Update(nil)
+			if st, ok := p.caster.Status(p.classDef.Skills[1].ID); !ok || st.Cooldown <= 0 {
+				t.Fatalf("Taunt Roar did not go on cooldown: %+v", st)
+			}
+			w.tryCastSlot(p, 2, w.sortedPeerIDs())
+			return w, p
+		}},
+		{"global cooldown", protocol.CastFailGlobalCooldown, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+			ps[0].gcdTicks = 10
+			w.tryCastSlot(ps[0], 1, w.sortedPeerIDs())
+			return w, ps[0]
+		}},
+		{"no mana", protocol.CastFailNoMana, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+			_ = ps[0].sheet.SetBase("mana", 0)
+			w.tryCastSlot(ps[0], 1, w.sortedPeerIDs())
+			return w, ps[0]
+		}},
+		{"no energy: burst below 100", protocol.CastFailNoEnergy, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+			ps[0].energy = 0
+			w.tryCastSlot(ps[0], 6, w.sortedPeerIDs())
+			return w, ps[0]
+		}},
+		{"dead: cast input while dead", protocol.CastFailDead, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)
+			_ = ps[0].sheet.SetBase("health", 0)
+			w.ApplyInput(ps[0].peerID, protocol.Input{Seq: 1, CastSlot: 1})
+			w.Step()
+			return w, ps[0]
+		}},
+		{"stunned", protocol.CastFailStunned, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+			if !w.applyEnemyEffect("test", "cc-stun", ps[0].sheet, ps[0], false) {
+				t.Fatal("stun did not land")
+			}
+			w.tryCastSlot(ps[0], 1, w.sortedPeerIDs())
+			return w, ps[0]
+		}},
+		{"silenced", protocol.CastFailSilenced, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 2)
+			if !w.applyEnemyEffect("test", "cc-silence", ps[0].sheet, ps[0], false) {
+				t.Fatal("silence did not land")
+			}
+			w.tryCastSlot(ps[0], 1, w.sortedPeerIDs())
+			return w, ps[0]
+		}},
+		{"invalid target: boss already dead", protocol.CastFailInvalidTarget, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+			_ = w.boss.sheet.SetBase("health", 0)
+			w.tryCastSlot(ps[0], 1, w.sortedPeerIDs())
+			return w, ps[0]
+		}},
+		{"safe zone: attacking inside Sanctuary Town", protocol.CastFailSafeZone, func(t *testing.T) (*World, *playerState) {
+			w, p := hubTestWorld(t, 2, 0, 2)
+			w.tryCastSlot(p, 1, w.sortedPeerIDs())
+			return w, p
+		}},
+		{"potion cooldown", protocol.CastFailPotionCooldown, func(t *testing.T) (*World, *playerState) {
+			w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+			ps[0].potionCDTicks = 100
+			w.ApplyInput(ps[0].peerID, protocol.Input{Seq: 1, Flags: protocol.InputFlagUseHP})
+			w.Step()
+			return w, ps[0]
+		}},
+	}
+	covered := make(map[uint8]bool)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, p := tc.run(t)
+			got := castFails(w, p)
+			if len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("cast fail codes = %v, want [%d]", got, tc.want)
+			}
+			for _, te := range w.events {
+				if te.ev.Kind == protocol.EventCastFail && te.ev.Label != castFailLabels[tc.want] {
+					t.Fatalf("cast fail label %q, want %q", te.ev.Label, castFailLabels[tc.want])
+				}
+			}
+			if p.cr.lastCastFail != tc.want {
+				t.Fatalf("lastCastFail = %d, want %d", p.cr.lastCastFail, tc.want)
+			}
+		})
+		covered[tc.want] = true
+	}
+	for code := range protocol.CastFailReasonCount {
+		if !covered[code] {
+			t.Errorf("reason code %d has no validation case", code)
+		}
+	}
+}
+
+// With a clear line of sight the same cast that the wall refuses goes through.
+func TestCastValidationPassesWithClearLineOfSight(t *testing.T) {
+	w, p := hubTestWorld(t, 2, 192, 200)
+	hm := wallTerrain()
+	clear(hm.Heights)
+	w.terrain = hm
+	m := w.wildMobs[0]
+	m.x, m.y, m.z = 208, 0, 200
+	p.y = 0
+	p.targetID, p.targetAuto = m.entityID, false
+	if !w.lineOfSight(p.x, p.y, p.z, m.x, m.y, m.z) {
+		t.Fatal("flat terrain blocks line of sight")
+	}
+	w.tryCastSlot(p, 1, w.sortedPeerIDs())
+	if got := castFails(w, p); len(got) != 0 {
+		t.Fatalf("cast with clear line of sight failed: %v", got)
+	}
+	w.terrain = wallTerrain()
+	if w.lineOfSight(p.x, p.y, p.z, m.x, m.y, m.z) {
+		t.Fatal("10 m wall does not block line of sight")
+	}
+}
+
+// activeEffect returns sheet's active effect name from source ("" = any source).
+func activeEffect(sheet *stats.Sheet, name, source string) (stats.ActiveEffect, int) {
+	var found stats.ActiveEffect
+	n := 0
+	for _, ae := range sheet.ActiveEffects() {
+		if ae.Name == name && (source == "" || ae.Source == source) {
+			found = ae
+			n++
+		}
+	}
+	return found, n
+}
+
+// Buffs and debuffs follow their stats.yaml stacking rules: stacks stop at the limit, a reapplication at the limit refreshes the duration, and by-source effects keep one stack group per source.
+func TestEffectStackingLimitsAndRefresh(t *testing.T) {
+	w, _ := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+	sheet := w.boss.sheet
+	sunder := w.bundle.Effects["sunder-armor"]
+	for range 5 {
+		applyStackingEffect(sheet, "a", sunder)
+	}
+	ae, n := activeEffect(sheet, "sunder-armor", "")
+	if n != 1 || ae.Stacks != sunder.Stacking.Limit || ae.Remaining != sunder.Steps {
+		t.Fatalf("sunder after 5 applications: %d instances, %d stacks, %d remaining; want 1, %d, %d", n, ae.Stacks, ae.Remaining, sunder.Stacking.Limit, sunder.Steps)
+	}
+	for range 100 {
+		sheet.Step()
+	}
+	if ae, _ = activeEffect(sheet, "sunder-armor", ""); ae.Remaining != sunder.Steps-100 {
+		t.Fatalf("sunder remaining after 100 steps = %d", ae.Remaining)
+	}
+	// Same-source reapplication at the limit refreshes instead of stacking beyond it (another source too: sunder stacks by target).
+	applyStackingEffect(sheet, "b", sunder)
+	if ae, n = activeEffect(sheet, "sunder-armor", ""); n != 1 || ae.Stacks != sunder.Stacking.Limit || ae.Remaining != sunder.Steps {
+		t.Fatalf("sunder refresh at limit: %d instances, %d stacks, %d remaining", n, ae.Stacks, ae.Remaining)
+	}
+
+	// Solar Burn stacks per source: two casters keep two groups of up to 3 stacks.
+	burn := w.bundle.Effects["solar-burn"]
+	for range 4 {
+		applyStackingEffect(sheet, "a", burn)
+		applyStackingEffect(sheet, "b", burn)
+	}
+	for _, src := range []string{"a", "b"} {
+		if ae, n := activeEffect(sheet, "solar-burn", src); n != 1 || ae.Stacks != burn.Stacking.Limit {
+			t.Fatalf("solar-burn from %s: %d instances, %d stacks, want 1 group of %d", src, n, ae.Stacks, burn.Stacking.Limit)
+		}
+	}
+
+	// Player buffs (single-stack) refresh rather than duplicate.
+	p := w.players[1]
+	for range 3 {
+		w.applyNamedBuff(p, "self", "aegis-shield")
+	}
+	if ae, n := activeEffect(p.sheet, "aegis-shield", ""); n != 1 || ae.Stacks != 1 {
+		t.Fatalf("aegis-shield applied 3 times: %d instances, %d stacks", n, ae.Stacks)
+	}
+}
+
+// PvP crowd control diminishes per kind: full, half, quarter duration, then 15 s immunity, and the window resets after resetSec without that kind.
+func TestCrowdControlDiminishingReturns(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)
+	victim := ps[1]
+	stun := w.bundle.Effects["cc-stun"]
+	dr := w.rules.CrowdControl.DiminishingReturns
+	stunSteps := func() int {
+		ae, n := activeEffect(victim.sheet, "cc-stun", "")
+		if n == 0 {
+			return 0
+		}
+		return ae.Remaining
+	}
+	for i, f := range dr.Factors {
+		if !w.applyEnemyEffect("attacker", "cc-stun", victim.sheet, victim, false) {
+			t.Fatalf("stun %d did not land", i+1)
+		}
+		if want := max(1, int(math.Round(float64(stun.Steps)*f))); stunSteps() != want {
+			t.Fatalf("stun %d lasts %d steps, want %d (factor %.2f)", i+1, stunSteps(), want, f)
+		}
+		w.tick += 10
+	}
+	victim.sheet.RemoveEffectsByTag("status.cc.stun")
+	if w.applyEnemyEffect("attacker", "cc-stun", victim.sheet, victim, false) || stunSteps() != 0 {
+		t.Fatal("fourth stun inside the DR window must be immune")
+	}
+	sawImmune := false
+	for _, te := range w.events {
+		if te.ev.Kind == protocol.EventDodge && te.ev.TargetID == uint32(victim.peerID) && te.ev.Label == "Immune" {
+			sawImmune = true
+		}
+	}
+	if !sawImmune {
+		t.Fatal("DR immunity was not reported in the combat event stream")
+	}
+	// Other kinds keep their own DR.
+	if !w.applyEnemyEffect("attacker", "cc-root", victim.sheet, victim, false) {
+		t.Fatal("root blocked by stun DR")
+	}
+	if ae, _ := activeEffect(victim.sheet, "cc-root", ""); ae.Remaining != w.bundle.Effects["cc-root"].Steps {
+		t.Fatalf("first root lasts %d steps, want full", ae.Remaining)
+	}
+	// Immunity ends after immunitySec.
+	w.tick += uint64(w.secToTicks(dr.ImmunitySec))
+	if !w.applyEnemyEffect("attacker", "cc-stun", victim.sheet, victim, false) || stunSteps() != stun.Steps {
+		t.Fatalf("stun after the immunity window lasts %d steps, want full %d", stunSteps(), stun.Steps)
+	}
+	// A second stun after resetSec without stuns is at full duration again.
+	w.tick += uint64(w.secToTicks(dr.ResetSec)) + 1
+	if !w.applyEnemyEffect("attacker", "cc-stun", victim.sheet, victim, false) || stunSteps() != stun.Steps {
+		t.Fatalf("stun after the reset window lasts %d steps, want full %d", stunSteps(), stun.Steps)
+	}
+	// PvE targets (no victim player) never diminish.
+	mobSheet := w.boss.sheet
+	for range 5 {
+		w.applyCrowdControl("attacker", data.CCKindDef{ID: "stun", Effects: []string{"cc-stun"}}, stun, mobSheet, nil, false)
+	}
+	if ae, _ := activeEffect(mobSheet, "cc-stun", ""); ae.Remaining != stun.Steps {
+		t.Fatalf("PvE stun lasts %d steps, want full", ae.Remaining)
+	}
+}
+
+// Bosses ignore crowd control except the documented exceptions (slows, interrupts); non-boss enemies are stunned and rooted.
+func TestBossesAreImmuneToCrowdControlWithExceptions(t *testing.T) {
+	w, _ := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+	for _, kind := range w.rules.CrowdControl.Kinds {
+		for _, eff := range kind.Effects {
+			w.boss.sheet.RemoveEffectsByTag(kind.Tag)
+			landed := w.applyEnemyEffect("attacker", eff, w.boss.sheet, nil, true)
+			if want := w.rules.BossCCAllowed(kind.ID); landed != want || w.boss.sheet.HasTag(kind.Tag) != want {
+				t.Fatalf("boss %s (%s): landed %v tagged %v, want %v", kind.ID, eff, landed, w.boss.sheet.HasTag(kind.Tag), want)
+			}
+		}
+	}
+	if !w.rules.BossCCAllowed("slow") || w.rules.BossCCAllowed("stun") {
+		t.Fatal("documented boss exception list changed: slows must land, stuns must not")
+	}
+	sawBossImmune := false
+	for _, te := range w.events {
+		if te.ev.Kind == protocol.EventDodge && te.ev.TargetID == BossEntityID {
+			if te.ev.Label != protocol.CCImmuneLabelBoss {
+				t.Fatalf("boss crowd control immunity labelled %q, want %q", te.ev.Label, protocol.CCImmuneLabelBoss)
+			}
+			sawBossImmune = true
+		}
+	}
+	if !sawBossImmune {
+		t.Fatal("boss crowd control immunity missing from the combat event stream")
+	}
+
+	hw, p := hubTestWorld(t, 0, 150, 150)
+	m := hw.wildMobs[0]
+	if !hw.applyEnemyEffect(p.caster.Source, "cc-stun", m.sheet, nil, false) {
+		t.Fatal("stun did not land on a wild mob")
+	}
+	if stop, _ := hw.enemyCC(m.sheet, &m.x, &m.z); !stop {
+		t.Fatal("stunned wild mob still acts")
+	}
+	m.sheet.RemoveEffectsByTag("status.cc.stun")
+	hw.applyEnemyEffect(p.caster.Source, "cc-root", m.sheet, nil, false)
+	x, z := m.x, m.z
+	stop, restore := hw.enemyCC(m.sheet, &m.x, &m.z)
+	m.x += 3
+	restore()
+	if stop || m.x != x || m.z != z {
+		t.Fatal("rooted wild mob moved")
+	}
+}
+
+// Stuns and roots pin a player in place; roots still allow casting.
+func TestCrowdControlBlocksPlayerMovement(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)
+	p := ps[0]
+	w.applyEnemyEffect("attacker", "cc-root", p.sheet, p, false)
+	x, z := p.x, p.z
+	for i := range 5 {
+		w.ApplyInput(p.peerID, protocol.Input{Seq: uint32(i + 1), MoveX: 1})
+		w.Step()
+	}
+	if p.x != x || p.z != z {
+		t.Fatalf("rooted player moved from (%.2f,%.2f) to (%.2f,%.2f)", x, z, p.x, p.z)
+	}
+	if w.ccCastBlock(p) != 0 {
+		t.Fatal("root must not block casting")
+	}
+	p.sheet.RemoveEffectsByTag("status.cc.root")
+	w.ApplyInput(p.peerID, protocol.Input{Seq: 9, MoveX: 1})
+	w.Step()
+	if p.x == x {
+		t.Fatal("player did not move after the root ended")
+	}
+}
+
+// Every ordered element pair triggers exactly its combat_rules.yaml reaction, with the reaction's damage multiplier, and each reaction respects its per-target internal cooldown.
+func TestElementalReactionsEveryPairAndICD(t *testing.T) {
+	w, _ := newEncounterTestWorld(t, 0, data.DiffNormal, 0)
+	elems := []uint8{protocol.ElementEmber, protocol.ElementFrost, protocol.ElementStorm, protocol.ElementGale}
+	labels := map[string]bool{ReactionSteamburst: false, ReactionFlashfire: false, ReactionBrittlecharge: false, ReactionGalespread: false}
+	if len(w.rules.Reactions) < 4 {
+		t.Fatalf("%d reactions, want at least 4", len(w.rules.Reactions))
+	}
+	target := uint32(1000)
+	for _, aura := range elems {
+		for _, in := range elems {
+			target++
+			if aura == in {
+				if ne, bonus, label, _ := w.reactWithICD(target, aura, in, 100, 1); ne != aura || bonus != 0 || label != "" {
+					t.Fatalf("same element %d reacted: %d %.0f %q", aura, ne, bonus, label)
+				}
+				continue
+			}
+			_, rule := reactionRuleFor(w.rules, aura, in)
+			if rule == nil {
+				t.Fatalf("no reaction for %s + %s", elementName(aura), elementName(in))
+			}
+			ne, bonus, label, eff := w.reactWithICD(target, aura, in, 100, 1)
+			if ne != protocol.ElementNone || bonus != math.Round(100*rule.DamageMult) || label != rule.Label || eff != rule.ApplyEffect {
+				t.Fatalf("%s + %s = (%d, %.0f, %q, %q), want consumed aura, %.0f, %q, %q", elementName(aura), elementName(in), ne, bonus, label, eff, math.Round(100*rule.DamageMult), rule.Label, rule.ApplyEffect)
+			}
+			if _, known := labels[label]; !known {
+				t.Fatalf("unexpected reaction label %q", label)
+			}
+			labels[label] = true
+			if rule.ICDSec <= 0 {
+				t.Fatalf("%s has no internal cooldown", rule.ID)
+			}
+			// Inside the ICD the same reaction on the same target only re-applies the aura.
+			if ne, bonus, _, _ := w.reactWithICD(target, aura, in, 100, 1); bonus != 0 || ne != in {
+				t.Fatalf("%s reacted again inside its ICD (aura %d, bonus %.0f)", rule.ID, ne, bonus)
+			}
+			// Another target is unaffected by this target's ICD.
+			if _, bonus, _, _ := w.reactWithICD(target+5000, aura, in, 100, 1); bonus == 0 {
+				t.Fatalf("%s ICD leaked to another target", rule.ID)
+			}
+			w.tick += uint64(w.secToTicks(rule.ICDSec)) - 1
+			if _, bonus, _, _ := w.reactWithICD(target, aura, in, 100, 1); bonus != 0 {
+				t.Fatalf("%s reacted one tick before its ICD ended", rule.ID)
+			}
+			w.tick++
+			if _, bonus, _, _ := w.reactWithICD(target, aura, in, 100, 1); bonus == 0 {
+				t.Fatalf("%s did not react after its ICD", rule.ID)
+			}
+			w.tick += uint64(w.secToTicks(10))
+		}
+	}
+	for label, seen := range labels {
+		if !seen {
+			t.Errorf("reaction %s never triggered", label)
+		}
+	}
+	w.pruneReactionICD()
+	if len(w.reactionICD) != 0 {
+		t.Fatalf("%d expired ICD entries survived pruning", len(w.reactionICD))
+	}
+}
+
+// A live reaction deals its bonus damage, applies its effect and reaches the combat event stream.
+func TestElementalReactionAppearsInTheCombatEventStream(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 2)
+	p := ps[0]
+	w.boss.element = protocol.ElementEmber
+	before := w.boss.sheet.Value("health")
+	w.applyElementalHit(p, protocol.ElementStorm, elementalTarget{entityID: BossEntityID, x: w.boss.x, z: w.boss.z, sheet: w.boss.sheet, elem: &w.boss.element, elemTicks: &w.boss.elementTicks, hittingBoss: true}, 100)
+	var ev *protocol.CombatEvent
+	for i := range w.events {
+		if w.events[i].ev.Kind == protocol.EventReaction {
+			ev = &w.events[i].ev
+		}
+	}
+	if ev == nil || ev.Label != ReactionFlashfire || ev.SourcePeer != uint32(p.peerID) || ev.TargetID != BossEntityID || ev.Value <= 0 {
+		t.Fatalf("reaction event = %+v", ev)
+	}
+	if lost := before - w.boss.sheet.Value("health"); lost != float64(ev.Value) {
+		t.Fatalf("boss lost %.0f, event says %d", lost, ev.Value)
+	}
+	if !w.boss.sheet.HasTag("status.debuff.sunder") || w.boss.element != protocol.ElementNone {
+		t.Fatalf("Flashfire did not apply Sunder Armor / consume the aura (aura %d)", w.boss.element)
+	}
+}
+
+// Tab orders the hostiles inside the camera's front cone nearest first, and falls back to every hostile nearest first when none is in front.
+func TestTabTargetOrderPrefersNearestHostileInFrontOfCamera(t *testing.T) {
+	// Camera yaw 0 looks down -Z.
+	cands := []tabCandidate{
+		{id: 4, x: 8, z: -1},  // off to the side (83 degrees from forward)
+		{id: 3, x: 0, z: 3},   // behind, though nearest
+		{id: 2, x: 0, z: -10}, // in front, far
+		{id: 1, x: 0, z: -5},  // in front, near
+		{id: 5, x: 3, z: -4},  // in front, same distance as 1: the lower ID first
+	}
+	cases := []struct {
+		name string
+		yaw  float32
+		want []uint32
+	}{
+		{"looking down -Z", 0, []uint32{1, 5, 2}},
+		{"looking down +Z", math.Pi, []uint32{3}},
+		{"nothing in front falls back to nearest first", math.Pi / 2, []uint32{3, 1, 5, 4, 2}},
+	}
+	for _, tc := range cases {
+		got := tabTargetOrder(0, 0, tc.yaw, cands)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: order %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Pressing Tab in the open world steps through the wild mobs in front of the camera, nearest first, and wraps around.
+func TestTabTargetCyclesOpenWorldMobsInFrontOfCamera(t *testing.T) {
+	w, p := hubTestWorld(t, 0, 150, 150)
+	if len(w.wildMobs) < 3 {
+		t.Fatalf("need 3 wild mobs, have %d", len(w.wildMobs))
+	}
+	for _, m := range w.wildMobs {
+		m.x, m.z = 500, 500 // out of Tab range
+	}
+	near, far, behind := w.wildMobs[0], w.wildMobs[1], w.wildMobs[2]
+	near.x, near.z = 150, 144
+	far.x, far.z = 151, 130
+	behind.x, behind.z = 150, 152
+	for _, m := range w.wildMobs {
+		m.camp.X, m.camp.Z = m.x, m.z // home where placed, so nothing walks back to camp mid-test
+	}
+	p.targetID = 0
+	var seen []uint32
+	for i := range 3 {
+		w.ApplyInput(p.peerID, protocol.Input{Seq: uint32(i + 1), Yaw: 0, Flags: protocol.InputFlagTabTarget})
+		w.Step()
+		seen = append(seen, p.targetID)
+	}
+	if want := []uint32{near.entityID, far.entityID, near.entityID}; !slices.Equal(seen, want) {
+		t.Fatalf("Tab targets %v, want %v (near, far, wrap to near; never the mob behind %d)", seen, want, behind.entityID)
 	}
 }

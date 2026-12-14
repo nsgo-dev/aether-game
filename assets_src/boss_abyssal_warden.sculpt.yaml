@@ -1,0 +1,47 @@
+# kiln-flags: -center -ground -smooth 2 -target-tris 2600 -color-texture 256
+# Abyssal Warden, the first raid boss, facing +Z: a hunched gatekeeper of black iron and violet hide on two thick legs, with a hooded horned head, a gate-slab shield on the left forearm, a chained flail head hanging from the right fist and magenta rift cracks on the chest, about 4.0 x 4.2 x 2.0 m.
+# apps/client/kiln_bosses.go (kilnBossRigs) animates the head above 70% of the height, the shield arm and the flail arm beyond 30% of the width, and the legs below 32% of the height.
+version: 1
+name: boss_abyssal_warden
+resolution: 104
+smoothness: 0.1
+mirror: x
+color: '#3b2a52'
+roughness: 0.55
+materials:
+  - {name: hide, color: '#4a3168'}
+  - {name: iron, color: '#2a2833', roughness: 0.35, metallic: 0.6}
+  - {name: rift, color: '#ff5fd2', roughness: 0.2}
+  - {name: bone, color: '#d9cdb8'}
+primitives:
+  # Thick legs and iron boots
+  - {name: thigh, shape: capsule, a: [0.42, 1.5, -0.05], b: [0.5, 0.7, 0.08], radius: 0.32, radiusB: 0.26, material: hide, k: 0.1}
+  - {name: shin, shape: capsule, a: [0.5, 0.7, 0.08], b: [0.52, 0.18, 0.02], radius: 0.26, radiusB: 0.3, material: iron, k: 0.08}
+  - {name: boot, shape: box, pos: [0.52, 0.12, 0.14], size: [0.5, 0.24, 0.72], round: 0.1, material: iron, k: 0.06}
+  # Hunched torso, belly plate and the rift cracks
+  - {name: hips, shape: ellipsoid, pos: [0, 1.6, -0.05], radii: [0.78, 0.42, 0.55], mirror: false, material: iron, k: 0.16}
+  - {name: torso, shape: ellipsoid, pos: [0, 2.45, 0.12], radii: [1.02, 0.86, 0.72], rot: [0.32, 0, 0], mirror: false, material: hide, k: 0.24}
+  - {name: hump, shape: ellipsoid, pos: [0, 2.95, -0.32], radii: [0.9, 0.55, 0.6], mirror: false, material: hide, k: 0.24}
+  - {name: belly_plate, shape: box, pos: [0, 2.2, 0.66], size: [0.86, 0.8, 0.2], round: 0.1, rot: [0.3, 0, 0], mirror: false, material: iron, k: 0.06}
+  - {name: rift_crack, shape: capsule, a: [-0.22, 2.0, 0.8], b: [0.18, 2.48, 0.7], radius: 0.06, mirror: false, material: rift, k: 0.02}
+  - {name: rift_crack_b, shape: capsule, a: [0.18, 2.48, 0.7], b: [0.36, 2.25, 0.74], radius: 0.05, mirror: false, material: rift, k: 0.02}
+  # Spiked shoulders
+  - {name: pauldron, shape: sphere, pos: [1.0, 3.05, 0.05], radius: 0.46, material: iron, k: 0.16}
+  - {name: shoulder_spike, shape: capsule, a: [1.08, 3.35, -0.05], b: [1.28, 3.9, -0.3], radius: 0.13, radiusB: 0.04, material: bone, k: 0.05}
+  # Hooded horned head
+  - {name: hood, shape: ellipsoid, pos: [0, 3.3, 0.46], radii: [0.5, 0.48, 0.5], mirror: false, material: iron, k: 0.14}
+  - {name: face_void, shape: ellipsoid, pos: [0, 3.26, 0.86], radii: [0.3, 0.26, 0.2], op: subtract, mirror: false, k: 0.05}
+  - {name: eye, shape: sphere, pos: [0.13, 3.3, 0.74], radius: 0.08, material: rift, k: 0.01}
+  - {name: horn, shape: capsule, a: [0.32, 3.55, 0.36], b: [0.72, 3.95, 0.02], radius: 0.12, radiusB: 0.04, material: bone, k: 0.05}
+  # Left arm: forearm with the gate-slab shield
+  - {name: upper_arm_l, shape: capsule, a: [1.15, 2.85, 0.1], b: [1.42, 2.0, 0.35], radius: 0.3, radiusB: 0.26, material: hide, k: 0.1, mirror: false}
+  - {name: forearm_l, shape: capsule, a: [1.42, 2.0, 0.35], b: [1.4, 1.35, 0.78], radius: 0.26, radiusB: 0.28, material: iron, k: 0.08, mirror: false}
+  - {name: gate_shield, shape: box, pos: [1.72, 1.65, 0.72], size: [0.22, 1.6, 1.1], round: 0.06, rot: [0, 0.2, 0], material: iron, k: 0.06, mirror: false}
+  - {name: gate_bars, shape: box, pos: [1.85, 1.65, 0.72], size: [0.08, 1.3, 0.12], round: 0.02, rot: [0, 0.2, 0], material: rift, k: 0.02, mirror: false, repeat: {count: 3, offset: [-0.09, 0, 0.6], pivot: [1.85, 1.65, 0.42]}}
+  # Right arm: fist with a chained flail head
+  - {name: upper_arm_r, shape: capsule, a: [-1.15, 2.85, 0.1], b: [-1.45, 2.05, 0.2], radius: 0.3, radiusB: 0.26, material: hide, k: 0.1, mirror: false}
+  - {name: forearm_r, shape: capsule, a: [-1.45, 2.05, 0.2], b: [-1.5, 1.45, 0.45], radius: 0.26, radiusB: 0.3, material: iron, k: 0.08, mirror: false}
+  - {name: fist_r, shape: sphere, pos: [-1.5, 1.32, 0.5], radius: 0.3, material: hide, k: 0.08, mirror: false}
+  - {name: chain, shape: capsule, a: [-1.5, 1.1, 0.5], b: [-1.62, 0.62, 0.58], radius: 0.07, material: iron, k: 0.03, mirror: false}
+  - {name: flail_head, shape: sphere, pos: [-1.66, 0.44, 0.6], radius: 0.36, material: iron, k: 0.06, mirror: false}
+  - {name: flail_spike, shape: capsule, a: [-1.66, 0.44, 0.6], b: [-2.05, 0.46, 0.6], radius: 0.08, radiusB: 0.02, material: bone, k: 0.03, mirror: false, repeat: {count: 4, rot: [0, 4.71, 0], pivot: [-1.66, 0.44, 0.6]}}

@@ -1,6 +1,11 @@
 title: Forgemaster
 ---
-铸星工匠·瓦格纳: 欢迎来到圣殿锻炉！带上副本掉落的以太碎片和金币，我能帮你把装备强化到 +10，甚至直接锻造 5★ 圣遗武器。
+铸星工匠·铎恩: 欢迎来到圣殿锻炉！带上副本掉落的以太碎片和金币，我能帮你把装备强化到 +10，甚至直接锻造 5★ 星铸神兵。
+<<jump Forgemaster_Menu>>
+===
+
+title: Forgemaster_Menu
+---
 -> 打开装备强化与背包
     <<open_bag>>
 -> 打开碎片锻造台
@@ -8,32 +13,60 @@ title: Forgemaster
 -> 打开六大专业工坊（采集 / 炼金 / 锻造 / 工程 / 烹饪 / 魔导制造）
     <<open_professions>>
 -> 打听装备强化与附魔诀窍
-    铸星工匠·瓦格纳: 强化至 +3、+6、+9 时会触发额外里程碑属性；别忘了去行商那儿买元素宝石，镶嵌进装备槽位能直接拔高暴击与冷却缩减！
+    铸星工匠·铎恩: 强化至 +3、+6、+9 时会触发额外里程碑属性；别忘了去行商那儿买元素宝石，镶嵌进装备槽位能直接拔高暴击与冷却缩减！
+    <<jump Forgemaster_Menu>>
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump Forgemaster_Menu>>
 -> 暂时不用，谢谢
 ===
 
 title: QuestKeeper
 ---
-星谕使者·琴: 欢迎来到星谕任务大厅！这里汇集了风起大陆的主线、支线、日常委托、周常挑战与世界悬赏。
-星谕使者·琴: 每日完成全部 4 项日常委托还能额外开启全勤宝箱，收获金币、以太碎片与星辰钻！
+星谕使者·艾琳娜: 欢迎来到星谕任务大厅！这里汇集了风起大陆的主线、支线、日常委托、周常挑战与世界悬赏。
+星谕使者·艾琳娜: 每天交付 4 项日常委托还能额外开启每日委托宝箱，收获金币、以太碎片与星辰钻！
+<<jump QuestKeeper_Menu>>
+===
+
+title: QuestKeeper_Menu
+---
 -> 打开任务日志（主线 / 支线 / 日常 / 周常 / 世界）
     <<open_quests>>
 -> 打开成就与称号殿堂（成就 / 称号 / 探索 / 统计）
     <<open_achievements>>
 -> 打开活动与赛季中心（节日庆典 / 世界事件 / 赛季通行证）
     <<open_events>>
--> 一键接取今日全部日常委托
+-> 一键接取我发布的日常委托
     <<accept_daily_quests>>
--> 接取大陆世界悬赏任务
+-> 接取我发布的大陆世界悬赏
     <<accept_world_quests>>
 -> 打开风起原野世界地图
     <<open_map>>
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump QuestKeeper_Menu>>
+-> 打听以太裂变的来龙去脉
+    <<jump QuestKeeper_Story>>
 -> 我这就去探险
+===
+
+title: QuestKeeper_Story
+---
+星谕使者·艾琳娜: 三百年前，一颗坠星把以太之核击成碎片。碎片落进四片大地，草原、雪原、峡谷与湖泽各自守着一块。
+星谕使者·艾琳娜: 近来碎片的低语越来越响，蚀日帝王正借它们撕开深渊。找到四位前哨守望者，他们会把你引向真相。
+-> 我会去找他们
+    <<jump QuestKeeper_Menu>>
+-> 先到这里吧
 ===
 
 title: Merchant
 ---
-行商·凯瑟琳: 向着星辰与深渊！本店不仅出售各色药剂、战备卷轴与元素宝石，还支持高价收购闲置装备与 8 格误售回购。
+行商·莉奥拉: 风起之地的旅人，欢迎光临！本店不仅出售各色药剂、战备卷轴与元素宝石，还支持高价收购闲置装备与 8 格误售回购。
+<<jump Merchant_Menu>>
+===
+
+title: Merchant_Menu
+---
 -> 打开补给商店（购买商品）
     <<open_shop>>
 -> 出售背包物品 / 查看回购区
@@ -42,24 +75,51 @@ title: Merchant
     <<open_warehouse>>
 -> 前往专业工坊调配药剂与料理
     <<open_professions>>
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump Merchant_Menu>>
 -> 下次再来光顾
 ===
 
 title: DungeonGuide
 ---
-副本向导·迪卢克: 准备挑战团队副本了吗？你可以先选择难度（普通 / 英雄 / 史诗），难度越高，Boss 掉落的金币与以太碎片越丰厚。
+副本向导·伊斯特: 准备挑战团队副本了吗？你可以先选择难度（普通 / 英雄 / 史诗），难度越高，Boss 掉落的金币与以太碎片越丰厚。
+<<jump DungeonGuide_Menu>>
+===
+
+title: DungeonGuide_Menu
+---
 -> 以普通难度进入以太尖塔
     <<enter_dungeon 0 0>>
 -> 以英雄难度进入霜塔圣殿
     <<enter_dungeon 1 1>>
 -> 以史诗难度挑战苍穹圣殿
     <<enter_dungeon 2 2>>
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump DungeonGuide_Menu>>
+-> 打听三座秘境的来历
+    <<jump DungeonGuide_Story>>
 -> 先回主城整备一下
+===
+
+title: DungeonGuide_Story
+---
+副本向导·伊斯特: 以太尖塔是坠星砸出的第一道裂口，寒霜圣殿封着冰原之王，星陨圣殿则是星辰裁决者的审判庭。
+副本向导·伊斯特: 三座秘境都通向同一处深渊——蚀日帝王的王座就在最深处。
+-> 明白了，带我回去
+    <<jump DungeonGuide_Menu>>
+-> 我先离开
 ===
 
 title: ClassTrainer
 ---
 职业导师·艾尔莎: 欢迎来到晨曦圣殿演武坪！无论你想精进 6 槽职业技能、洗点重塑天赋，还是切换坦克 / 治疗 / 输出专精，我都可以亲自指导。
+<<jump ClassTrainer_Menu>>
+===
+
+title: ClassTrainer_Menu
+---
 -> 打开职业训练师（技能进修 / 天赋 / 转职）
     <<open_trainer>>
 -> 打开伙伴与召唤中心（战斗宠物 / 猎人战兽 / 战斗召唤）
@@ -67,18 +127,136 @@ title: ClassTrainer
 -> 接受导师战备赐福（全状态回满 + 满充能）
     <<npc_bless>>
 -> 请教实战连携与打断技巧
-    职业导师·艾尔莎: 野外精英与深渊法师施法时脚下会出现金色蓄力光环，抓住时机用打断技能破招，能令目标陷入破防易伤，承受额外 30% 伤害！
+    职业导师·艾尔莎: 野外精英与虚渊术士施法时脚下会出现金色蓄力光环，抓住时机用打断技能破招，能令目标陷入破防易伤，承受额外 30% 伤害！
+    <<jump ClassTrainer_Menu>>
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump ClassTrainer_Menu>>
 -> 稍后再来请教
 ===
 
 title: SanctuaryGuard
 ---
 圣殿巡逻队长·莱茵: 晨曦港结界运转正常！我正沿广场外环巡逻，任何野外魔物一旦追击至圣殿安全区边缘，就会被迫脱战撤回营地。
+<<jump SanctuaryGuard_Menu>>
+===
+
+title: SanctuaryGuard_Menu
+---
 -> 领取圣殿卫队巡逻赐福
     <<npc_bless>>
 -> 打开大陆地图查看魔物营地与锚点
     <<open_map>>
 -> 打听野外魔物的警戒与习性
-    圣殿巡逻队长·莱茵: 史莱姆擅长元素猛扑，遗迹守卫会重盾顺劈破甲，深渊法师则会拉开距离风筝施法；遭遇同类时还会呼唤 9 米内同伴协防，切记小心引怪！
+    圣殿巡逻队长·莱茵: 史莱姆擅长元素猛扑，古迹哨卫会重盾顺劈破甲，虚渊术士则会拉开距离风筝施法；遭遇同类时还会呼唤 9 米内同伴协防，切记小心引怪！
+    <<jump SanctuaryGuard_Menu>>
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump SanctuaryGuard_Menu>>
 -> 辛苦巡逻了，继续执勤吧
+===
+
+title: PlainsRanger
+---
+草原巡林人·薇拉: 风起高崖的风向变了，古代遗迹那边的以太在发烫。你是从晨曦港来的？正好，我需要帮手。
+<<jump PlainsRanger_Menu>>
+===
+
+title: PlainsRanger_Menu
+---
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump PlainsRanger_Menu>>
+-> 遗迹里发生了什么？
+    <<jump PlainsRanger_Story>>
+-> 打开大陆地图
+    <<open_map>>
+-> 我先四处看看
+===
+
+title: PlainsRanger_Story
+---
+草原巡林人·薇拉: 遗迹的石柱在夜里发光，哨卫一批批苏醒。我在柱脚捡到的碎片，和以太尖塔里的一模一样。
+-> 我去遗迹查看
+    <<jump PlainsRanger_Menu>>
+-> 先告辞了
+===
+
+title: FrostWarden
+---
+霜境守望者·伯格: 龙脊雪原不欢迎软脚虾。冰霜法师在山口结阵，圣殿的封印正一层层变薄。
+<<jump FrostWarden_Menu>>
+===
+
+title: FrostWarden_Menu
+---
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump FrostWarden_Menu>>
+-> 冰原之王是谁？
+    <<jump FrostWarden_Story>>
+-> 打开大陆地图
+    <<open_map>>
+-> 我会小心的
+===
+
+title: FrostWarden_Story
+---
+霜境守望者·伯格: 冰原之王曾是守护雪原的君主，坠星之后被碎片侵蚀，自封在寒霜圣殿里，把整片雪原都当成了他的王座。
+-> 我去解放他
+    <<jump FrostWarden_Menu>>
+-> 改天再聊
+===
+
+title: CanyonScholar
+---
+峡谷考古学者·赛琳: 小心脚下！这些赤岩上的符文是巨像的铭文，我正一行行地拓下来。
+<<jump CanyonScholar_Menu>>
+===
+
+title: CanyonScholar_Menu
+---
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump CanyonScholar_Menu>>
+-> 铭文上写了什么？
+    <<jump CanyonScholar_Story>>
+-> 打开大陆地图
+    <<open_map>>
+-> 不打扰你研究了
+===
+
+title: CanyonScholar_Story
+---
+峡谷考古学者·赛琳: 铭文说，巨像是古人为镇压一颗碎片而造的守门人。可碎片醒了，守门人反倒成了它的仆从。
+峡谷考古学者·赛琳: 最后一行指向湖泽的沉没神庙——第四块碎片就沉在那里。
+-> 我会去湖泽
+    <<jump CanyonScholar_Menu>>
+-> 先告辞
+===
+
+title: TempleKeeper
+---
+湖泽神庙守护者·奈欧: 潮水一天比一天高，神庙的台阶已经没进水里。你能感觉到吗？那是封印在颤抖。
+<<jump TempleKeeper_Menu>>
+===
+
+title: TempleKeeper_Menu
+---
+-> 任务委托（接取 / 交付）
+    <<open_npc_quests>>
+    <<jump TempleKeeper_Menu>>
+-> 神庙封印着什么？
+    <<jump TempleKeeper_Story>>
+-> 打开大陆地图
+    <<open_map>>
+-> 我该走了
+===
+
+title: TempleKeeper_Story
+---
+湖泽神庙守护者·奈欧: 神庙封着第四块碎片。四块碎片一旦齐鸣，通往星穹深渊的门就会打开——蚀日帝王等的正是这一刻。
+-> 那就在他之前封住它
+    <<jump TempleKeeper_Menu>>
+-> 我需要想一想
 ===

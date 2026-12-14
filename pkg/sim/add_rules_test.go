@@ -65,51 +65,58 @@ func TestVanguardAddsPayOncePerRunAcrossRestarts(t *testing.T) {
 		t.Fatalf("restart loop farmed vanguards: gold %d->%d shards %d->%d", gold1, p.profile.Gold, shards1, p.profile.Bag.Count("aether-shard"))
 	}
 
-	// A new instance (entering the wing from outside it) pays the vanguards again.
+	// A new instance (entering the wing from outside it) runs the wing route, and its first trash pack pays.
 	w.zone = protocol.ZoneHub
 	if !w.enterDungeon(w.encounterIdx) {
 		t.Fatal("re-entering the wing from the hub should open a new run")
 	}
 	p.damageDone = 50
-	killAdds(w, isVanguard)
+	killAdds(w, isWingTrash)
 	if p.profile.Gold <= gold1 {
-		t.Fatal("a new run should pay its vanguard adds")
+		t.Fatal("a new run should pay its trash adds")
 	}
 }
 
-// Toggling difficulty inside an instance restarts the fight and respawns the vanguards, but the instance already paid them: the toggle loop must not pay them again.
-func TestVanguardAddsPayOncePerInstanceAcrossDifficultyToggles(t *testing.T) {
+func isWingTrash(a *addState) bool {
+	return a.paidSlot > wingPackFirstSlot-maxWingPackAdds && a.lootTable != ""
+}
+
+// Toggling difficulty inside an instance restarts it as a new run of the wing route from its first trash pack, but the instance already paid that pack: the toggle loop must not pay it again. (Before wing routes the toggle respawned the vanguard pair; a wing run spawns trash packs instead, under the same once-per-instance rule.)
+func TestWingTrashPaysOncePerInstanceAcrossDifficultyToggles(t *testing.T) {
 	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 2)
 	p := ps[0]
-	p.damageDone = 50
-	killAdds(w, isVanguard)
-	gold1, shards1 := p.profile.Gold, p.profile.Bag.Count("aether-shard")
+	first := w.bundle.EncounterByIndex(0).Wing.Packs[0]
+	var gold1, shards1 int
 	for i, diff := range []uint8{data.DiffHeroic, data.DiffNormal, data.DiffHeroic} {
 		w.ApplyCommand(p.peerID, protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: diff})
 		if w.difficulty != diff {
 			t.Fatalf("toggle %d: difficulty change refused, got %d", i, w.difficulty)
 		}
-		vanguards := 0
+		trash := 0
 		for _, a := range w.adds {
-			if isVanguard(a) && a.sheet.Value("health") > 0 {
-				vanguards++
+			if isWingTrash(a) && a.sheet.Value("health") > 0 {
+				trash++
 			}
 		}
-		if vanguards != 2 {
-			t.Fatalf("toggle %d should respawn the vanguard pair, got %d", i, vanguards)
+		if trash != first.Count {
+			t.Fatalf("toggle %d should respawn the first trash pack (%d adds), got %d", i, first.Count, trash)
 		}
 		p.damageDone = 50
-		killAdds(w, isVanguard)
-	}
-	if p.profile.Gold != gold1 || p.profile.Bag.Count("aether-shard") != shards1 {
-		t.Fatalf("difficulty toggles farmed vanguards: gold %d->%d shards %d->%d", gold1, p.profile.Gold, shards1, p.profile.Bag.Count("aether-shard"))
+		killAdds(w, isWingTrash)
+		if i == 0 {
+			gold1, shards1 = p.profile.Gold, p.profile.Bag.Count("aether-shard")
+			continue
+		}
+		if p.profile.Gold != gold1 || p.profile.Bag.Count("aether-shard") != shards1 {
+			t.Fatalf("difficulty toggle %d farmed trash: gold %d->%d shards %d->%d", i, gold1, p.profile.Gold, shards1, p.profile.Bag.Count("aether-shard"))
+		}
 	}
 	// Re-entering the same wing from inside the instance is the same instance too.
 	w.enterDungeon(w.encounterIdx)
 	p.damageDone = 50
-	killAdds(w, isVanguard)
+	killAdds(w, isWingTrash)
 	if p.profile.Gold != gold1 {
-		t.Fatalf("re-entering the same wing in place paid the vanguards again: gold %d->%d", gold1, p.profile.Gold)
+		t.Fatalf("re-entering the same wing in place paid the trash again: gold %d->%d", gold1, p.profile.Gold)
 	}
 }
 

@@ -65,6 +65,36 @@ func TestEventPickerKeepsFarCombatOutOfTheOpenWorldView(t *testing.T) {
 	}
 }
 
+// Buff and debuff starts only feed the combat log: in the open world a bystander does not receive another player's, while the caster and the buffed player still do, and inside an instance everyone does.
+func TestEventPickerSendsCombatLogOnlyEventsToInvolvedPlayersInTheOpenWorld(t *testing.T) {
+	const caster, buffed, bystander = netplay.PeerID(1), netplay.PeerID(2), netplay.PeerID(3)
+	events := []protocol.CombatEvent{
+		{ID: 1, Kind: protocol.EventDebuffApplied, SourcePeer: uint32(caster), TargetID: 100, ToX: 2, ToZ: 2, Label: "slow"},
+		{ID: 2, Kind: protocol.EventBuffApplied, SourcePeer: uint32(caster), TargetID: uint32(buffed), ToX: 1, ToZ: 1, Label: "shield"},
+		{ID: 3, Kind: protocol.EventCastHit, SourcePeer: uint32(caster), TargetID: 100, ToX: 2, ToZ: 2},
+	}
+	var p eventPicker
+	ids := func(evs []protocol.CombatEvent) []uint32 {
+		var out []uint32
+		for _, e := range evs {
+			out = append(out, e.ID)
+		}
+		return out
+	}
+	if got := ids(p.pick(caster, 0, 0, true, events)); len(got) != 3 {
+		t.Fatalf("caster events = %v, want all 3", got)
+	}
+	if got := ids(p.pick(buffed, 0, 0, true, events)); len(got) != 2 || got[0] != 2 || got[1] != 3 {
+		t.Fatalf("buffed player events = %v, want its own buff and the nearby hit", got)
+	}
+	if got := ids(p.pick(bystander, 0, 0, true, events)); len(got) != 1 || got[0] != 3 {
+		t.Fatalf("bystander events = %v, want only the nearby hit", got)
+	}
+	if got := ids(p.pick(bystander, 0, 0, false, events)); len(got) != 3 {
+		t.Fatalf("instance bystander events = %v, want all 3", got)
+	}
+}
+
 // A peer whose ID equals a far-away monster's entity ID must not treat hits on that monster as its own: they neither take priority over nearby events nor pass the open-world distance filter.
 func TestEventPickerIgnoresFarMonsterSharingTheObserversID(t *testing.T) {
 	const observer = netplay.PeerID(137)

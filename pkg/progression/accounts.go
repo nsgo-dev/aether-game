@@ -14,6 +14,43 @@ type Account struct {
 	PasswordHash string    // bcrypt hash
 	CreatedAt    time.Time // creation time (UTC)
 	Characters   []string  // canonical character names bound to the account, sorted
+	// TokenGen is the account's session token generation. Every password change increments it, and session and join tokens signed for another generation are rejected, which revokes every token issued before the change.
+	TokenGen int64
+}
+
+// CredentialStore is implemented by account stores that can change an account's password.
+type CredentialStore interface {
+	// ChangePasswordHash replaces the account's password hash and increments its TokenGen in one write, returning the new generation. It fails with ErrAccountNotFound for an unknown account.
+	ChangePasswordHash(account, hash string) (int64, error)
+}
+
+// DeletedCharacter is a soft-deleted character: its save, kept until the deletion is purged so the owner (or an operator) can restore it.
+type DeletedCharacter struct {
+	Name      string          // display name of the character
+	Account   string          // canonical account that deleted it
+	DeletedAt time.Time       // when it was deleted (UTC)
+	HasSave   bool            // false when the character never reached the store (Snapshot is empty)
+	Snapshot  ProfileSnapshot // the save as it was at deletion
+}
+
+// CharacterDeletionRetention is how long a soft-deleted character can be restored before its save is purged.
+const CharacterDeletionRetention = 7 * 24 * time.Hour
+
+// PurgeAt is when d stops being restorable.
+func (d DeletedCharacter) PurgeAt() time.Time { return d.DeletedAt.Add(CharacterDeletionRetention) }
+
+// CharacterTrash keeps soft-deleted character saves.
+type CharacterTrash interface {
+	// TrashCharacter stores d, replacing an earlier record for the same canonical name.
+	TrashCharacter(d DeletedCharacter) error
+	// TrashedCharacter returns the record for a character name.
+	TrashedCharacter(name string) (DeletedCharacter, bool, error)
+	// TrashedCharacters lists the records an account deleted, oldest first.
+	TrashedCharacters(account string) ([]DeletedCharacter, error)
+	// TrashedBefore lists every record deleted strictly before t, oldest first.
+	TrashedBefore(t time.Time) ([]DeletedCharacter, error)
+	// RemoveTrashed drops the record for a character name; removing a missing record is not an error.
+	RemoveTrashed(name string) error
 }
 
 // Sanction is a persisted ban (Kind 0) or chat mute (Kind 1) against a character name.
@@ -74,6 +111,7 @@ type memoryAccounts struct {
 	accounts  map[string]Account
 	owners    map[string]string // canonical character -> canonical account
 	sanctions map[sanctionKey]Sanction
+	trash     map[string]DeletedCharacter // canonical character -> soft-deleted save
 }
 
 type sanctionKey struct {
@@ -88,9 +126,85 @@ func (m *MemoryStore) extLocked() *memoryAccounts {
 			accounts:  make(map[string]Account),
 			owners:    make(map[string]string),
 			sanctions: make(map[sanctionKey]Sanction),
+			trash:     make(map[string]DeletedCharacter),
 		}
 	}
 	return m.ext
+}
+
+// ChangePasswordHash implements CredentialStore.
+func (m *MemoryStore) ChangePasswordHash(account, hash string) (int64, error) {
+	key := CanonicalAccountName(account)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ext := m.extLocked()
+	acct, ok := ext.accounts[key]
+	if !ok {
+		return 0, ErrAccountNotFound
+	}
+	acct.PasswordHash = hash
+	acct.TokenGen++
+	ext.accounts[key] = acct
+	return acct.TokenGen, nil
+}
+
+// TrashCharacter implements CharacterTrash.
+func (m *MemoryStore) TrashCharacter(d DeletedCharacter) error {
+	key := CanonicalName(d.Name)
+	if key == "" {
+		return errors.New("progression: empty character name")
+	}
+	d.Account = CanonicalAccountName(d.Account)
+	d.DeletedAt = d.DeletedAt.UTC()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extLocked().trash[key] = d
+	return nil
+}
+
+// TrashedCharacter implements CharacterTrash.
+func (m *MemoryStore) TrashedCharacter(name string) (DeletedCharacter, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	d, ok := m.extLocked().trash[CanonicalName(name)]
+	return d, ok, nil
+}
+
+// TrashedCharacters implements CharacterTrash.
+func (m *MemoryStore) TrashedCharacters(account string) ([]DeletedCharacter, error) {
+	key := CanonicalAccountName(account)
+	return m.trashWhere(func(d DeletedCharacter) bool { return d.Account == key }), nil
+}
+
+// TrashedBefore implements CharacterTrash.
+func (m *MemoryStore) TrashedBefore(t time.Time) ([]DeletedCharacter, error) {
+	return m.trashWhere(func(d DeletedCharacter) bool { return d.DeletedAt.Before(t) }), nil
+}
+
+func (m *MemoryStore) trashWhere(keep func(DeletedCharacter) bool) []DeletedCharacter {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []DeletedCharacter
+	for _, d := range m.extLocked().trash {
+		if keep(d) {
+			out = append(out, d)
+		}
+	}
+	slices.SortFunc(out, func(a, b DeletedCharacter) int {
+		if c := a.DeletedAt.Compare(b.DeletedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(CanonicalName(a.Name), CanonicalName(b.Name))
+	})
+	return out
+}
+
+// RemoveTrashed implements CharacterTrash.
+func (m *MemoryStore) RemoveTrashed(name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.extLocked().trash, CanonicalName(name))
+	return nil
 }
 
 // CreateAccount implements AccountStore.
@@ -217,7 +331,9 @@ func (m *MemoryStore) ListSanctions() ([]Sanction, error) {
 func (m *MemoryStore) Ping(context.Context) error { return nil }
 
 var (
-	_ AccountStore  = (*MemoryStore)(nil)
-	_ SanctionStore = (*MemoryStore)(nil)
-	_ Pinger        = (*MemoryStore)(nil)
+	_ AccountStore    = (*MemoryStore)(nil)
+	_ SanctionStore   = (*MemoryStore)(nil)
+	_ Pinger          = (*MemoryStore)(nil)
+	_ CredentialStore = (*MemoryStore)(nil)
+	_ CharacterTrash  = (*MemoryStore)(nil)
 )

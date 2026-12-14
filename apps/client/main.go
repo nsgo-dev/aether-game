@@ -44,11 +44,15 @@ func main() {
 		touchControls:   true,
 	}
 
+	// A panic on this goroutine becomes a redacted crash log; panics in the UI are caught by crashGuardedApp's core.Catch.
+	var mainStore crashStore
+	if dir := nativeCrashDir(opts.saveDir); dir != "" {
+		mainStore = dirCrashStore{dir: dir}
+	}
+	defer recoverMainPanic(mainStore, &opts)
+
 	nsgo.Run(
-		func(cx *core.Scope) core.Node {
-			_, node := newApp(cx, opts)
-			return node
-		},
+		func(cx *core.Scope) core.Node { return crashGuardedApp(cx, opts) },
 		nsgo.WindowSize(windowWidth, windowHeight),
 		nsgo.WindowMaximized(),
 		nsgo.WindowTitleBar(core.TitleBarHidden, 0),

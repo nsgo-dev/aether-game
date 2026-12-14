@@ -83,6 +83,10 @@ func TestSessionJoinRejectAndRetryJoin(t *testing.T) {
 	sess.RetryJoin()
 	_ = sess.Step(protocol.Input{})
 	pkt, ok := srv.Recv()
+	for ok && pkt.Payload[0] == protocol.MsgSnapshotAck {
+		// The session acknowledges the snapshot it decoded (delta compression); that is not a resent Join.
+		pkt, ok = srv.Recv()
+	}
 	if !ok || pkt.Payload[0] != protocol.MsgInput {
 		t.Fatalf("seated session must keep sending Input after RetryJoin, got ok=%v", ok)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"math"
@@ -87,6 +88,7 @@ type vrmWardrobeGPUMeshes struct {
 type vrmWardrobeMatSet struct {
 	outfitMats    []*render3d.GPUToonMaterial
 	accessoryMats []*render3d.GPUToonMaterial
+	outfitPending bool // built before the lobby zone delivered the outfit
 }
 
 type weaponAnchor struct {
@@ -126,7 +128,11 @@ func (d *vrmWardrobeCPUData) outfitParts(key string) (string, []toonchar.KilnWar
 	if parts, ok := d.outfits[key]; ok {
 		return key, parts
 	}
-	raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + key + ".glb")
+	// Outfits download with the lobby zone (readModelAsset); a pending outfit is not cached, so the next frame picks it up once it arrives.
+	raw, err := readModelAsset(outfitModelFile(key))
+	if errors.Is(err, errZoneAssetPending) {
+		return key, nil
+	}
 	if err == nil {
 		if parts, err := toonchar.LoadKilnOutfitGLB(raw, d.base); err == nil && len(parts) > 0 {
 			d.outfits[key] = parts
@@ -181,21 +187,20 @@ func (d *vrmWardrobeCPUData) offhandParts(kind string) ([]toonchar.KilnWeaponPar
 	return nil, weaponAnchor{}
 }
 
-// drawKilnDungeonBoss draws a dungeon boss with its Kiln-sculpted model (about 3.5 m tall, scaled to the VRM boss's ~6 m) plus the wing's rune rings.
-func (r *toonRenderer) drawKilnDungeonBoss(kb *kilnBossGPU, snap protocol.Snapshot, elapsedSec float32, bossFlash bool) {
-	bob := float32(math.Sin(float64(elapsedSec*1.8))) * 0.22
-	mat := kb.mat
-	if (bossFlash || snap.Boss.Flags&protocol.BossFlagShielded != 0) && r.matBossCast != nil {
-		mat = r.matBossCast
+// drawKilnDungeonBoss draws a dungeon or raid boss with its own skinned Kiln model, playing the boss clip of its snapshot state (idle, attack, cast, phase transition, death), plus the wing's rune rings while it lives. It returns false when the model is not loaded, or once a dead boss has lain for its corpse time.
+func (r *toonRenderer) drawKilnDungeonBoss(dev *gpu.Device, idx int, snap protocol.Snapshot, elapsedSec float32, dt time.Duration, bossFlash bool) bool {
+	state, stateSec := r.anims.bossState, r.anims.bossSince
+	if bossCorpseGone(state, stateSec) {
+		return false
 	}
-	const scale = 1.7
+	flash := bossFlash || snap.Boss.Flags&protocol.BossFlagShielded != 0
+	if !r.drawKilnBoss(dev, idx, snap.Boss.X, snap.Boss.Y, snap.Boss.Z, snap.Boss.Yaw, state, stateSec, dt, flash && snap.Boss.HP > 0) {
+		return false
+	}
 	r.addSoftShadow(snap.Boss.X, snap.Boss.Y, snap.Boss.Z, 2.4)
-	r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-		Mesh:      kb.mesh,
-		Material:  mat,
-		Transform: trsYMat4(snap.Boss.X, snap.Boss.Y+0.25+bob, snap.Boss.Z, snap.Boss.Yaw, scale, scale, scale),
-		Blend:     toonchar.EnvOpaque,
-	})
+	if snap.Boss.HP <= 0 {
+		return true
+	}
 	ringMat, outerRingMat := r.matCrystal, r.matPortalFrost
 	if snap.EncounterIndex%3 == 2 {
 		ringMat, outerRingMat = r.matGoldFX, r.matArcaneFX
@@ -214,6 +219,7 @@ func (r *toonRenderer) drawKilnDungeonBoss(kb *kilnBossGPU, snap protocol.Snapsh
 			Blend:     toonchar.EnvAdditive,
 		})
 	}
+	return true
 }
 
 // bossOffhandKind returns the offhand model key (an embedded assets/models/wardrobe/offhand_<kind>.glb) a dungeon wing's boss holds: the Glacial Monarch's radiant badge shield, the Astral Arbiter's codex and the Tide Siren's grimoire.
@@ -694,7 +700,7 @@ func resolveVRMWardrobeMats(
 	prefix string,
 ) *vrmWardrobeMatSet {
 	key := wear.paletteKey()
-	if set, ok := cache[key]; ok {
+	if set, ok := cache[key]; ok && (!set.outfitPending || outfitModelPending(wear.outfitModel)) {
 		return set
 	}
 	buildMat := func(label string, part vrmWardrobeGPUPart) *render3d.GPUToonMaterial {
@@ -703,7 +709,7 @@ func resolveVRMWardrobeMats(
 		m.BaseColorFactor = [4]float32{rgb[0], rgb[1], rgb[2], 1}
 		m.BaseColorTexture = part.tex
 		m.RampTexture = rampTex
-		// Pure matte Genshin/MToon cel-shading on cloth & skin (ZERO plastic specular glare!)
+		// Pure matte MToon cel-shading on cloth & skin (ZERO plastic specular glare!)
 		m.ShadowColor = [3]float32{0.84, 0.85, 0.92}
 		m.RimColor = [3]float32{0.18, 0.22, 0.30}
 		m.RimThreshold = 0.82
@@ -740,6 +746,8 @@ func resolveVRMWardrobeMats(
 		accMats[i] = buildMat(fmt.Sprintf("%s.acc.%x.%d", prefix, key&0xffff, i), part)
 	}
 	set := &vrmWardrobeMatSet{outfitMats: outfitMats, accessoryMats: accMats}
+	// A set built while the outfit is still downloading has no outfit materials; it is marked so the lookup above rebuilds it once the outfit arrives.
+	set.outfitPending = len(outfitParts) == 0 && outfitModelPending(wear.outfitModel)
 	cache[key] = set
 	return set
 }
@@ -1481,12 +1489,10 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, encou
 // drawAeloriaSunkenTempleArena renders the dynamic themed Giant VRM Boss and
 // her rotating rune ring on top of the active dungeon wing's .scene.yaml arena.
 func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protocol.Snapshot, elapsedSec float32, dt time.Duration, bossFlash bool) {
-	if snap.Boss.HP > 0 {
-		// Bosses with a Kiln-sculpted model draw it; the humanoid wing 0 boss and any model that failed to load use the VRM character below.
-		if kb := r.kilnBoss(dungeonKilnBoss(snap.EncounterIndex)); kb != nil {
-			r.drawKilnDungeonBoss(kb, snap, elapsedSec, bossFlash)
-			return
-		}
+	// Every encounter's boss has its own Kiln model; the VRM character below only stands in when that model failed to load.
+	if idx := dungeonKilnBoss(snap.EncounterIndex); r.kilnBoss(idx) != nil {
+		r.drawKilnDungeonBoss(dev, idx, snap, elapsedSec, dt, bossFlash)
+		return
 	}
 	if snap.Boss.HP > 0 && r.vrmRig != nil {
 		if animSt, err := r.getPeerAnim(dev, netplay.PeerID(999999)); err == nil {

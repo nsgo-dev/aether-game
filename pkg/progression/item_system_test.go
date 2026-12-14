@@ -13,7 +13,8 @@ func TestWarehouseStackingSplittingBindingAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	p, err := progression.NewProfile(bundle, "VaultKeeper", 1)
+	// The tank class: the BoE knight-cuirass below is tank plate, which the server refuses to put on other roles.
+	p, err := progression.NewProfile(bundle, "VaultKeeper", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
 	}
@@ -61,7 +62,8 @@ func TestWarehouseStackingSplittingBindingAndPersistence(t *testing.T) {
 	if boeSlot < 0 || p.BagBound[boeSlot] {
 		t.Fatalf("BoE item should start unbound in bag: slot=%d bound=%v", boeSlot, boeSlot >= 0 && p.BagBound[boeSlot])
 	}
-	// Equipping BoE binds it; unequipping returns it Soulbound!
+	// Equipping BoE binds it; unequipping returns it Soulbound! knight-cuirass needs level 10 to equip.
+	p.Level = 10
 	if _, err := p.EquipBagSlot(boeSlot); err != nil {
 		t.Fatalf("EquipBagSlot BoE: %v", err)
 	}

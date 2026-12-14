@@ -7,7 +7,7 @@ All 3D wardrobe outfits, celestial accessories, and fantasy weapons in this dire
 
 The new iris and embroidered dress artwork uses the original UVs and opacity masks. The source skeleton, expression bindings and joint weights are unchanged.
 
-## Fantasy Outfits (`outfit_*.glb`)
+## Fantasy Outfits (`outfit_*.glb`, in `apps/client/resources/zones/lobby/wardrobe/`, downloaded with the lobby zone after login)
 Assembled and fitted to `aeloria_hero.glb`'s 25-bone VRoid humanoid rig using `kiln assemble` (`hideMaterials`, `-exclude`) and `assets_src/wardrobe/pack_outfit.go`:
 
 - **`outfit_royal.glb`** — Clothing & body-stocking mesh extracted from **Victoria Rubin** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).
@@ -20,7 +20,7 @@ Assembled and fitted to `aeloria_hero.glb`'s 25-bone VRoid humanoid rig using `k
 Aether repaints the outfit UVs with cobalt and ivory compass embroidery, emerald vine borders, plum moonflowers, teal filigree, red blossoms and a winged academy star. The original clothing silhouettes and alpha masks are retained.
 
 ## Fantasy Weapons & Offhands (`weapon_*.glb`, `offhand_*.glb`)
-Original high-craft multi-material Genshin-style 3D RPG weapons, ornate enameled shields, and illuminated grimoires authored in `assets_src/wardrobe/` and compiled with UV unwrapping + Loop subdivision & Taubin smoothing via `kiln cad -unwrap-uv` and `kiln mesh -subdivide 1 -smooth 1`:
+Original high-craft multi-material cel-shaded anime-style 3D RPG weapons, ornate enameled shields, and illuminated grimoires authored in `assets_src/wardrobe/` and compiled with UV unwrapping + Loop subdivision & Taubin smoothing via `kiln cad -unwrap-uv` and `kiln mesh -subdivide 1 -smooth 1`:
 - `weapon_sword.glb`, `weapon_astral.glb`, `weapon_frost.glb`, `weapon_staff.glb`, `weapon_hammer.glb`, `weapon_bow.glb`, `weapon_dagger.glb`, `weapon_wand.glb`, `weapon_axe1h.glb`, `weapon_handbow.glb`.
 - `offhand_round.glb`, `offhand_badge.glb`, `offhand_grimoire.glb`, `offhand_spikes.glb`, `offhand_square.glb`, `offhand_codex.glb`, `offhand_barbarian.glb`.
 

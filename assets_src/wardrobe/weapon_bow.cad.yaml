@@ -15,7 +15,7 @@ materials:
     roughness: 0.14
     metallic: 0.10
 parts:
-  # Graceful Genshin Skyward / Windblume recurve bow limbs arched in XY plane (unmistakable silhouette from front)
+  # Graceful sweeping recurve bow limbs arched in XY plane (unmistakable silhouette from front)
   - name: bow_limbs
     material: trim_gold
     primitive: sweep

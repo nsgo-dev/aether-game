@@ -1,0 +1,30 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 1300 -color-texture 256
+# Amber Canyon hoodoo: a wind-carved sandstone column of stacked banded bulges and pinched waists, crowned by a wider pale caprock slab, on a scree apron, about 3.2 x 6.4 x 3 m.
+version: 1
+name: world_amber_hoodoo
+resolution: 96
+smoothness: 0.05
+color: '#c9774a'
+roughness: 0.9
+materials:
+  - {name: sand_red, color: '#c9774a'}
+  - {name: sand_gold, color: '#e0a35f'}
+  - {name: caprock, color: '#efd6a8'}
+  - {name: scree, color: '#a8653f'}
+primitives:
+  - {name: apron, shape: ellipsoid, pos: [0, 0.2, 0], radii: [1.6, 0.42, 1.5], material: scree, k: 0.1}
+  - {name: bulge_low, shape: ellipsoid, pos: [0, 1.2, 0], radii: [1.05, 0.95, 1.0], material: sand_red, k: 0.25}
+  - {name: bulge_mid, shape: ellipsoid, pos: [0.08, 2.7, 0.02], radii: [0.8, 0.85, 0.78], material: sand_gold, k: 0.25}
+  - {name: bulge_high, shape: ellipsoid, pos: [0.12, 4.05, -0.03], radii: [0.62, 0.75, 0.6], material: sand_red, k: 0.22}
+  - {name: neck, shape: capsule, a: [0.12, 4.4, -0.03], b: [0.12, 5.35, -0.03], radius: 0.36, material: sand_gold, k: 0.2}
+  - {name: caprock, shape: ellipsoid, pos: [0.15, 5.85, -0.05], radii: [1.25, 0.42, 1.1], rot: [0.06, 0, -0.05], material: caprock, k: 0.05}
+  - {name: band_a, shape: box, pos: [0, 1.75, 0], size: [3.0, 0.14, 3.0], op: paint, material: sand_gold}
+  - {name: band_b, shape: box, pos: [0, 3.3, 0], size: [3.0, 0.12, 3.0], op: paint, material: sand_red}
+  - name: groove
+    shape: capsule
+    a: [0.9, 0.6, 0.4]
+    b: [0.75, 2.2, 0.35]
+    radius: 0.1
+    op: subtract
+    material: scree
+    k: 0.05

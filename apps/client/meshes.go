@@ -70,7 +70,7 @@ func slashCrescentMesh() render3d.Mesh {
 }
 
 // verticalDiscMesh builds a double-sided upright circular disc in the XY plane
-// for ethereal translucent Genshin Domain portal curtains and glowing halo flares.
+// for ethereal translucent dungeon portal curtains and glowing halo flares.
 func verticalDiscMesh(segments int) render3d.Mesh {
 	n := math3d.Vec3{Z: 1}
 	m := render3d.Mesh{

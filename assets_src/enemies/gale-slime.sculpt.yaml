@@ -1,0 +1,39 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 900 -unwrap-uv
+version: 1
+name: gale-slime
+resolution: 44
+smoothness: 0.12
+mirror: x
+color: '#7fd9a8'
+roughness: 0.3
+primitives:
+  # Teardrop body leaning forward into the wind
+  - shape: ellipsoid
+    pos: [0, 0.46, 0]
+    radii: [0.74, 0.52, 0.72]
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 0.80, -0.08]
+    radii: [0.46, 0.40, 0.44]
+    mirror: false
+    k: 0.18
+  # Curling wind crest swept back over the crown
+  - shape: tube
+    k: 0.08
+    mirror: false
+    points:
+      - {pos: [0, 1.12, 0.10], radius: 0.12}
+      - {pos: [0, 1.36, -0.18], radius: 0.09}
+      - {pos: [0, 1.30, -0.48], radius: 0.06}
+      - {pos: [0, 1.08, -0.56], radius: 0.035}
+  # Two leaf-shaped side fins
+  - shape: ellipsoid
+    pos: [0.66, 0.58, -0.10]
+    radii: [0.26, 0.08, 0.16]
+    k: 0.08
+  # Eye hollows facing +Z
+  - shape: sphere
+    pos: [0.22, 0.58, 0.68]
+    radius: 0.09
+    op: subtract
+    k: 0.03

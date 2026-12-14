@@ -17,7 +17,7 @@ classes:
         comboWindowSec: 3.2
         onHitEffects: [sunder-armor, frostbite]
         kind: damage
-        element: cryo
+        element: frost
         manaCost: 6
         energyGain: 14
         threat: 130
@@ -26,7 +26,7 @@ classes:
       - id: taunt-roar
         label: Taunt Roar
         kind: taunt
-        element: anemo
+        element: gale
         manaCost: 10
         energyGain: 18
         threat: 220
@@ -37,7 +37,7 @@ classes:
         shieldPct: 0.22
         shieldSec: 5.0
         kind: self-buff
-        element: cryo
+        element: frost
         manaCost: 12
         energyGain: 16
         threat: 60
@@ -46,25 +46,26 @@ classes:
       - id: disrupt-bash
         label: Disrupt Bash
         power: 18
+        onHitEffects: [cc-stun]
         kind: interrupt
-        element: electro
+        element: storm
         manaCost: 10
         energyGain: 20
         threat: 90
         range: 5.0
-        description: "雷霆打断：打断首领可打断吟唱并施加 5 秒破防易伤，附着雷元素触发超导。"
+        description: "雷霆打断：打断首领可打断吟唱并施加 5 秒破防易伤，附着雷元素触发脆雷；使非首领目标昏迷 1.5 秒。"
       - id: gale-shatter
         label: Gale Shatter
         power: 42
         onHitEffects: [sunder-armor]
         kind: aoe
-        element: anemo
+        element: gale
         manaCost: 16
         energyGain: 28
         threat: 160
         range: 6.5
         aoeRadius: 6.5
-        description: "元素战技（范围）：以自身为中心引爆 6.5m 风压震荡，横扫周围所有敌怪并触发风元素扩散。"
+        description: "秘法战技（范围）：以自身为中心引爆 6.5m 风压震荡，横扫周围所有敌怪并触发风散反应。"
       - id: celestial-bastion
         label: Celestial Bastion
         power: 110
@@ -72,13 +73,13 @@ classes:
         shieldSec: 6.0
         partyEffects: [celestial-bastion-ward]
         kind: burst
-        element: pyro
+        element: ember
         manaCost: 0
         energyCost: 100
         threat: 320
         range: 8.5
         aoeRadius: 8.5
-        description: "元素爆发（终结技）：消耗 100 充能释放 8.5m 炽焰圣域重击，并为全队赋予 6 秒 38% 减伤壁垒。"
+        description: "奥义爆发（终结技）：消耗 100 充能释放 8.5m 炽焰圣域重击，并为全队赋予 6 秒 38% 减伤壁垒。"
 
   - id: cleric
     name: Cleric
@@ -91,22 +92,22 @@ classes:
     skills:
       - id: radiant-bolt
         label: Radiant Bolt
-        power: 24
+        power: 36
         comboFinisherMult: 1.45
         comboFinisherEnergy: 12
         comboWindowSec: 3.2
         kind: damage
-        element: anemo
+        element: gale
         manaCost: 8
         energyGain: 14
         threat: 35
         range: 16.0
-        description: "三段连击普攻：发射圣光风矢攻击敌人，第 3 段造成 1.45× 扩散伤害并额外恢复元素充能。"
+        description: "三段连击普攻：发射圣光风矢攻击敌人，第 3 段造成 1.45× 风元素伤害并额外恢复元素充能。"
       - id: holy-mend
         label: Holy Mend
         heal: 74
         kind: heal-ally
-        element: anemo
+        element: gale
         manaCost: 16
         energyGain: 18
         threat: 45
@@ -116,7 +117,7 @@ classes:
         label: Purify Pulse
         heal: 28
         kind: dispel
-        element: cryo
+        element: frost
         manaCost: 14
         energyGain: 20
         threat: 35
@@ -129,7 +130,7 @@ classes:
         shieldSec: 5.0
         partyEffects: [sanctuary-ward, sanctuary-hot]
         kind: party-buff
-        element: anemo
+        element: gale
         manaCost: 24
         energyGain: 22
         threat: 55
@@ -137,31 +138,31 @@ classes:
         description: "全队庇护：为全队施加 5 秒 28% 减伤护盾与持续生命恢复。"
       - id: radiant-bloom
         label: Radiant Bloom
-        power: 38
+        power: 57
         heal: 56
         onHitEffects: [frostbite]
         kind: aoe
-        element: cryo
+        element: frost
         manaCost: 20
         energyGain: 28
         threat: 65
         range: 12.0
         aoeRadius: 10.0
-        description: "元素战技（范围）：在 10m 范围内绽放冰辉圣泉，群疗全队的同时对周围敌怪造成冰霜伤害。"
+        description: "秘法战技（范围）：在 10m 范围内绽放冰辉圣泉，群疗全队的同时对周围敌怪造成冰霜伤害。"
       - id: astral-benediction
         label: Astral Benediction
-        power: 48
+        power: 72
         heal: 120
         cleanse: true
         partyEffects: [sanctuary-hot]
         kind: burst
-        element: anemo
+        element: gale
         manaCost: 0
         energyCost: 100
         threat: 90
         range: 16.0
         aoeRadius: 14.0
-        description: "元素爆发（终结技）：消耗 100 充能降下星辉赐福，巨额群疗全队、驱散全部诅咒并释放 14m 扩散冲击。"
+        description: "奥义爆发（终结技）：消耗 100 充能降下星辉赐福，巨额群疗全队、驱散全部诅咒并释放 14m 风散冲击。"
 
   - id: arcanist
     name: Arcanist
@@ -179,7 +180,7 @@ classes:
         comboFinisherEnergy: 12
         comboWindowSec: 3.2
         kind: damage
-        element: electro
+        element: storm
         manaCost: 8
         energyGain: 14
         threat: 48
@@ -189,28 +190,28 @@ classes:
         label: Solar Burn
         power: 10
         kind: damage
-        element: pyro
+        element: ember
         manaCost: 12
         energyGain: 16
         threat: 55
         range: 16.5
-        description: "炽炎灼烧：附着强效火元素并叠加最多 3 层持续灼烧，易与冰/雷触发融化或超载。"
+        description: "炽炎灼烧：附着强效火元素并叠加最多 3 层持续灼烧，易与冰/雷触发蒸爆或闪燃。"
       - id: frost-interrupt
         label: Counterspell
         power: 16
-        onHitEffects: [frostbite]
+        onHitEffects: [frostbite, cc-silence]
         kind: interrupt
-        element: cryo
+        element: frost
         manaCost: 12
         energyGain: 20
         threat: 40
         range: 16.5
-        description: "寒霜反制：远程打断首领读条并造成破防易伤，附着冰元素可配合火技触发 2.0× 融化。"
+        description: "寒霜反制：远程打断首领读条并造成破防易伤，附着冰元素可配合火技触发蒸爆（额外 +80% 伤害）；使非首领目标沉默 2 秒。"
       - id: starfall-burst
         label: Starfall
         power: 76
         kind: damage
-        element: electro
+        element: storm
         manaCost: 22
         energyGain: 22
         threat: 95
@@ -219,23 +220,24 @@ classes:
       - id: storm-nova
         label: Storm Nova
         power: 54
+        onHitEffects: [cc-root]
         kind: aoe
-        element: electro
+        element: storm
         manaCost: 18
         energyGain: 28
         threat: 110
         range: 16.5
         aoeRadius: 7.5
-        description: "元素战技（范围）：在目标处引爆 7.5m 雷霆新星，对范围内所有敌怪造成雷伤并触发超载/超导。"
+        description: "秘法战技（范围）：在目标处引爆 7.5m 雷霆新星，对范围内所有敌怪造成雷伤并触发闪燃/脆雷，定身非首领目标 2 秒。"
       - id: celestial-cataclysm
         label: Celestial Cataclysm
         power: 148
         guaranteedCrit: true
         kind: burst
-        element: pyro
+        element: ember
         manaCost: 0
         energyCost: 100
         threat: 180
         range: 18.0
         aoeRadius: 9.0
-        description: "元素爆发（终结技）：消耗 100 充能召唤 9m 炽炎天星陨落，对全范围敌人造成必暴高额火伤并引爆元素反应。"
+        description: "奥义爆发（终结技）：消耗 100 充能召唤 9m 炽炎天星陨落，对全范围敌人造成必暴高额火伤并引爆元素反应。"

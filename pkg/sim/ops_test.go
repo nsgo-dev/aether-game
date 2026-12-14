@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -140,5 +141,67 @@ func TestNonGMBlockedFromOpsAndChatCommands(t *testing.T) {
 	}
 	if _, banned := hub.IsBanned("路人甲"); banned {
 		t.Fatal("non-GM must not ban players via /gm chat")
+	}
+}
+
+// The admin API reads online players from the presence registry the rooms keep, and holds a character offline through the ban check every join already runs.
+func TestLiveOpsHubOnlinePlayersHoldsAndReports(t *testing.T) {
+	hub := sim.NewLiveOpsHub()
+	social := hub.Social()
+	social.SetOnline(nil, 0, sim.Presence{Name: "Zed", Level: 9, Zone: "风起平原", RoomTag: "hub-1"}, progression.LeaderboardScores{})
+	social.SetOnline(nil, 0, sim.Presence{Name: "Ann", Level: 3, Zone: "圣所城镇", RoomTag: "hub-2"}, progression.LeaderboardScores{})
+	players := hub.OnlinePlayers()
+	if len(players) != 2 || players[0].Name != "Ann" || players[1].RoomTag != "hub-1" || players[1].Level != 9 {
+		t.Fatalf("OnlinePlayers = %+v", players)
+	}
+	if p, ok := hub.OnlinePlayer("zed"); !ok || p.Zone != "风起平原" {
+		t.Fatalf("OnlinePlayer(zed) = %+v %v", p, ok)
+	}
+	social.SetOffline(nil, "Zed")
+	if _, ok := hub.OnlinePlayer("Zed"); ok {
+		t.Fatal("an offline character must leave the online list")
+	}
+
+	release := hub.HoldCharacter("Ann", "维护中")
+	inner := hub.HoldCharacter("ann", "second")
+	if reason, held := hub.IsBanned("ANN"); !held || reason != "维护中" {
+		t.Fatalf("a held character must be refused like a ban: %q %v", reason, held)
+	}
+	release()
+	release()
+	if _, held := hub.IsBanned("Ann"); !held {
+		t.Fatal("nested holds must keep the character held until the last release")
+	}
+	inner()
+	if _, held := hub.IsBanned("Ann"); held {
+		t.Fatal("releasing every hold must lift it")
+	}
+	if len(hub.Sanctions()) != 1 {
+		t.Fatalf("holds must not be recorded as sanctions: %+v", hub.Sanctions())
+	}
+
+	if len(hub.Reports()) == 0 {
+		t.Fatal("NewLiveOpsHub seeds a sample report for the offline demo")
+	}
+	hub.ResetReports()
+	if len(hub.Reports()) != 0 {
+		t.Fatal("ResetReports must empty the moderation queue")
+	}
+	if _, err := hub.SubmitReport("Ann", "Zed", protocol.ReportCategoryChat, "spam"); err != nil {
+		t.Fatal(err)
+	}
+	if r := hub.Reports(); len(r) != 1 || r[0].Target != "Zed" {
+		t.Fatalf("Reports = %+v", r)
+	}
+	hub.MutePlayer("Zed", "spam", 30)
+	sn := hub.Sanctions()
+	found := false
+	for _, s := range sn {
+		if s.Target == "Zed" {
+			found = s.Kind == 1 && !s.ExpiresAt.IsZero()
+		}
+	}
+	if len(sn) != 2 || !found {
+		t.Fatalf("Sanctions = %+v", sn)
 	}
 }

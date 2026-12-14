@@ -6,7 +6,7 @@ import (
 	"math"
 )
 
-// AnimeRampImage generates a 64x1 stylized Genshin anime cel-shading ramp with
+// AnimeRampImage generates a 64x1 stylized anime cel-shading ramp with
 // a luminous cool-periwinkle shadow tint, warm peach subsurface terminator line,
 // and clean bright sunlit highlight band.
 func AnimeRampImage(shadowTint [3]float32, warmBand [3]float32) *image.NRGBA {

@@ -1,0 +1,180 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"image"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/nsgo-dev/game/pkg/gltf"
+)
+
+// shippedLandscapeSheets decodes the landscape zone's sheets from resources/zones/landscape/.
+func shippedLandscapeSheets(t *testing.T) landscapeImages {
+	t.Helper()
+	var out landscapeImages
+	for file, dst := range map[string]**image.RGBA{"ground.jpg": &out.ground, "craft.jpg": &out.craft, "leaf.png": &out.leaf} {
+		raw, err := os.ReadFile(filepath.Join("resources", "zones", zoneLandscape, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := decodeArtBytes(file, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := img.Bounds(); b.Dx() != landscapeSheetSize || b.Dy() != landscapeSheetSize {
+			t.Fatalf("%s is %v, want %d square", file, b, landscapeSheetSize)
+		}
+		*dst = img
+	}
+	return out
+}
+
+// The renderer paints same-sized placeholders until the landscape zone downloads, then the shipped sheets.
+func TestLandscapeSheetsComeFromTheLandscapeZone(t *testing.T) {
+	saved := zoneAssets
+	t.Cleanup(func() { zoneAssets = saved })
+	zoneAssets = newZoneAssetStore()
+
+	if _, err := downloadedLandscape(); !errors.Is(err, errZoneAssetPending) {
+		t.Fatalf("before the download: err = %v, want errZoneAssetPending", err)
+	}
+	lt := newLandscapeTextures()
+	if lt.painted {
+		t.Fatal("placeholders reported as painted")
+	}
+	for name, img := range map[string]*image.RGBA{"ground": lt.sheets.ground, "craft": lt.sheets.craft, "leaf": lt.sheets.leaf} {
+		if b := img.Bounds(); b.Dx() != landscapeSheetSize || b.Dy() != landscapeSheetSize {
+			t.Errorf("%s placeholder is %v; UpdateImage needs the sheet size", name, b)
+		}
+	}
+	for i := 3; i < len(lt.sheets.leaf.Pix); i += 4 {
+		if lt.sheets.leaf.Pix[i] != 0 {
+			t.Fatal("the leaf placeholder must be transparent so leaf cards stay hidden")
+		}
+	}
+
+	l := newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	reader := &diskZoneReader{}
+	l.attach(reader.read)
+	l.request(zoneLandscape)
+	reader.flush()
+	if st := l.state(zoneLandscape); !st.complete() {
+		t.Fatalf("landscape zone after download: %+v", st)
+	}
+	got, err := downloadedLandscape()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := shippedLandscapeSheets(t)
+	for name, pair := range map[string][2]*image.RGBA{"ground": {got.ground, want.ground}, "craft": {got.craft, want.craft}, "leaf": {got.leaf, want.leaf}} {
+		if !bytes.Equal(pair[0].Pix, pair[1].Pix) {
+			t.Errorf("downloaded %s sheet differs from the shipped file", name)
+		}
+	}
+	if !newLandscapeTextures().painted {
+		t.Error("a renderer set up after the download should paint the real sheets at once")
+	}
+}
+
+// The loading screen waits for the landscape sheets as well as the world zone, shows the landscape download first, and lets a failed landscape through to the placeholders.
+func TestWorldEntryWaitsForTheLandscapeZone(t *testing.T) {
+	savedLoader, savedStore := zoneLoader, zoneAssets
+	t.Cleanup(func() { zoneLoader, zoneAssets = savedLoader, savedStore })
+	zoneAssets = newZoneAssetStore()
+	zoneLoader = newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	reader := &diskZoneReader{missing: map[string]bool{}}
+	zoneLoader.attach(reader.read)
+
+	zoneLoader.request(zoneWorld)
+	reader.flush()
+	if !zoneLoader.state(zoneWorld).complete() {
+		t.Fatal("world zone did not download")
+	}
+	if worldZoneReadyToEnter() {
+		t.Fatal("entered the world before the landscape sheets were even requested")
+	}
+	reader.missing["zones/landscape/leaf.png"] = true
+	zoneLoader.request(zoneLandscape)
+	if st := worldEntryZoneState(); st.label != zoneLoader.state(zoneLandscape).label || st.complete() {
+		t.Fatalf("loading screen shows %+v while the landscape downloads", st)
+	}
+	if worldZoneReadyToEnter() {
+		t.Fatal("entered the world while the landscape downloads")
+	}
+	reader.flush()
+	if st := zoneLoader.state(zoneLandscape); st.err == nil {
+		t.Fatalf("missing leaf sheet not reported: %+v", st)
+	}
+	if !worldZoneReadyToEnter() {
+		t.Fatal("a failed landscape download must not block the world: the placeholders stay")
+	}
+	if st := worldEntryZoneState(); !st.complete() || st.label != zoneLoader.state(zoneWorld).label {
+		t.Fatalf("after the landscape failed the loading screen shows %+v, want the finished world zone", st)
+	}
+	delete(reader.missing, "zones/landscape/leaf.png")
+	zoneLoader.retry(zoneLandscape)
+	reader.flush()
+	if !zoneLoader.state(zoneLandscape).complete() {
+		t.Fatal("landscape zone did not recover on retry")
+	}
+	if _, err := downloadedLandscape(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Repainting the placeholder atlases with the downloaded sheets must give exactly the atlases a renderer set up with the sheets already downloaded builds, district swatches included.
+func TestLandscapeRepaintMatchesAFreshPaint(t *testing.T) {
+	shipped := shippedLandscapeSheets(t)
+	build := func(sheets landscapeImages) *landscapeTextures {
+		t.Helper()
+		a, err := newLandscapeAtlas(sheets.ground, sheets.craft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range districtProps {
+			m, pal, err := paletteModel(fieldFile(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.project(name, m, pal); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lt := &landscapeTextures{sheets: sheets, atlas: a}
+		for _, name := range []string{"world_cottage.glb", "world_tavern.glb"} {
+			raw, err := embeddedWorldFS.ReadFile("assets/models/world/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			doc, err := gltf.Load(raw, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, err := houseAtlas(doc, name == "world_tavern.glb", sheets.craft)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lt.houses = append(lt.houses, houseTexture{image: img})
+		}
+		return lt
+	}
+	repainted := build(placeholderLandscape())
+	if err := repainted.repaintImages(shipped); err != nil {
+		t.Fatal(err)
+	}
+	fresh := build(shipped)
+	if !bytes.Equal(repainted.atlas.image.Pix, fresh.atlas.image.Pix) {
+		t.Error("the repainted district atlas differs from one painted with the downloaded sheets")
+	}
+	for i := range fresh.houses {
+		if !bytes.Equal(repainted.houses[i].image.Pix, fresh.houses[i].image.Pix) {
+			t.Errorf("house atlas %d differs after repainting", i)
+		}
+	}
+	if repainted.sheets.craft != shipped.craft {
+		t.Error("repaintImages did not record the downloaded sheets")
+	}
+}

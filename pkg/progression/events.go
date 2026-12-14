@@ -1,10 +1,12 @@
 package progression
 
 import (
+	"errors"
 	"fmt"
 	"math/bits"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 )
@@ -31,8 +33,8 @@ type FestivalDef struct {
 // FestivalCatalog lists the 3 seasonal Festival themes.
 var FestivalCatalog = [3]FestivalDef{
 	{ID: 0, Name: "星落之夜", Subtitle: "流星雨祈福盛典 · 登录即领 300 星辉结晶", Token: "星落徽章", Blessing: "星落赐福", ColorRGB: 0x7c3aed},
-	{ID: 1, Name: "风花庆典", Subtitle: "风起草原花海巡游与风琴诗会", Token: "风花徽章", Blessing: "风花赐福", ColorRGB: 0x16a34a},
-	{ID: 2, Name: "冬幕雪祭", Subtitle: "龙脊星灯暖炉盛宴与雪原寻礼", Token: "雪祭徽章", Blessing: "冬幕赐福", ColorRGB: 0x0284c7},
+	{ID: 1, Name: "花潮庆典", Subtitle: "风起草原花海巡游与风琴诗会", Token: "花潮徽章", Blessing: "花潮赐福", ColorRGB: 0x16a34a},
+	{ID: 2, Name: "星灯雪祭", Subtitle: "龙脊星灯暖炉盛宴与雪原寻礼", Token: "雪祭徽章", Blessing: "雪祭赐福", ColorRGB: 0x0284c7},
 }
 
 // FestivalCheckInDay describes one day of the 7-day Festival check-in track.
@@ -121,19 +123,19 @@ var WorldEventCatalog = [3]WorldEventDef{
 	{
 		Idx: 0, Name: "星陨碎片降临", Location: "风起草原东侧",
 		Desc: "璀璨星陨降落风起草原，靠近光柱按 E 净化或击退周边魔物收集 3 枚星陨核心",
-		X: 26, Z: -6, Radius: 14.0, Goal: 3, DurationSec: 180, ColorRGB: 0xf59e0b,
+		X:    26, Z: -6, Radius: 14.0, Goal: 3, DurationSec: 180, ColorRGB: 0xf59e0b,
 		RewardGold: 160, RewardShards: 4, RewardTokens: 35, SeasonXP: 180, SeasonRating: 45,
 	},
 	{
 		Idx: 1, Name: "深渊裂隙入侵", Location: "古代遗迹广场",
 		Desc: "深渊空间裂隙在古代遗迹撕开，携手封印裂隙或击破入侵魔物达成 5 点稳定度",
-		X: 36, Z: 18, Radius: 15.0, Goal: 5, DurationSec: 210, ColorRGB: 0xa855f7,
+		X:    36, Z: 18, Radius: 15.0, Goal: 5, DurationSec: 210, ColorRGB: 0xa855f7,
 		RewardGold: 200, RewardShards: 5, RewardTokens: 45, SeasonXP: 220, SeasonRating: 55,
 	},
 	{
 		Idx: 2, Name: "风龙古卫唤醒", Location: "风起高崖祭坛",
 		Desc: "沉睡的古代风卫在高崖苏醒，前往祭坛共鸣并迎击强敌达成 5 点压制进度",
-		X: -32, Z: -20, Radius: 15.0, Goal: 5, DurationSec: 240, ColorRGB: 0x06b6d4,
+		X:    -32, Z: -20, Radius: 15.0, Goal: 5, DurationSec: 240, ColorRGB: 0x06b6d4,
 		RewardGold: 240, RewardShards: 6, RewardTokens: 55, SeasonXP: 260, SeasonRating: 65,
 	},
 }
@@ -217,6 +219,37 @@ type EventState struct {
 	SeasonRating               int    `json:"seasonRating,omitempty"`
 	SeasonPassClaimedMask      uint16 `json:"seasonPassClaimedMask,omitempty"`
 	SeasonChallengeClaimedMask uint8  `json:"seasonChallengeClaimedMask,omitempty"`
+	// FestivalWindow keys the data.Festivals occurrence (window id @ opening date) the festival fields above belong to; empty on saves from before festivals were scheduled.
+	FestivalWindow string `json:"festivalWindow,omitempty"`
+}
+
+// ErrNoFestival is returned by festival claims while no festival window is open on the server clock.
+var ErrNoFestival = errors.New("当前没有进行中的节日活动，节日奖励将在下一期节日开启后发放")
+
+// FestivalWindowAt reports the festival window open at now on the server clock, with its exact start and end.
+func FestivalWindowAt(now time.Time) (w data.FestivalWindow, start, end time.Time, ok bool) {
+	return data.Festivals().Active(now)
+}
+
+// SyncFestivalWindow moves the festival state onto the window open at now and reports whether one is open. Entering a new occurrence switches FestivalID to it and starts a fresh check-in track, quest board and blessing, so whatever the previous window left unclaimed lapses with it. A legacy save with no window key adopts the open window and keeps its progress.
+func (p *Profile) SyncFestivalWindow(now time.Time) bool {
+	p.EnsureEventsInitialized()
+	w, start, _, ok := FestivalWindowAt(now)
+	if !ok {
+		return false
+	}
+	key := w.ID + "@" + start.Format("2006-01-02")
+	if p.Events.FestivalWindow != key {
+		if p.Events.FestivalWindow != "" {
+			p.Events.CheckInDays = 0
+			p.Events.CheckInDate = ""
+			p.Events.FestivalBlessed = false
+			p.Events.FestQuestClaimedMask = 0
+		}
+		p.Events.FestivalWindow = key
+	}
+	p.Events.FestivalID = w.Festival
+	return true
 }
 
 // EnsureEventsInitialized initializes default Season Lv.1 state on new or legacy saves.
@@ -261,6 +294,9 @@ func (p *Profile) AddSeasonXP(amount int) (newLevel uint8, leveled bool) {
 func (p *Profile) ClaimFestivalCheckIn(now time.Time) (FestivalCheckInDay, error) {
 	p.EnsureEventsInitialized()
 	p.EnsureEconomyInitialized()
+	if !p.SyncFestivalWindow(now) {
+		return FestivalCheckInDay{}, ErrNoFestival
+	}
 	today := now.UTC().Format("2006-01-02")
 	if p.Events.CheckInDate == today && p.Events.CheckInDays > 0 {
 		return FestivalCheckInDay{}, fmt.Errorf("今日已完成节日签到，明天再来领取下一日好礼")
@@ -276,13 +312,13 @@ func (p *Profile) ClaimFestivalCheckIn(now time.Time) (FestivalCheckInDay, error
 		p.Achievements.Stats.TotalGoldEarned += uint64(dayDef.Gold)
 	}
 	if dayDef.Crystals > 0 {
-		p.Economy.Crystals += dayDef.Crystals
+		p.creditCurrency(CurrencyCrystals, dayDef.Crystals)
 	}
 	if dayDef.Shards > 0 {
 		p.grantItem("aether-shard", dayDef.Shards, "节日签到", "节日签到奖励补发")
 	}
 	if dayDef.Tokens > 0 {
-		p.Events.FestivalTokens += dayDef.Tokens
+		p.creditCurrency(CurrencyFestivalTokens, dayDef.Tokens)
 	}
 	if dayDef.ItemID != "" && dayDef.ItemCnt > 0 {
 		p.grantItem(dayDef.ItemID, dayDef.ItemCnt, "节日签到", "节日签到奖励补发")
@@ -292,19 +328,28 @@ func (p *Profile) ClaimFestivalCheckIn(now time.Time) (FestivalCheckInDay, error
 	return dayDef, nil
 }
 
-// MarkFestivalBlessed records that the player received the Festival Blessing.
-func (p *Profile) MarkFestivalBlessed() {
-	p.EnsureEventsInitialized()
+// MarkFestivalBlessed records that the player received the blessing of the festival open at now; it fails with ErrNoFestival outside every festival window.
+func (p *Profile) MarkFestivalBlessed(now time.Time) error {
+	if !p.SyncFestivalWindow(now) {
+		return ErrNoFestival
+	}
 	p.Events.FestivalBlessed = true
+	return nil
 }
 
-// SwitchFestivalTheme changes the active seasonal celebration theme (0..2).
-func (p *Profile) SwitchFestivalTheme(id uint8) (FestivalDef, error) {
-	p.EnsureEventsInitialized()
+// SwitchFestivalTheme answers a request to celebrate festival id at now. The celebrated festival follows the data/events.yaml schedule, so the request only succeeds for the festival already open; otherwise the error names the festival that is running and when it ends.
+func (p *Profile) SwitchFestivalTheme(now time.Time, id uint8) (FestivalDef, error) {
 	if int(id) >= len(FestivalCatalog) {
 		return FestivalDef{}, fmt.Errorf("无效节日主题")
 	}
-	p.Events.FestivalID = id
+	if !p.SyncFestivalWindow(now) {
+		return FestivalDef{}, ErrNoFestival
+	}
+	if p.Events.FestivalID != id {
+		_, _, end, _ := FestivalWindowAt(now)
+		cur := FestivalCatalog[p.Events.FestivalID]
+		return FestivalDef{}, fmt.Errorf("节日按服务器日程轮换：当前为【%s】，持续至 %s (UTC)", cur.Name, end.Format("01-02"))
+	}
 	return FestivalCatalog[id], nil
 }
 
@@ -333,11 +378,26 @@ func (p *Profile) festivalQuestProgress(idx uint8) uint16 {
 	}
 }
 
-// ClaimFestivalQuest claims the token, Gold, and Season XP reward for Festival Quest idx (0..3).
-func (p *Profile) ClaimFestivalQuest(idx uint8) (FestivalQuestDef, error) {
+// FestivalEventWindow describes the festival schedule at now for the ExtTagEventWindow profile field: the open window, or the next one when none is open.
+func FestivalEventWindow(now time.Time) (protocol.EventWindow, bool) {
+	w, start, end, ok := FestivalWindowAt(now)
+	active := ok
+	if !ok {
+		if w, start, end, ok = data.Festivals().Next(now); !ok {
+			return protocol.EventWindow{}, false
+		}
+	}
+	return protocol.EventWindow{ServerNow: now.Unix(), Start: start.Unix(), End: end.Unix(), Festival: w.Festival, Active: active}, true
+}
+
+// ClaimFestivalQuest claims the token, Gold, and Season XP reward for Festival Quest idx (0..3) of the festival open at now.
+func (p *Profile) ClaimFestivalQuest(now time.Time, idx uint8) (FestivalQuestDef, error) {
 	p.EnsureEventsInitialized()
 	if int(idx) >= len(FestivalQuestCatalog) {
 		return FestivalQuestDef{}, fmt.Errorf("无效节日任务")
+	}
+	if !p.SyncFestivalWindow(now) {
+		return FestivalQuestDef{}, ErrNoFestival
 	}
 	def := FestivalQuestCatalog[idx]
 	bit := uint8(1 << idx)
@@ -348,7 +408,7 @@ func (p *Profile) ClaimFestivalQuest(idx uint8) (FestivalQuestDef, error) {
 		return def, fmt.Errorf("节日任务【%s】尚未达成目标", def.Title)
 	}
 	p.Events.FestQuestClaimedMask |= bit
-	p.Events.FestivalTokens += def.Tokens
+	p.creditCurrency(CurrencyFestivalTokens, def.Tokens)
 	p.creditGold(def.RewardGold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
 	p.AddSeasonXP(def.SeasonXP)
@@ -356,12 +416,15 @@ func (p *Profile) ClaimFestivalQuest(idx uint8) (FestivalQuestDef, error) {
 	return def, nil
 }
 
-// BuyFestivalShopItem spends Festival Tokens to purchase FestivalShopCatalog[idx].
-func (p *Profile) BuyFestivalShopItem(idx uint8) (FestivalShopItemDef, error) {
+// BuyFestivalShopItem spends Festival Tokens to purchase FestivalShopCatalog[idx]; the festival shop only trades while a festival window is open at now.
+func (p *Profile) BuyFestivalShopItem(now time.Time, idx uint8) (FestivalShopItemDef, error) {
 	p.EnsureEventsInitialized()
 	p.EnsureEconomyInitialized()
 	if int(idx) >= len(FestivalShopCatalog) {
 		return FestivalShopItemDef{}, fmt.Errorf("无效兑换商品")
+	}
+	if !p.SyncFestivalWindow(now) {
+		return FestivalShopItemDef{}, ErrNoFestival
 	}
 	def := FestivalShopCatalog[idx]
 	if p.Events.FestivalTokens < def.CostToken {
@@ -369,7 +432,7 @@ func (p *Profile) BuyFestivalShopItem(idx uint8) (FestivalShopItemDef, error) {
 	}
 	p.Events.FestivalTokens -= def.CostToken
 	if def.Crystals > 0 {
-		p.Economy.Crystals += def.Crystals
+		p.creditCurrency(CurrencyCrystals, def.Crystals)
 	}
 	if def.Shards > 0 {
 		p.grantItem("aether-shard", def.Shards, "节日商店", "节日商店兑换补发")
@@ -413,7 +476,7 @@ func (p *Profile) ClaimWorldEventReward() (WorldEventDef, error) {
 	p.creditGold(def.RewardGold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
 	p.grantItem("aether-shard", def.RewardShards, "世界事件", "世界事件奖励补发")
-	p.Events.FestivalTokens += def.RewardTokens
+	p.creditCurrency(CurrencyFestivalTokens, def.RewardTokens)
 	p.Events.SeasonRating += def.SeasonRating
 	p.AddSeasonXP(def.SeasonXP)
 	p.EvaluateAchievements()
@@ -441,13 +504,13 @@ func (p *Profile) ClaimSeasonPassTier(tierIdx uint8) (SeasonPassTierDef, error) 
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.Crystals > 0 {
-		p.Economy.Crystals += def.Crystals
+		p.creditCurrency(CurrencyCrystals, def.Crystals)
 	}
 	if def.Shards > 0 {
 		p.grantItem("aether-shard", def.Shards, "星穹纪元通行证", "通行证奖励补发")
 	}
 	if def.Tokens > 0 {
-		p.Events.FestivalTokens += def.Tokens
+		p.creditCurrency(CurrencyFestivalTokens, def.Tokens)
 	}
 	if def.ItemID != "" && def.ItemCnt > 0 {
 		p.grantItem(def.ItemID, def.ItemCnt, "星穹纪元通行证", "通行证奖励补发")
@@ -488,7 +551,7 @@ func (p *Profile) seasonChallengeProgress(idx uint8) uint16 {
 		if p.Pets.DuelWins >= 1 {
 			return 2
 		}
-		return uint16(bits.OnesCount32(p.Achievements.CompletedMask))
+		return uint16(bits.OnesCount64(p.Achievements.CompletedMask))
 	default:
 		return 0
 	}
@@ -519,7 +582,7 @@ func (p *Profile) ClaimSeasonChallenge(idx uint8) (SeasonChallengeDef, error) {
 
 // EventSystemView builds the replicated wire view for ProfileUpdate.Events.
 func (p *Profile) EventSystemView(now time.Time) *protocol.EventSystemView {
-	p.EnsureEventsInitialized()
+	p.SyncFestivalWindow(now)
 	today := now.UTC().Format("2006-01-02")
 	v := &protocol.EventSystemView{
 		FestivalID:                 p.Events.FestivalID,

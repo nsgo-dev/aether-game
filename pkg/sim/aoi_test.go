@@ -105,7 +105,20 @@ func TestAstralCitadelWingTwoEncounter(t *testing.T) {
 	if snap.Zone != protocol.ZoneDungeon || snap.EncounterIndex != 2 {
 		t.Fatalf("expected ZoneDungeon Wing 2, got zone=%d wing=%d", snap.Zone, snap.EncounterIndex)
 	}
-	if snap.Boss.MaxHP != 2600 {
+	// The wing opens on its first trash pack with the next boss (the Orbit Magistrate mini-boss) sealed; the Astral Arbiter itself waits at the end of the route.
+	if snap.Boss.MaxHP != 1550 {
+		t.Fatalf("sealed mini-boss MaxHP = %d, want 1550", snap.Boss.MaxHP)
+	}
+	stage, ok := protocol.ExtGet(snap.Ext, protocol.ExtTagWingStage)
+	if !ok {
+		t.Fatal("snapshot lacks the wing stage")
+	}
+	v, err := protocol.DecodeWingStage(stage)
+	if err != nil || v.Stage != 0 || v.Kind != protocol.WingStagePack || v.Bosses != 2 || v.AddsLeft == 0 {
+		t.Fatalf("wing stage = %+v, %v; want the first trash pack of a 2-boss route", v, err)
+	}
+	w.SkipWingToFinalBossForTest()
+	if snap := w.Snapshot(); snap.Boss.MaxHP != 2600 {
 		t.Fatalf("Astral Arbiter MaxHP = %d, want 2600", snap.Boss.MaxHP)
 	}
 }

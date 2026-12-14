@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,7 +16,9 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 )
 
 // Local settings keys.
@@ -49,8 +52,35 @@ type accountState struct {
 	tokenExp  map[string]int64  // canonical character name -> join token expiry (unix seconds, 0 = unknown)
 	fetchedAt time.Time         // when the join tokens were last refreshed from the account service
 
+	// news is the login screen's message of the day and version notes; newsSeq drops answers of superseded requests.
+	news    *core.Signal[loginNews]
+	newsSeq uint64
+
+	// pw is the in-game change-password form.
+	pw passwordForm
+
 	mu      sync.Mutex
 	pending []func()
+}
+
+// loginNews is what the login screen shows from the server's GET /auth/motd (or the embedded realm's own message).
+type loginNews struct {
+	loading bool
+	locale  string
+	text    string
+	notes   string
+	version string
+	err     string
+}
+
+// passwordForm holds the change-password inputs and their outcome.
+type passwordForm struct {
+	current *core.Signal[string]
+	next    *core.Signal[string]
+	confirm *core.Signal[string]
+	err     *core.Signal[string]
+	notice  *core.Signal[string]
+	busy    *core.Signal[bool]
 }
 
 // realmBrowser is the server-select screen's data: the local realm, or the remote server's live rooms from the room browser.
@@ -81,6 +111,15 @@ func newAccountState(cx *core.Scope, authURL string) *accountState {
 		realms:     core.NewSignal(cx, &realmBrowser{local: true, rttMS: -1}),
 		tokens:     make(map[string]string),
 		tokenExp:   make(map[string]int64),
+		news:       core.NewSignal(cx, loginNews{}),
+		pw: passwordForm{
+			current: core.NewSignal(cx, ""),
+			next:    core.NewSignal(cx, ""),
+			confirm: core.NewSignal(cx, ""),
+			err:     core.NewSignal(cx, ""),
+			notice:  core.NewSignal(cx, ""),
+			busy:    core.NewSignal(cx, false),
+		},
 	}
 }
 
@@ -186,18 +225,343 @@ func (a *clientApp) returnToLogin(reason string) {
 }
 
 // sessionExpiredText is shown on the login screen when the account session ran out.
-const sessionExpiredText = "登录已失效，请重新登录"
+func sessionExpiredText() string { return tr("login.sessionexpired") }
 
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"login.sessionexpired": "登录已失效，请重新登录",
+		"login.badaddr":        "服务器地址格式不正确",
+		"login.nopasskey":      "该服务器暂不支持通行密钥登录，请使用账号密码",
+
+		"login.news.title":       "服务器公告",
+		"login.news.loading":     "正在获取服务器公告…",
+		"login.news.unavailable": "暂时无法获取服务器公告",
+		"login.news.notes":       "版本说明",
+		"login.news.refresh":     "刷新服务器公告",
+
+		"account.pw.tab":          "账号安全",
+		"account.pw.title":        "修改密码",
+		"account.pw.desc":         "修改后，其他设备上的登录会立即失效",
+		"account.pw.current":      "当前密码",
+		"account.pw.new":          "新密码（至少 8 个字符）",
+		"account.pw.confirm":      "再次输入新密码",
+		"account.pw.submit":       "确认修改",
+		"account.pw.busy":         "正在修改…",
+		"account.pw.needcurrent":  "请输入当前密码",
+		"account.pw.mismatch":     "两次输入的新密码不一致",
+		"account.pw.wrongcurrent": "当前密码不正确",
+		"account.pw.done":         "密码已修改，其他设备上的登录已失效",
+		"account.pw.noaccount":    "当前服务器未启用账号系统，无需密码",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"login.sessionexpired": "Your login expired. Please log in again",
+		"login.badaddr":        "The server address is not valid",
+		"login.nopasskey":      "This server does not support passkey login yet; use your account and password",
+
+		"login.news.title":       "Server news",
+		"login.news.loading":     "Loading server news…",
+		"login.news.unavailable": "Server news is unavailable right now",
+		"login.news.notes":       "Release notes",
+		"login.news.refresh":     "Refresh server news",
+
+		"account.pw.tab":          "Account",
+		"account.pw.title":        "Change password",
+		"account.pw.desc":         "Logins on your other devices end as soon as you change it",
+		"account.pw.current":      "Current password",
+		"account.pw.new":          "New password (at least 8 characters)",
+		"account.pw.confirm":      "Repeat the new password",
+		"account.pw.submit":       "Change password",
+		"account.pw.busy":         "Changing…",
+		"account.pw.needcurrent":  "Enter your current password",
+		"account.pw.mismatch":     "The new passwords do not match",
+		"account.pw.wrongcurrent": "The current password is wrong",
+		"account.pw.done":         "Password changed; logins on your other devices have ended",
+		"account.pw.noaccount":    "This server has no accounts, so there is no password to change",
+	})
+}
+
+// passwordChangeError checks the change-password form with the account service's own rules (auth.ValidatePassword: 8-72 bytes, and a new password different from the current one) before any request; it returns the localized message of the first problem, or "".
+func passwordChangeError(current, next, confirm string) string {
+	if current == "" {
+		return tr("account.pw.needcurrent")
+	}
+	if err := auth.ValidatePassword(next); err != nil {
+		return authErrorText(err)
+	}
+	if next != confirm {
+		return tr("account.pw.mismatch")
+	}
+	if next == current {
+		return tr("reason.auth.same_password")
+	}
+	return ""
+}
+
+// passwordChangeHint is the live line under the new-password fields: it reports only problems in fields the player already filled in.
+func passwordChangeHint(next, confirm string) string {
+	if next != "" {
+		if err := auth.ValidatePassword(next); err != nil {
+			return authErrorText(err)
+		}
+	}
+	if confirm != "" && next != confirm {
+		return tr("account.pw.mismatch")
+	}
+	return ""
+}
+
+// submitPasswordChange sends the change-password form to the account service. On success the new session and join tokens replace the old ones (the service revokes every session issued before the change); a wrong current password stays in the form as an error, while a refused session returns to the login screen.
+func (a *clientApp) submitPasswordChange() {
+	f := &a.acct.pw
+	if f.busy.Get() {
+		return
+	}
+	f.err.Set("")
+	f.notice.Set("")
+	if !a.accountsEnabled() {
+		f.err.Set(tr("account.pw.noaccount"))
+		return
+	}
+	current, next, confirm := f.current.Get(), f.next.Get(), f.confirm.Get()
+	if msg := passwordChangeError(current, next, confirm); msg != "" {
+		f.err.Set(msg)
+		a.playErrorCue(msg)
+		return
+	}
+	api, err := a.accountClient()
+	if err != nil {
+		f.err.Set(tr("login.badaddr"))
+		return
+	}
+	session := a.acct.session
+	f.busy.Set(true)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		resp, err := api.ChangePassword(ctx, session, current, next)
+		a.acct.post(func() {
+			f.busy.Set(false)
+			if err != nil {
+				var apiErr *auth.APIError
+				switch {
+				case errors.As(err, &apiErr) && apiErr.Code == "invalid_credentials":
+					// The service answers a wrong current password with 401 too, so it is checked before sessionExpired.
+					f.err.Set(tr("account.pw.wrongcurrent"))
+				case sessionExpired(err):
+					a.returnToLogin(sessionExpiredText())
+					return
+				default:
+					f.err.Set(accountErrorText(err))
+				}
+				a.playErrorCue(f.err.Get())
+				return
+			}
+			a.acct.session = resp.Session
+			a.storeJoinTokens(resp.Characters)
+			f.current.Set("")
+			f.next.Set("")
+			f.confirm.Set("")
+			f.notice.Set(tr("account.pw.done"))
+		})
+	}()
+}
+
+// passwordChangeCard is the change-password form of the in-game security center (ops panel, account tab). Servers without accounts show why there is nothing to change instead of a form that cannot work.
+func (a *clientApp) passwordChangeCard() core.Node {
+	f := &a.acct.pw
+	field := func(testID, placeholderKey string, sig *core.Signal[string]) core.Node {
+		return core.View{
+			Style: core.Style{
+				Height:       core.Pt(44),
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Background:   aeCreamCard,
+				BorderWidth:  1,
+				BorderColor:  aeCreamInputBdr,
+				CornerRadius: 999,
+				Padding:      core.Symmetric(0, 14),
+				Gap:          8,
+			},
+			Children: []core.Node{
+				core.Icon{SVG: lucide.Lock(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: core.RGB(0x9a8a66)}},
+				base.Input{
+					TestID:      testID,
+					Placeholder: a.tr(placeholderKey),
+					Masked:      true,
+					Value:       func() string { return sig.Get() },
+					OnChange:    func(v string) { sig.Set(v) },
+					Style:       core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Background: core.RGBA(0x000000, 0), Color: core.RGB(0x2a3042), FontSize: 13},
+				},
+			},
+		}
+	}
+	message := func(testID string, sig *core.Signal[string], color core.Color) core.Node {
+		return core.Show{
+			When: func() bool { return sig.Get() != "" },
+			Then: func(*core.Scope) core.Node {
+				return core.Text{TestID: testID, ContentFunc: func() string { return sig.Get() }, Style: core.Style{Color: color, FontSize: 12, FontWeight: core.FontWeightSemibold}}
+			},
+		}
+	}
+	return core.View{
+		TestID: "account-security",
+		Style:  creamCardStyle(core.Symmetric(14, 16), 10).Merge(core.Style{MaxWidth: core.Pt(460)}),
+		Children: []core.Node{
+			core.Text{ContentFunc: func() string { return a.tr("account.pw.title") }, Style: core.Style{Color: aeNavy, FontSize: 15, FontWeight: core.FontWeightBold}},
+			core.Show{
+				When: func() bool {
+					_ = a.lobbyWS.Get()
+					return a.accountsEnabled()
+				},
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						Style: core.Style{Gap: 10},
+						Children: []core.Node{
+							core.Text{ContentFunc: func() string { return a.tr("account.pw.desc") }, Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11.5}},
+							field("account-pw-current", "account.pw.current", f.current),
+							field("account-pw-new", "account.pw.new", f.next),
+							field("account-pw-confirm", "account.pw.confirm", f.confirm),
+							core.Show{
+								When: func() bool { return passwordChangeHint(f.next.Get(), f.confirm.Get()) != "" },
+								Then: func(*core.Scope) core.Node {
+									return core.Text{
+										TestID:      "account-pw-hint",
+										ContentFunc: func() string { return passwordChangeHint(f.next.Get(), f.confirm.Get()) },
+										Style:       core.Style{Color: aeErrorText, FontSize: 11.5, Padding: core.Edges{Left: 14}},
+									}
+								},
+							},
+							message("account-pw-error", f.err, aeErrorText),
+							message("account-pw-notice", f.notice, aeSuccessText),
+							base.Button{
+								TestID:  "account-pw-submit",
+								OnPress: func(core.PressEvent) { a.submitPasswordChange() },
+								Style: core.Style{
+									Height:         core.Pt(44),
+									Background:     aeNavy,
+									BorderWidth:    1,
+									BorderColor:    core.RGBA(0xf2c14e, 0.45),
+									CornerRadius:   999,
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											if f.busy.Get() {
+												return a.tr("account.pw.busy")
+											}
+											return a.tr("account.pw.submit")
+										},
+										Style: core.Style{Color: aeNavyIvory, FontSize: 14, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+						},
+					}
+				},
+				Else: func(*core.Scope) core.Node {
+					return core.Text{TestID: "account-pw-unavailable", ContentFunc: func() string { return a.tr("account.pw.noaccount") }, Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12}}
+				},
+			},
+		},
+	}
+}
+
+// refreshLoginNews loads the login screen's message of the day and version notes in the current locale from the dedicated server's GET /auth/motd. It runs each time the login screen opens and when the language changes; an answer that arrives after a newer request is dropped.
+func (a *clientApp) refreshLoginNews() {
+	locale := protocol.NormalizeLocale(currentLocale())
+	a.acct.newsSeq++
+	seq := a.acct.newsSeq
+	gu, err := a.gameURL()
+	if err != nil {
+		a.acct.news.Set(loginNews{locale: locale, err: tr("login.badaddr")})
+		return
+	}
+	if gu == "" || a.opts.transport != nil {
+		// The embedded local realm (or a test transport) has no account listener to ask; its server sends the message as chat on join.
+		a.acct.news.Set(loginNews{locale: locale})
+		return
+	}
+	api, err := a.accountClient()
+	if err != nil {
+		a.acct.news.Set(loginNews{locale: locale, err: tr("login.badaddr")})
+		return
+	}
+	a.acct.news.Set(loginNews{locale: locale, loading: true})
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		resp, err := api.MOTD(ctx, locale)
+		a.acct.post(func() {
+			if seq != a.acct.newsSeq {
+				return
+			}
+			if err != nil {
+				a.acct.news.Set(loginNews{locale: locale, err: tr("login.news.unavailable")})
+				return
+			}
+			a.acct.news.Set(loginNews{locale: locale, text: resp.Text, notes: resp.Notes, version: resp.Version})
+		})
+	}()
+}
+
+// loginNewsLines is the login screen's news card text: the message (or the loading/error line) and the labelled version notes.
+func loginNewsLines(n loginNews) (text, notes string) {
+	switch {
+	case n.loading:
+		return tr("login.news.loading"), ""
+	case n.err != "":
+		return n.err, ""
+	}
+	text = n.text
+	if n.notes != "" {
+		label := tr("login.news.notes")
+		if n.version != "" {
+			label += " " + n.version
+		}
+		notes = label + "：" + n.notes
+		if n.locale == protocol.LocaleEN {
+			notes = label + ": " + n.notes
+		}
+	}
+	return text, notes
+}
+
+// accountErrorText is the localized message of an account-service failure (authErrorText).
 func accountErrorText(err error) string {
-	var apiErr *auth.APIError
-	if errors.As(err, &apiErr) && apiErr.Message != "" {
-		return apiErr.Message
+	return authErrorText(err)
+}
+
+// loginFieldErrors validates the login form with the same rules the account service enforces (pkg/auth), so a bad account name or password is reported inline before any request. Empty fields report nothing until submit (submit=true).
+func loginFieldErrors(account, password string, submit bool) (accountErr, passwordErr string) {
+	if strings.TrimSpace(account) != "" || submit {
+		if _, err := auth.NormalizeAccountName(account); err != nil {
+			accountErr = authErrorText(err)
+		}
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return "无法连接账号服务，请检查服务器地址"
+	if password != "" || submit {
+		if err := auth.ValidatePassword(password); err != nil {
+			passwordErr = authErrorText(err)
+		}
 	}
-	return err.Error()
+	return accountErr, passwordErr
+}
+
+// loginFieldHint is the inline validation line under a login field; it shows only for a remote server, since the embedded local realm needs no credentials.
+func (a *clientApp) loginFieldHint(testID string, msg func() string) core.Node {
+	text := func() string {
+		if strings.TrimSpace(a.lobbyWS.Get()) == "" {
+			return ""
+		}
+		return msg()
+	}
+	return core.Show{
+		When: func() bool { return text() != "" },
+		Then: func(*core.Scope) core.Node {
+			return core.Text{TestID: testID, ContentFunc: text, Style: core.Style{Color: aeErrorText, FontSize: 11.5, Padding: core.Edges{Left: 16}}}
+		},
+	}
 }
 
 func (a *clientApp) persistSetting(key, value string) {
@@ -219,7 +583,7 @@ func (a *clientApp) submitLogin(register bool) {
 	a.acct.loginError.Set("")
 	gu, err := a.gameURL()
 	if err != nil {
-		a.acct.loginError.Set("服务器地址格式不正确")
+		a.acct.loginError.Set(tr("login.badaddr"))
 		return
 	}
 	a.persistSetting(settingServerAddr, a.lobbyWS.Get())
@@ -236,16 +600,23 @@ func (a *clientApp) submitLogin(register bool) {
 		return
 	}
 	if a.loginMode.Get() != 0 {
-		a.acct.loginError.Set("该服务器暂不支持通行密钥登录，请使用账号密码")
+		a.acct.loginError.Set(tr("login.nopasskey"))
 		return
 	}
 	api, err := a.accountClient()
 	if err != nil {
-		a.acct.loginError.Set("服务器地址格式不正确")
+		a.acct.loginError.Set(tr("login.badaddr"))
 		return
 	}
 	account := strings.TrimSpace(a.loginAccount.Get())
 	password := a.loginPass.Get()
+	// Filled-in fields must pass the account service's rules; empty ones still go to the server, since an anonymous server needs no credentials and a regular one answers with its own error.
+	if accErr, pwErr := loginFieldErrors(account, password, false); accErr != "" || pwErr != "" {
+		// The inline field messages under the inputs already show which rule failed; the form error repeats the first one.
+		a.acct.loginError.Set(cmp.Or(accErr, pwErr))
+		a.playErrorCue(cmp.Or(accErr, pwErr))
+		return
+	}
 	a.acct.busy.Set(true)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -270,7 +641,9 @@ func (a *clientApp) submitLogin(register bool) {
 		a.acct.post(func() {
 			a.acct.busy.Set(false)
 			if err != nil {
-				a.acct.loginError.Set(accountErrorText(err))
+				msg := accountErrorText(err)
+				a.acct.loginError.Set(msg)
+				a.playErrorCue(msg)
 				return
 			}
 			a.acct.account = resp.Account
@@ -336,7 +709,7 @@ func (a *clientApp) fetchRemoteRoster(after func()) {
 		a.acct.post(func() {
 			if err != nil {
 				if sessionExpired(err) {
-					a.returnToLogin(sessionExpiredText)
+					a.returnToLogin(sessionExpiredText())
 					return
 				}
 				a.lobbyError.Set("读取角色列表失败：" + accountErrorText(err))

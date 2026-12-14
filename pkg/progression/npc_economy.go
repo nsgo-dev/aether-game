@@ -16,16 +16,43 @@ type BuybackRecord struct {
 	Bound  bool
 }
 
-// ItemSellPrice returns the fair merchant sell price (per unit) in Gold for itemID.
+// ItemSellPrice returns the merchant sell price (per unit) in Gold for itemID. An item any merchant sells for Gold sells back for at most GoldSellBackPct of its cheapest Gold price, so buying and reselling always loses at least three quarters of the gold.
 func ItemSellPrice(bundle *data.Bundle, itemID string) int {
 	if bundle == nil || itemID == "" {
 		return 0
 	}
-	for _, entry := range bundle.Shop.Items {
-		if entry.Item == itemID && entry.Price > 0 {
-			return max(4, entry.Price/2)
+	price := itemBaseSellPrice(bundle, itemID)
+	if buy := cheapestGoldPrice(bundle, itemID); buy > 0 {
+		price = min(price, max(1, buy*GoldSellBackPct/100))
+	}
+	return price
+}
+
+// cheapestGoldPrice returns the lowest Gold price any merchant (the shop price list or a vendor offer) asks for itemID, or 0 when nobody sells it for Gold.
+func cheapestGoldPrice(bundle *data.Bundle, itemID string) int {
+	best := 0
+	consider := func(price int) {
+		if price > 0 && (best == 0 || price < best) {
+			best = price
 		}
 	}
+	for _, entry := range bundle.Shop.Items {
+		if entry.Item == itemID {
+			consider(entry.Price)
+		}
+	}
+	for _, v := range data.Vendors() {
+		for _, o := range v.Offers {
+			if o.Item == itemID && o.EffectiveCurrency() == data.VendorCurrencyGold {
+				consider(o.Price)
+			}
+		}
+	}
+	return best
+}
+
+// itemBaseSellPrice is the sell price by item kind and rarity, before the merchant buy-back cap.
+func itemBaseSellPrice(bundle *data.Bundle, itemID string) int {
 	def, ok := bundle.Items.Item(itemID)
 	if !ok {
 		return 5
@@ -85,6 +112,57 @@ func (p *Profile) BuyShopIndexQty(idx, qty int) (string, int, error) {
 		name = entry.Item
 	}
 	return name, added, nil
+}
+
+// vendorCurrency maps a shop.yaml vendor currency to the wallet balance it is paid from.
+func vendorCurrency(kind string) (Currency, bool) {
+	switch kind {
+	case data.VendorCurrencyGold, "":
+		return CurrencyGold, true
+	case data.VendorCurrencyHonor:
+		return CurrencyHonor, true
+	case data.VendorCurrencyValor:
+		return CurrencyValor, true
+	}
+	return 0, false
+}
+
+// BuyVendorOffer buys qty units (1 for unstackable items) of a vendor offer, paying its price per unit in the offer's currency (Gold, Honor or Valor). Nothing is charged unless the items fit in the bag.
+func (p *Profile) BuyVendorOffer(o data.VendorOffer, qty int) (name string, added int, err error) {
+	cur, ok := vendorCurrency(o.Currency)
+	if !ok || o.Price <= 0 {
+		return "", 0, fmt.Errorf("progression: invalid vendor offer %q", o.Item)
+	}
+	def, ok := p.bundle.Items.Item(o.Item)
+	if !ok {
+		return "", 0, fmt.Errorf("progression: unknown vendor item %q", o.Item)
+	}
+	qty = max(1, qty)
+	if def.MaxStack <= 1 {
+		qty = 1
+	}
+	bal := p.balance(cur)
+	if bal == nil || *bal < o.Price*qty {
+		return "", 0, fmt.Errorf("progression: not enough %s (need %d)", CurrencyName(cur), o.Price*qty)
+	}
+	added, err = p.addIntoContainer(p.Bag, &p.BagBound, o.Item, qty, ItemBindKind(p.bundle, o.Item) == BindOnPickup)
+	if err != nil || added == 0 {
+		return "", 0, fmt.Errorf("progression: bag full")
+	}
+	*bal -= o.Price * added
+	if cur == CurrencyGold {
+		p.RecordQuestEvent(quest.Collected{Item: "shop-purchase", Amount: added}.Event())
+	}
+	name = def.Name
+	if name == "" {
+		name = o.Item
+	}
+	return name, added, nil
+}
+
+// ClearBuyback forgets every repurchasable sale. Buyback only lasts until logout: it is not part of the saved profile, and a session that ends clears it explicitly.
+func (p *Profile) ClearBuyback() {
+	p.Buyback = nil
 }
 
 func (p *Profile) pushBuyback(rec BuybackRecord) {

@@ -21,7 +21,7 @@ func (w *World) GrantForTest(peer netplay.PeerID, gold int, items map[string]int
 	}
 }
 
-// GrantKeystoneForTest gives a player's profile an owned Mythic+ keystone of level for 5-player wing.
+// GrantKeystoneForTest gives a player's profile an owned Mythic Ascent keystone of level for 5-player wing.
 func (w *World) GrantKeystoneForTest(peer netplay.PeerID, level, wing uint8) {
 	if p := w.players[peer]; p != nil && p.profile != nil {
 		p.profile.GrantKeystone(level, wing)

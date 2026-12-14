@@ -48,7 +48,7 @@ const (
 	MaxBankItems     = 48
 	MaxLootDrops     = 24
 	MaxNPCs          = 16
-	MaxBuybackItems  = 8
+	MaxBuybackItems  = 12 // the last 12 sold stacks stay repurchasable until logout
 	EquipSlots       = 18
 	MaxQuests        = 24
 	MaxPlayers       = 32
@@ -117,6 +117,8 @@ const (
 	CmdEventAction       uint8 = 49 // Arg = EventAct* sub-action (festival check-in/bless/quests/shop, world events, season pass)
 	CmdOpsAction         uint8 = 50 // Arg = OpsAct* sub-action (mall packs, gift codes, reports, GM tools, bans, anti-cheat)
 	CmdRealmAction       uint8 = 51 // Arg = RealmAct* sub-action (PvP arena/BG/duel/honor, faction rep, homestead, leaderboards, bestiary codex)
+	CmdLootRoll          uint8 = 52 // Arg = LootChoice* (need/greed/pass), Ref = LootRollView.ID of the open need/greed roll
+	CmdInspect           uint8 = 53 // Ext ExtTagInspectRequest = target PeerID; the answer arrives as ExtTagInspectResult on a ProfileUpdate
 )
 
 // Sub-action arguments for CmdRealmAction.
@@ -187,9 +189,9 @@ const MaxAchievements = 24
 
 // Sub-action arguments for CmdAchievementAction.
 const (
-	AchActClaimBase        uint8 = 0   // 0..23 -> claim completed achievement index 0..23
+	AchActClaimBase        uint8 = 0   // 0..59 -> claim completed achievement catalog index 0..59
 	AchActClaimAll         uint8 = 60  // claim all completed unclaimed achievements at once
-	AchActEquipTitleBase   uint8 = 80  // 80 -> unequip title; 81..90 -> equip unlocked title ID 1..10
+	AchActEquipTitleBase   uint8 = 80  // 80 -> unequip title; 81..96 -> equip unlocked title ID 1..16
 	AchActClaimExploreBase uint8 = 100 // 100..103 -> claim 50% biome milestone; 104..107 -> claim 100% biome milestone
 )
 
@@ -257,13 +259,15 @@ const (
 	EconActSpendCrystals160  uint8 = 190 // deduct 160 Crystals (single Starlight Wish)
 	EconActSpendCrystals1600 uint8 = 191 // deduct 1600 Crystals (10-pull Starlight Wish)
 	EconActRefreshAH         uint8 = 195 // show the next page of the shared Auction House
+	EconActPrevAH            uint8 = 196 // show the previous page of the shared Auction House
+	EconActSearchAH          uint8 = 197 // apply the AuctionQuery carried in the command's ExtTagAuctionQuery field (economy_ext.go): name, slot, rarity and item level filters, sort order and page; without the field the search resets to every listing, newest first
 )
 
 // Sub-action arguments for CmdTradeAction.
 const (
 	TradeActOpenPartnerBase uint8 = 0  // 0..7 -> open direct trade with trader/peer index 0..7
 	TradeActAddBagSlotBase  uint8 = 16 // 16..63 -> add bag slot 0..47 to my trade offer
-	TradeActRemoveOfferBase uint8 = 64 // 64..67 -> remove my trade offer slot 0..3
+	TradeActRemoveOfferBase uint8 = 64 // 64..69 -> remove my trade offer slot 0..5 (MaxTradeItems)
 	TradeActAddGold50       uint8 = 80 // add +50 Gold to my trade offer
 	TradeActAddGold200      uint8 = 81 // add +200 Gold to my trade offer
 	TradeActClearGold       uint8 = 82 // reset my offered Gold to 0
@@ -276,10 +280,12 @@ const (
 const (
 	MaxAuctionListings = 16
 	MaxMailItems       = 16
-	MaxTradeItems      = 4
+	MaxTradeItems      = 6 // items per side of a direct trade; the remove-offer sub-actions 64..69 and the trade view's item lists follow it
 	MaxMailSubjectLen  = 96
 	MaxMailBodyLen     = 220
 	MaxWishPulls       = 10 // one 10-pull Starlight Wish
+	MaxWishPity5       = 90 // highest WishView.Pity5; data/gacha.yaml hardPity5 must not exceed it (checked by the data tests)
+	MaxWishPity4       = 10 // highest WishView.Pity4; data/gacha.yaml hardPity4 must not exceed it
 )
 
 // Sub-action arguments for CmdInstanceAction.
@@ -321,7 +327,7 @@ const (
 const (
 	ShopActBuy5Base     uint8 = 0   // 0..31 -> buy 5x stackable shop item index 0..31
 	ShopActSellSlotBase uint8 = 100 // 100..147 -> sell bag slot 0..47 to merchant (adds to Buyback)
-	ShopActBuybackBase  uint8 = 160 // 160..167 -> buy back recent sold entry 0..7
+	ShopActBuybackBase  uint8 = 160 // 160..171 -> buy back recent sold entry 0..MaxBuybackItems-1
 	ShopActSellJunk     uint8 = 240 // sell all surplus/inferior non-equipped gear in bag
 )
 
@@ -365,12 +371,12 @@ const (
 	MoveModeWalk        uint8 = 1 // leisurely RP walk pace
 	MoveModeSprint      uint8 = 2 // sustained high-speed sprint
 	MoveModeJump        uint8 = 3 // airborne single jump
-	MoveModeDoubleJump  uint8 = 4 // airborne Anemo double jump
+	MoveModeDoubleJump  uint8 = 4 // airborne Gale double jump
 	MoveModeGlide       uint8 = 5 // wind-gliding descent / updrafts
 	MoveModeSwim        uint8 = 6 // swimming on water surface
 	MoveModeFly         uint8 = 7 // free 3D wing flight
 	MoveModeMountGround uint8 = 8 // riding ground/hover mount on terrain
-	MoveModeMountFly    uint8 = 9 // 3D skyward flight on a hover/flying mount
+	MoveModeMountFly    uint8 = 9 // 3D free flight on a hover/flying mount
 )
 
 // Sub-action arguments for CmdBankAction.
@@ -651,7 +657,7 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 		vis |= GearWeaponNone
 	case "starter-blade":
 		vis |= GearWeaponDagger
-	case "skyward-blade":
+	case "zenith-blade":
 		vis |= GearWeaponSword
 	case "celestial-staff", "starlight-wand":
 		vis |= GearWeaponStaff
@@ -728,11 +734,11 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 
 // Elemental aura identifiers shared by abilities, bosses, monsters, and reactions.
 const (
-	ElementNone    uint8 = 0
-	ElementPyro    uint8 = 1
-	ElementCryo    uint8 = 2
-	ElementElectro uint8 = 3
-	ElementAnemo   uint8 = 4
+	ElementNone  uint8 = 0
+	ElementEmber uint8 = 1
+	ElementFrost uint8 = 2
+	ElementStorm uint8 = 3
+	ElementGale  uint8 = 4
 )
 
 // Player status bit flags packed into PlayerSnapshot.Flags.
@@ -831,7 +837,7 @@ const (
 // shared across the Lobby 3D preview, wire protocol, and saved profiles.
 type Appearance struct {
 	HairStyle     uint8 `json:"hairStyle"`               // 0..3 (4 distinct 3D hairstyles per gender)
-	HairColor     uint8 `json:"hairColor"`               // 0..7 (8 Genshin anime hair palettes)
+	HairColor     uint8 `json:"hairColor"`               // 0..7 (8 anime hair palettes)
 	EyeColor      uint8 `json:"eyeColor"`                // 0..7 (8 jewel iris colors)
 	EyeStyle      uint8 `json:"eyeStyle"`                // 0..3 (0=Almond, 1=Gentle, 2=Sharp, 3=Starlight)
 	EyeSize       uint8 `json:"eyeSize"`                 // 0..4 (2 = 1.00x default)
@@ -881,6 +887,7 @@ type Join struct {
 	Gender     uint8
 	Appearance Appearance
 	AuthToken  string
+	Ext        []ExtField // extension block (ext.go)
 }
 
 // Welcome acknowledges a Join and reports the assigned room, peer ID, and match parameters.
@@ -889,6 +896,7 @@ type Welcome struct {
 	PeerID      netplay.PeerID
 	TickRate    uint16
 	ArenaRadius float32
+	Ext         []ExtField // extension block (ext.go)
 }
 
 // Input carries one client tick's movement intent, facing yaw, target selection, and ability trigger.
@@ -983,7 +991,7 @@ type CombatEvent struct {
 // AddSnapshot describes one active encounter add/crystal or overworld monster targetable via Tab.
 type AddSnapshot struct {
 	EntityID     uint32
-	Kind         uint8 // 0=Crystal/Orb, 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite
+	Kind         uint8 // 0=Crystal/Orb, 1=Slime, 2=RuinStalker, 3=VoidCaster, 4=WorldElite
 	Element      uint8
 	Level        uint8
 	Name         string
@@ -1061,9 +1069,9 @@ type Snapshot struct {
 	EncounterSec   float32
 	IsRaid         bool   // true when inside 10-player Raid instance
 	RaidBossIdx    uint8  // 0..2 sequential boss index inside Raid
-	KeystoneLevel  uint8  // 0 for Normal/Heroic/Mythic, 2..15 for Mythic+
-	AffixMask      uint8  // active Mythic+ affix bitmask
-	KeystoneRun    bool   // true while a timed Mythic+ keystone run is in progress or just finished
+	KeystoneLevel  uint8  // 0 for Normal/Heroic/Mythic, 2..15 for Mythic Ascent
+	AffixMask      uint8  // active Mythic Ascent affix bitmask
+	KeystoneRun    bool   // true while a timed Mythic Ascent keystone run is in progress or just finished
 	KeystoneLimit  uint16 // keystone run timer in seconds
 	KeystoneElapse uint16 // seconds elapsed since the keystone run started (frozen once the boss dies)
 	Boss           BossSnapshot
@@ -1074,6 +1082,7 @@ type Snapshot struct {
 	NPCs           []NPCSnapshot
 	Pets           []PetSnapshot
 	WorldEvent     *WorldEventSnapshot
+	Ext            []ExtField // extension block (ext.go)
 }
 
 // Command carries a low-frequency reliable player action (equip, enter dungeon, return to hub).
@@ -1082,6 +1091,8 @@ type Command struct {
 	Arg  uint8
 	// Ref addresses the command's target by a stable server-issued reference (for example a mail ID) instead of the list index in Arg, so a list that changed under the player cannot redirect the action. 0 keeps the legacy index addressing; a zero Ref is not sent, keeping the 3-byte legacy layout.
 	Ref uint16
+	// Ext is the extension block (ext.go); when present, Ref is always sent before it. It is a pointer so Command stays comparable with ==: nil means no block, and two commands carrying blocks compare by pointer, not content.
+	Ext *[]ExtField
 }
 
 // BagItemView is a wire summary of one non-empty inventory bag or warehouse slot.
@@ -1188,7 +1199,7 @@ type DungeonQueueView struct {
 	IsRaid       bool  // true when queued in 10-player Raid Finder (2T/2H/6D)
 	CrossRealm   bool  // true when matchmaking across connected realms
 	Wing         uint8 // rolled or selected dungeon wing (0..2) or raid boss (0..2)
-	Difficulty   uint8 // 0=Normal, 1=Heroic, 2=Mythic, 3=Mythic+
+	Difficulty   uint8 // 0=Normal, 1=Heroic, 2=Mythic, 3=Mythic Ascent
 	RoleMask     uint8 // selected role bitmask (QueueRoleTank|Healer|DPS)
 	AssignedRole uint8 // 0=Tank, 1=Healer, 2=DPS
 	ElapsedSec   uint16
@@ -1468,7 +1479,7 @@ type RealmSystemView struct {
 // Protocol limits for the shared social payload (SocialView).
 const (
 	MaxLeaderboardRows = 10
-	LeaderboardCount   = 4 // level, PvP rating, achievement points, best Mythic+ keystone
+	LeaderboardCount   = 4 // level, PvP rating, achievement points, best Mythic Ascent keystone
 	MaxGuildRoster     = 40
 	MaxGuildDirectory  = 8
 	MaxGuildInvites    = 4
@@ -1541,7 +1552,7 @@ type ProfileUpdate struct {
 	BonusHP             int32
 	BonusPower          int32
 	BonusSpeed          float32
-	Equipped            [EquipSlots]string // 18 WoW paperdoll equipment slots
+	Equipped            [EquipSlots]string // 18 paperdoll equipment slots
 	Enhance             [EquipSlots]uint8  // +0..+10 enhancement level per equip slot
 	Enchants            [EquipSlots]uint8  // 0 = none, 1..8 = slot enchantment ID
 	Gems                [EquipSlots]uint8  // 0 = none, 1..6 = socketed gem ID
@@ -1552,7 +1563,7 @@ type ProfileUpdate struct {
 	TalentRanks         [6]uint8
 	OpenedChestMask     uint16
 	WaypointMask        uint16
-	OculiMask           uint16
+	SkyseedMask         uint16
 	SkillRanks          [AbilitySlots]uint8
 	Bag                 []BagItemView
 	Quests              []QuestView
@@ -1584,6 +1595,7 @@ type ProfileUpdate struct {
 	Ops                 *OpsSystemView
 	Realm               *RealmSystemView
 	Social              *SocialView
+	Ext                 []ExtField // extension block (ext.go)
 }
 
 // EncodeJoin serializes a Join request.
@@ -1599,10 +1611,10 @@ func EncodeJoin(m Join) []byte {
 	buf = append(buf, m.Class)
 	buf = append(buf, m.Gender%2)
 	buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale, ap.CosmeticFlags, ap.WeaponSkin)
-	if token != "" {
+	if token != "" || len(m.Ext) > 0 {
 		buf = appendString(buf, token)
 	}
-	return buf
+	return appendExt(buf, m.Ext)
 }
 
 // DecodeJoin parses a Join request packet.
@@ -1667,7 +1679,13 @@ func DecodeJoin(data []byte) (Join, error) {
 			return Join{}, err
 		}
 	}
-	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize(), AuthToken: token}, nil
+	var ext []ExtField
+	if r.remaining() > 0 {
+		if ext, err = r.readExt(nil); err != nil {
+			return Join{}, err
+		}
+	}
+	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize(), AuthToken: token, Ext: ext}, nil
 }
 
 // EncodeWelcome serializes a Welcome reply.
@@ -1678,7 +1696,7 @@ func EncodeWelcome(m Welcome) []byte {
 	binary.LittleEndian.PutUint32(buf[9:13], uint32(m.PeerID))
 	binary.LittleEndian.PutUint16(buf[13:15], m.TickRate)
 	binary.LittleEndian.PutUint32(buf[15:19], math.Float32bits(m.ArenaRadius))
-	return buf
+	return appendExt(buf, m.Ext)
 }
 
 // DecodeWelcome parses a Welcome packet.
@@ -1693,11 +1711,20 @@ func DecodeWelcome(data []byte) (Welcome, error) {
 	if !isFinite(radius) {
 		return Welcome{}, ErrInvalidFloat
 	}
+	var ext []ExtField
+	if len(data) > 19 {
+		r := reader{b: data[19:]}
+		var err error
+		if ext, err = r.readExt(nil); err != nil {
+			return Welcome{}, err
+		}
+	}
 	return Welcome{
 		RoomID:      binary.LittleEndian.Uint64(data[1:9]),
 		PeerID:      netplay.PeerID(binary.LittleEndian.Uint32(data[9:13])),
 		TickRate:    binary.LittleEndian.Uint16(data[13:15]),
 		ArenaRadius: radius,
+		Ext:         ext,
 	}, nil
 }
 
@@ -2006,10 +2033,11 @@ func EncodeSnapshotAppend(dst []byte, m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint16(buf, we.TimeLeftSec)
 	}
 	// Optional trailer after the always-present world event flag: the boss donut telegraph's inner radius, only when set, so ordinary snapshots keep their size and older decoders stop before it.
-	if m.Boss.TelegraphInnerRadius != 0 {
+	if m.Boss.TelegraphInnerRadius != 0 || len(m.Ext) > 0 {
 		buf = appendF32(buf, m.Boss.TelegraphInnerRadius)
 	}
-	return buf
+	// The extension block (ext.go) is the final trailer; it forces the inner radius above (0 when unset) so its position is unambiguous.
+	return appendExt(buf, m.Ext)
 }
 
 // DecodeSnapshot parses an authoritative Snapshot packet.
@@ -2045,8 +2073,10 @@ func CloneSnapshotInto(dst, src *Snapshot) {
 	prevNPCs := dst.NPCs
 	prevPets := dst.Pets
 	prevWE := dst.WorldEvent
+	prevExt := dst.Ext
 
 	*dst = *src
+	dst.Ext = cloneExtInto(prevExt, src.Ext)
 
 	if len(src.Boss.Buffs) > 0 {
 		if cap(prevBossBuffs) < len(src.Boss.Buffs) {
@@ -2771,15 +2801,31 @@ func decodeSnapshot(data []byte, out *Snapshot, reuse bool) error {
 		out.Boss.TelegraphInnerRadius = inner
 	}
 
+	switch {
+	case r.remaining() > 0:
+		ext, err := r.readExt(out.Ext)
+		if err != nil {
+			return err
+		}
+		out.Ext = ext
+	case reuse:
+		out.Ext = out.Ext[:0]
+	default:
+		out.Ext = nil
+	}
 	return nil
 }
 
 // EncodeCommand serializes a reliable client Command.
 func EncodeCommand(c Command) []byte {
-	if c.Ref == 0 {
+	var ext []ExtField
+	if c.Ext != nil {
+		ext = *c.Ext
+	}
+	if c.Ref == 0 && len(ext) == 0 {
 		return []byte{MsgCommand, c.Kind, c.Arg}
 	}
-	return binary.LittleEndian.AppendUint16([]byte{MsgCommand, c.Kind, c.Arg}, c.Ref)
+	return appendExt(binary.LittleEndian.AppendUint16([]byte{MsgCommand, c.Kind, c.Arg}, c.Ref), ext)
 }
 
 // DecodeCommand parses a client Command packet: the legacy 3-byte layout, or a trailing little-endian Ref after it.
@@ -2796,6 +2842,16 @@ func DecodeCommand(data []byte) (Command, error) {
 		return Command{}, ErrTruncated
 	case len(data) >= 5:
 		cmd.Ref = binary.LittleEndian.Uint16(data[3:5])
+	}
+	if len(data) > 5 {
+		r := reader{b: data[5:]}
+		ext, err := r.readExt(nil)
+		if err != nil {
+			return Command{}, err
+		}
+		if len(ext) > 0 {
+			cmd.Ext = &ext
+		}
 	}
 	return cmd, nil
 }
@@ -2856,7 +2912,7 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 	}
 	buf = binary.LittleEndian.AppendUint16(buf, p.OpenedChestMask)
 	buf = binary.LittleEndian.AppendUint16(buf, p.WaypointMask)
-	buf = binary.LittleEndian.AppendUint16(buf, p.OculiMask)
+	buf = binary.LittleEndian.AppendUint16(buf, p.SkyseedMask)
 	for i := range AbilitySlots {
 		buf = append(buf, p.SkillRanks[i])
 	}
@@ -3452,7 +3508,8 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 			buf = binary.LittleEndian.AppendUint16(buf, rm.CodexKills[i])
 		}
 	}
-	return appendSocialView(buf, p.Social)
+	// The extension block (ext.go) follows the always-present SocialView flag as the final trailer.
+	return appendExt(appendSocialView(buf, p.Social), p.Ext)
 }
 
 // appendSocialView appends the optional SocialView tail section (a 0 flag byte when absent).
@@ -3785,7 +3842,7 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	if out.WaypointMask, err = r.readU16(); err != nil {
 		return ProfileUpdate{}, err
 	}
-	if out.OculiMask, err = r.readU16(); err != nil {
+	if out.SkyseedMask, err = r.readU16(); err != nil {
 		return ProfileUpdate{}, err
 	}
 	for i := range AbilitySlots {
@@ -3934,6 +3991,10 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		if gv.Name, err = r.readString(64); err != nil {
 			return ProfileUpdate{}, err
 		}
+		// The encoder writes a guild block only for a named guild, so a present guild without a name is malformed (found by FuzzDecodeProfile).
+		if gv.Name == "" {
+			return ProfileUpdate{}, ErrBadMessage
+		}
 		if gv.Tag, err = r.readString(16); err != nil {
 			return ProfileUpdate{}, err
 		}
@@ -4045,6 +4106,10 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		if pv.Name, err = r.readString(64); err != nil {
 			return ProfileUpdate{}, err
 		}
+		// The encoder writes a party block only for a named party (found by FuzzDecodeProfile).
+		if pv.Name == "" {
+			return ProfileUpdate{}, ErrBadMessage
+		}
 		if pv.Realm, err = r.readString(32); err != nil {
 			return ProfileUpdate{}, err
 		}
@@ -4114,6 +4179,10 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		}
 		if qv.State, err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
+		}
+		// The encoder omits an idle queue, so a present queue block in the idle state is malformed (found by FuzzDecodeProfile).
+		if qv.State == QueueStateIdle {
+			return ProfileUpdate{}, ErrBadMessage
 		}
 		if qv.Wing, err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
@@ -4478,7 +4547,7 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 				if wv.Pity4, err = r.readU8(); err != nil {
 					return ProfileUpdate{}, err
 				}
-				if wv.Pity5 > 90 || wv.Pity4 > 10 {
+				if wv.Pity5 > MaxWishPity5 || wv.Pity4 > MaxWishPity4 {
 					return ProfileUpdate{}, ErrLimitExceed
 				}
 				wCnt, err := r.readU8()
@@ -4983,6 +5052,13 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			return ProfileUpdate{}, err
 		}
 		out.Social = sv
+	}
+	if r.remaining() > 0 {
+		ext, err := r.readExt(nil)
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		out.Ext = ext
 	}
 	return out, nil
 }

@@ -4,12 +4,50 @@ import (
 	"fmt"
 	"math/bits"
 	"strings"
+	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+// boardLabel names leaderboard i (progression board indices): the four character boards, the guild board and one best-time board per five-player dungeon.
+func (a *clientApp) boardLabel(i int) string {
+	if i >= progression.BoardMythicTime0 {
+		return a.tr("social.board.time", dungeonWingShortName(uint8(i-progression.BoardMythicTime0)))
+	}
+	return a.tr(fmt.Sprintf("social.board.%d", i))
+}
+
+// boardScoreText formats a score of board i: clear times as mm:ss, the rest with the board's unit.
+func (a *clientApp) boardScoreText(i int, score uint32) string {
+	if i >= progression.BoardMythicTime0 {
+		return formatClearTime(uint16(min(score, 65535)))
+	}
+	unit := a.tr(fmt.Sprintf("social.board.unit.%d", i))
+	if unit == "" {
+		return fmt.Sprintf("%d", score)
+	}
+	return fmt.Sprintf("%d %s", score, unit)
+}
+
+// activeGuildName is the player's guild name, or "".
+func (a *clientApp) activeGuildName() string {
+	if g := a.activeGuild(); g != nil {
+		return g.Name
+	}
+	return ""
+}
+
+// pagerOrEmpty returns pager, or an empty view when there is none.
+func pagerOrEmpty(pager core.Node) core.Node {
+	if pager == nil {
+		return core.View{}
+	}
+	return pager
+}
 
 func (a *clientApp) sendRealmCmd(arg uint8) {
 	if a.session != nil {
@@ -25,6 +63,17 @@ func (a *clientApp) liveRealmView() *protocol.RealmSystemView {
 	return prof.Realm
 }
 
+// pvpSeasonLine names the current PvP rating season (data.PvPSeasonID) and how many days are left before its ratings reset.
+func pvpSeasonLine(now time.Time) string {
+	id := data.PvPSeasonID(now)
+	left := data.PvPSeasonEnd(id).Sub(now)
+	days := int(left.Hours() / 24)
+	if left > time.Duration(days)*24*time.Hour {
+		days++
+	}
+	return fmt.Sprintf("S%d 排位赛季 · %d 天后结算并重置积分 · 1v1 与 2v2 共用赛季积分", id, days)
+}
+
 // realmModal renders the unified Endgame & World Systems Hall (F9):
 // PvP Arena/Battleground/Duel/Honor, Faction Reputations, Starlight Homestead,
 // Server Leaderboards, and Monster Bestiary Codex.
@@ -35,7 +84,7 @@ func (a *clientApp) realmModal() core.Node {
 		prof := a.profileSig.Get()
 		rating, wins, losses, bgWins, duelWins := uint16(1200), uint16(0), uint16(0), uint16(0), uint16(0)
 		var streak, rankIdx, honorMask uint8
-		lastSummary := "排队 1v1 竞技场、2v2 战场或与同房间玩家切磋，赢取荣誉点数与军阶！"
+		lastSummary := "排队 1v1 / 2v2 排位竞技场、2v2 战场或在主城外与同房间玩家切磋，赢取荣誉点数与军阶！"
 		honor := 0
 		if prof != nil && prof.Economy != nil {
 			honor = int(prof.Economy.Honor)
@@ -72,14 +121,14 @@ func (a *clientApp) realmModal() core.Node {
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 							Children: []core.Node{
 								core.View{
-									Style: core.Style{Background: core.RGB(0xb91c1c), CornerRadius: 999, Padding: core.Symmetric(2, 10)},
+									Style: core.Style{Background: aeRed700, CornerRadius: 999, Padding: core.Symmetric(2, 10)},
 									Children: []core.Node{
 										core.Text{TestID: "realm-pvp-rank", Content: "军阶 · " + rankName, Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
 								core.Text{
 									TestID:  "realm-pvp-stats",
-									Content: fmt.Sprintf("竞技场 %d 分 (%d胜/%d负 · %d连胜) · 战场 %d 胜 · 切磋 %d 胜 · 荣誉 %d", rating, wins, losses, streak, bgWins, duelWins, honor),
+									Content: fmt.Sprintf("赛季积分 %d (%d胜/%d负 · %d连胜) · 战场 %d 胜 · 切磋 %d 胜 · 荣誉 %d", rating, wins, losses, streak, bgWins, duelWins, honor),
 									Style:   core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
 								},
 							},
@@ -90,7 +139,7 @@ func (a *clientApp) realmModal() core.Node {
 								base.Button{
 									TestID:  "realm-pvp-bg",
 									OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActBattleground) },
-									Style:   core.Style{Background: core.RGB(0x7c3aed), CornerRadius: 999, Padding: core.Symmetric(5, 11)},
+									Style:   core.Style{Background: aeViolet600, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 									Children: []core.Node{
 										core.Text{Content: "2v2 战场排队", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
@@ -132,20 +181,24 @@ func (a *clientApp) realmModal() core.Node {
 			queueStatus = sv.PvPMatch
 		case sv.PvPQueue == 1:
 			queueStatus = fmt.Sprintf("1v1 竞技场匹配中 · 已等待 %d 秒", sv.PvPQueueSec)
-		case sv.PvPQueue == 2:
+		case sv.PvPQueue == protocol.PvPQueueBattleground:
 			queueStatus = fmt.Sprintf("2v2 战场匹配中 · 已等待 %d 秒", sv.PvPQueueSec)
+		case sv.PvPQueue == protocol.PvPQueueArena2v2:
+			queueStatus = fmt.Sprintf("2v2 竞技场按积分匹配中 · 已等待 %d 秒", sv.PvPQueueSec)
 		}
 		if sv.PvPPractice {
 			queueStatus += " · 暂无足够真实玩家，可开始 AI 陪练赛"
 		}
 		arenaRows := []core.Node{
 			core.Text{TestID: "realm-pvp-queue-status", Content: queueStatus, Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightSemibold}},
+			core.Text{TestID: "realm-pvp-season", ContentFunc: func() string { return pvpSeasonLine(a.serverTick()) }, Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}},
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{
-					pvpBtn("realm-arena-queue", "1v1 排位排队", core.RGB(0xdc2626), protocol.RealmActArenaQueue),
-					pvpBtn("realm-arena-practice", "AI 陪练竞技场", core.RGB(0x64748b), protocol.RealmActArenaPractice),
-					pvpBtn("realm-bg-practice", "AI 陪练战场", core.RGB(0x64748b), protocol.RealmActBGPractice),
+					pvpBtn("realm-arena-queue", "1v1 排位排队", aeRed600, protocol.RealmActArenaQueue),
+					pvpBtn("realm-arena2v2-queue", "2v2 排位排队", aeRed700, protocol.RealmActArena2v2Queue),
+					pvpBtn("realm-arena-practice", "AI 陪练竞技场", aeSlate500, protocol.RealmActArenaPractice),
+					pvpBtn("realm-bg-practice", "AI 陪练战场", aeSlate500, protocol.RealmActBGPractice),
 				},
 			},
 		}
@@ -154,8 +207,8 @@ func (a *clientApp) realmModal() core.Node {
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, Background: aeCreamSelBg, CornerRadius: 11, Padding: core.Symmetric(7, 11)},
 				Children: []core.Node{
 					core.Text{Content: sv.DuelFrom + " 向你发起切磋", Style: core.Style{FlexGrow: 1, Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
-					pvpBtn("realm-duel-accept", "接受", core.RGB(0x15803d), protocol.RealmActDuelAccept),
-					pvpBtn("realm-duel-decline", "拒绝", core.RGB(0x64748b), protocol.RealmActDuelDecline),
+					pvpBtn("realm-duel-accept", "接受", aeGreen700, protocol.RealmActDuelAccept),
+					pvpBtn("realm-duel-decline", "拒绝", aeSlate500, protocol.RealmActDuelDecline),
 				},
 			})
 		}
@@ -422,7 +475,7 @@ func (a *clientApp) realmModal() core.Node {
 						base.Button{
 							TestID:  "realm-home-rest",
 							OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActHomeRestBuff) },
-							Style:   core.Style{Background: core.RGB(0x0f766e), CornerRadius: 999, Padding: core.Symmetric(5, 11)},
+							Style:   core.Style{Background: aeTeal700, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 							Children: []core.Node{
 								core.Text{Content: "激活休憩赐福", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 							},
@@ -503,7 +556,7 @@ func (a *clientApp) realmModal() core.Node {
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
 							Children: []core.Node{
-								core.Text{Content: fmt.Sprintf("%s · +%d 繁荣", fd.YieldLabel, fd.Prosperity), Style: core.Style{Color: core.RGB(0x0f766e), FontSize: 10, FontWeight: core.FontWeightBold}},
+								core.Text{Content: fmt.Sprintf("%s · +%d 繁荣", fd.YieldLabel, fd.Prosperity), Style: core.Style{Color: aeTeal700, FontSize: 10, FontWeight: core.FontWeightBold}},
 								base.Button{
 									TestID:  fmt.Sprintf("realm-home-build-%d", idx),
 									OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActHomeBuildBase + uint8(idx)) },
@@ -530,10 +583,8 @@ func (a *clientApp) realmModal() core.Node {
 	buildLeaderboardsTab := func() core.Node {
 		rm := a.liveRealmView()
 		prof := a.profileSig.Get()
-		boardIdx := a.realmLBTab.Get()
-		boardNames := [protocol.LeaderboardCount]string{"等级榜", "竞技场积分榜", "成就点数榜", "大秘境榜"}
-		unitNames := [protocol.LeaderboardCount]string{"级", "积分", "成就点", "层"}
-		boardIdx %= protocol.LeaderboardCount
+		boardIdx := a.realmLBTab.Get() % progression.AllBoardCount
+		boardName := func(i int) string { return a.boardLabel(i) }
 
 		claimed := false
 		if rm != nil {
@@ -549,19 +600,53 @@ func (a *clientApp) realmModal() core.Node {
 		}
 		var entries []lbEntry
 		selfRank := uint16(0)
-		if prof != nil && prof.Social != nil {
+		selfScore := uint32(0)
+		var pager core.Node
+		bp, hasPage := a.extBoardPage()
+		if hasPage && int(bp.Board) == boardIdx {
+			// The server's paged top-100 board: tied scores share a rank, and the player's own rank comes along on every page.
+			selfRank, selfScore = bp.OwnRank, bp.OwnScore
+			self := a.activeHeroName()
+			if boardIdx == progression.BoardGuildLevel {
+				self = a.activeGuildName()
+			}
+			for _, r := range bp.Rows {
+				sub := zhClassShort(r.Class)
+				if boardIdx == progression.BoardGuildLevel {
+					sub = a.tr("social.board.members", r.Class)
+				}
+				entries = append(entries, lbEntry{Rank: int(r.Rank), Name: r.Name, Guild: sub, Score: r.Score, IsSelf: self != "" && strings.EqualFold(r.Name, self)})
+			}
+			page, pages := int(bp.Page), pageCount(min(int(bp.Total), protocol.MaxBoardRows), protocol.MaxBoardPageRows)
+			var prev, next func()
+			if page > 0 {
+				prev = func() {
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpBoardPage, A: uint32(boardIdx), B: uint32(page - 1)})
+				}
+			}
+			if page+1 < pages {
+				next = func() {
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpBoardPage, A: uint32(boardIdx), B: uint32(page + 1)})
+				}
+			}
+			pager = socialPager("realm-lb-page", a.tr("social.board.pages", page+1, pages, protocol.MaxBoardRows, bp.AgeSec), prev, next)
+		} else if prof != nil && prof.Social != nil && boardIdx < protocol.LeaderboardCount {
+			// An older server only sends the fixed top rows of the four character boards.
 			selfRank = prof.Social.BoardRanks[boardIdx]
 			for i, r := range prof.Social.Leaderboards[boardIdx] {
 				entries = append(entries, lbEntry{Rank: i + 1, Name: r.Name, Guild: zhClassShort(r.Class), Score: r.Score, IsSelf: strings.EqualFold(r.Name, a.activeHeroName())})
+				if entries[i].IsSelf {
+					selfScore = r.Score
+				}
 			}
 		}
-		selfLine := fmt.Sprintf("【%s】尚未上榜（排行榜每分钟根据全服角色存档刷新）", boardNames[boardIdx])
+		selfLine := fmt.Sprintf("【%s】%s", boardName(boardIdx), a.tr("social.board.none"))
 		if selfRank > 0 {
-			selfLine = fmt.Sprintf("当前【%s】全服排名：第 %d 名 · Top1 周奖 360 结晶 / Top3 240 结晶 / 上榜 160 结晶", boardNames[boardIdx], selfRank)
+			selfLine = fmt.Sprintf("【%s】%s", boardName(boardIdx), a.tr("social.board.own", selfRank, a.boardScoreText(boardIdx, selfScore)))
 		}
 
-		boardPills := make([]core.Node, 4)
-		for i := range 4 {
+		boardPills := make([]core.Node, progression.AllBoardCount)
+		for i := range progression.AllBoardCount {
 			idx := i
 			active := boardIdx == idx
 			bg := aeCreamAlt
@@ -571,11 +656,14 @@ func (a *clientApp) realmModal() core.Node {
 				col = aeNavyIvory
 			}
 			boardPills[i] = base.Button{
-				TestID:  fmt.Sprintf("realm-lb-%d", idx),
-				OnPress: func(core.PressEvent) { a.realmLBTab.Set(idx) },
-				Style:   core.Style{Background: bg, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+				TestID: fmt.Sprintf("realm-lb-%d", idx),
+				OnPress: func(core.PressEvent) {
+					a.realmLBTab.Set(idx)
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpBoardPage, A: uint32(idx)})
+				},
+				Style: core.Style{Background: bg, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 				Children: []core.Node{
-					core.Text{Content: boardNames[idx], Style: core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}},
+					core.Text{Content: boardName(idx), Style: core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}},
 				},
 			}
 		}
@@ -602,7 +690,7 @@ func (a *clientApp) realmModal() core.Node {
 				Gap:            8,
 			},
 			Children: []core.Node{
-				core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: boardPills},
+				core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, FlexShrink: core.Shrink(1)}, Children: boardPills},
 				base.Button{
 					TestID:  "realm-lb-claim",
 					OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActLeaderboardClaim) },
@@ -623,20 +711,20 @@ func (a *clientApp) realmModal() core.Node {
 			rankCol := aeNavy
 			switch e.Rank {
 			case 1:
-				rankBg = core.RGB(0xd97706)
+				rankBg = aeAmber600
 				rankCol = aeIvory
 			case 2:
-				rankBg = core.RGB(0x64748b)
+				rankBg = aeSlate500
 				rankCol = aeIvory
 			case 3:
-				rankBg = core.RGB(0xb45309)
+				rankBg = aeAmber700
 				rankCol = aeIvory
 			}
 			cardBg := aeCreamCard
 			cardBdr := aeCreamBorder
 			cardBW := core.Points(1)
 			if e.IsSelf {
-				cardBg = core.RGB(0xfef9e7)
+				cardBg = aeIvoryCream
 				cardBdr = aeGold
 				cardBW = 1.6
 			}
@@ -672,7 +760,7 @@ func (a *clientApp) realmModal() core.Node {
 						},
 					},
 					core.Text{
-						Content: fmt.Sprintf("%d %s", e.Score, unitNames[boardIdx]),
+						Content: a.boardScoreText(boardIdx, e.Score),
 						Style:   core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
 					},
 				},
@@ -693,7 +781,7 @@ func (a *clientApp) realmModal() core.Node {
 								Style:   core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
 							},
 						},
-						rowNodes...,
+						append(rowNodes, pagerOrEmpty(pager))...,
 					),
 				},
 			},
@@ -742,11 +830,11 @@ func (a *clientApp) realmModal() core.Node {
 				bit := uint16(1 << uint(idx))
 				unlocked := unlockMask&bit != 0
 				claimed := claimMask&bit != 0
-				catCol := core.RGB(0x0f766e)
+				catCol := aeTeal700
 				if ce.Category == "秘境首领" || ce.Category == "世界首领" {
-					catCol = core.RGB(0xb91c1c)
+					catCol = aeRed700
 				} else if ce.Category == "野外精英" {
-					catCol = core.RGB(0xd97706)
+					catCol = aeAmber600
 				}
 				btnBg := aeGold
 				btnCol := aeGoldBtnText
@@ -790,7 +878,7 @@ func (a *clientApp) realmModal() core.Node {
 								core.Text{Content: fmt.Sprintf("击杀 %d", kills[idx]), Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5}},
 							},
 						},
-						core.Text{Content: fmt.Sprintf("%s · 元素：%s · 弱点：%s", ce.Zone, ce.Element, ce.Weakness), Style: core.Style{Color: core.RGB(0x0284c7), FontSize: 10}},
+						core.Text{Content: fmt.Sprintf("%s · 元素：%s · 弱点：%s", ce.Zone, ce.Element, ce.Weakness), Style: core.Style{Color: aeSky600, FontSize: 10}},
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
 							Children: []core.Node{
@@ -840,14 +928,14 @@ func (a *clientApp) realmModal() core.Node {
 		func() string {
 			rm := a.liveRealmView()
 			if rm == nil {
-				return "PvP 竞技 · 阵营声望 · 星穹庄园 · 全服排行 · 博物图鉴 · 按 F9 开关"
+				return "PvP 竞技 · 阵营声望 · 星穹庄园 · 全服排行 · 博物图鉴 · 按 " + a.inputHint("realm") + " 开关"
 			}
 			rk := progression.PvPRankNames[min(int(rm.PvPRank), len(progression.PvPRankNames)-1)]
 			lvRank := "未上榜"
 			if rm.SelfRanks[0] > 0 {
 				lvRank = fmt.Sprintf("#%d", rm.SelfRanks[0])
 			}
-			return fmt.Sprintf("PvP %s (%d分) · 庄园 Lv.%d (繁荣 %d) · 等级榜 %s · 图鉴 %d/8 · 按 F9 开关", rk, rm.ArenaRating, max(uint8(1), rm.HomeLevel), rm.HomeProsperity, lvRank, bits.OnesCount16(rm.CodexUnlockedMask&0xff))
+			return fmt.Sprintf("PvP %s (%d分) · 庄园 Lv.%d (繁荣 %d) · 等级榜 %s · 图鉴 %d/8 · 按 %s 开关", rk, rm.ArenaRating, max(uint8(1), rm.HomeLevel), rm.HomeProsperity, lvRank, bits.OnesCount16(rm.CodexUnlockedMask&0xff), a.inputHint("realm"))
 		},
 		[]creamTabSpec{
 			{testID: "realm-tab-0", label: "PvP 竞技", active: func() bool { return a.realmTab.Get() == 0 }, onTap: func() { a.realmTab.Set(0) }},

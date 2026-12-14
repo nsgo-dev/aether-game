@@ -19,6 +19,45 @@ func (a *clientApp) activeAchView() *protocol.AchievementSystemView {
 	return prof.Achievements
 }
 
+// achStatus is the replicated state of the whole achievement catalog: the fixed AchievementSystemView covers the first protocol.MaxAchievements entries and the ExtTagAchievements profile field carries the full masks plus the progress of the rest.
+type achStatus struct {
+	completed, claimed uint64
+	progress           [progression.AchievementCount]uint32
+}
+
+func (s achStatus) done(idx uint8) bool      { return s.completed&(1<<idx) != 0 }
+func (s achStatus) claimedAt(idx uint8) bool { return s.claimed&(1<<idx) != 0 }
+func (s achStatus) ready() int               { return bits.OnesCount64(s.completed &^ s.claimed) }
+
+// achStatusOf merges prof's fixed achievement view with its ExtTagAchievements field; a server that does not send the field yields the fixed entries only.
+func achStatusOf(prof *protocol.ProfileUpdate) achStatus {
+	var s achStatus
+	if prof == nil || prof.Achievements == nil {
+		return s
+	}
+	ac := prof.Achievements
+	s.completed, s.claimed = uint64(ac.CompletedMask), uint64(ac.ClaimedMask)
+	copy(s.progress[:], ac.Progress[:])
+	raw, ok := protocol.ExtGet(prof.Ext, protocol.ExtTagAchievements)
+	if !ok {
+		return s
+	}
+	ext, err := protocol.DecodeAchievementExt(raw)
+	if err != nil {
+		return s
+	}
+	const all = uint64(1)<<progression.AchievementCount - 1
+	s.completed, s.claimed = ext.Completed&all, ext.Claimed&all
+	for idx, v := range ext.Progress {
+		if int(idx) >= protocol.MaxAchievements && int(idx) < progression.AchievementCount {
+			s.progress[idx] = v
+		}
+	}
+	return s
+}
+
+func (a *clientApp) achStatus() achStatus { return achStatusOf(a.profileSig.Get()) }
+
 func (a *clientApp) activeTitleDef() (progression.TitleDef, bool) {
 	ac := a.activeAchView()
 	if ac == nil || ac.ActiveTitle == 0 {
@@ -32,8 +71,7 @@ func (a *clientApp) unclaimedAchievementCount() int {
 	if ac == nil {
 		return 0
 	}
-	ready := ac.CompletedMask &^ ac.ClaimedMask
-	cnt := bits.OnesCount32(ready)
+	cnt := a.achStatus().ready()
 	for b := range 4 {
 		if ac.BiomePct[b] >= 50 && ac.ExploreClaimedMask&(1<<uint(b)) == 0 {
 			cnt++
@@ -75,22 +113,28 @@ func formatBigNum(v uint64) string {
 func achCategoryColor(cat string) (bg, fg core.Color) {
 	switch cat {
 	case progression.AchCatCombat:
-		return core.RGB(0xfee2e2), core.RGB(0x991b1b)
+		return aeRed100, aeRed800
 	case progression.AchCatExplore:
-		return core.RGB(0xe0f2fe), core.RGB(0x075985)
+		return aeSky100, aeSky800
 	case progression.AchCatProfession:
-		return core.RGB(0xfef3c7), core.RGB(0x92400e)
+		return aeAmber100, aeAmber800
 	case progression.AchCatCompanion:
-		return core.RGB(0xd1fae5), core.RGB(0x065f46)
+		return aeEmerald100, aeEmerald800
 	case progression.AchCatCollection:
-		return core.RGB(0xf3e8ff), core.RGB(0x6b21a8)
+		return aePurple100, aePurple800
+	case progression.AchCatDungeon:
+		return aeViolet100, aeViolet800
+	case progression.AchCatPvP:
+		return aeRose100, aeRose800
+	case progression.AchCatSocial:
+		return aePink100, aePink800
 	default:
 		return aeCreamPillBg, aeNavy
 	}
 }
 
 func (a *clientApp) achievementModal() core.Node {
-	achCategories := []string{"全部", progression.AchCatGrowth, progression.AchCatCombat, progression.AchCatExplore, progression.AchCatProfession, progression.AchCatCompanion, progression.AchCatCollection}
+	achCategories := []string{"全部", progression.AchCatGrowth, progression.AchCatCombat, progression.AchCatExplore, progression.AchCatDungeon, progression.AchCatPvP, progression.AchCatProfession, progression.AchCatSocial, progression.AchCatCompanion, progression.AchCatCollection}
 
 	// ── Tab 0: Achievements Overview & Rewards ─────────────────────────────────
 	summaryBanner := core.View{
@@ -133,11 +177,11 @@ func (a *clientApp) achievementModal() core.Node {
 								ContentFunc: func() string {
 									ac := a.activeAchView()
 									if ac == nil {
-										return "成就点数 0 · 已达成 0/24"
+										return fmt.Sprintf("成就点数 0 · 已达成 0/%d", progression.AchievementCount)
 									}
-									done := bits.OnesCount32(ac.CompletedMask)
+									done := bits.OnesCount64(a.achStatus().completed)
 									_, next := progression.AchievementRank(int(ac.TotalPoints))
-									return fmt.Sprintf("成就点数 %d / %d · 已达成 %d/%d", ac.TotalPoints, next, done, protocol.MaxAchievements)
+									return fmt.Sprintf("成就点数 %d / %d · 已达成 %d/%d", ac.TotalPoints, next, done, progression.AchievementCount)
 								},
 								Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
 							},
@@ -166,11 +210,7 @@ func (a *clientApp) achievementModal() core.Node {
 				TestID:  "ach-claim-all",
 				OnPress: func(core.PressEvent) { a.sendAchCmd(protocol.AchActClaimAll) },
 				StyleFunc: func() core.Style {
-					ac := a.activeAchView()
-					ready := 0
-					if ac != nil {
-						ready = bits.OnesCount32(ac.CompletedMask &^ ac.ClaimedMask)
-					}
+					ready := a.achStatus().ready()
 					bg := aeCreamPillBg
 					if ready > 0 {
 						bg = aeGold
@@ -186,20 +226,15 @@ func (a *clientApp) achievementModal() core.Node {
 				Children: []core.Node{
 					core.Text{
 						ContentFunc: func() string {
-							ac := a.activeAchView()
-							ready := 0
-							if ac != nil {
-								ready = bits.OnesCount32(ac.CompletedMask &^ ac.ClaimedMask)
-							}
+							ready := a.achStatus().ready()
 							if ready > 0 {
 								return fmt.Sprintf("一键领取 (%d)", ready)
 							}
 							return "全部已领"
 						},
 						StyleFunc: func() core.Style {
-							ac := a.activeAchView()
 							col := aeTextSubOnCr
-							if ac != nil && (ac.CompletedMask&^ac.ClaimedMask) != 0 {
+							if a.achStatus().ready() > 0 {
 								col = aeGoldBtnText
 							}
 							return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
@@ -252,12 +287,7 @@ func (a *clientApp) achievementModal() core.Node {
 	for i := range progression.AchievementCatalog {
 		def := progression.AchievementCatalog[i]
 		catBg, catFg := achCategoryColor(def.Category)
-		rewardStr := fmt.Sprintf("+%dG · +%d星辉", def.RewardGold, def.RewardShards)
-		if def.UnlockTitleID > 0 {
-			if td, ok := progression.TitleByID(def.UnlockTitleID); ok {
-				rewardStr += fmt.Sprintf(" · 称号「%s」", td.Name)
-			}
-		}
+		rewardStr := progression.AchievementRewardText(def)
 		achCards = append(achCards, core.Show{
 			When: func() bool {
 				fi := a.achCatFilter.Get()
@@ -270,18 +300,17 @@ func (a *clientApp) achievementModal() core.Node {
 				return core.View{
 					TestID: fmt.Sprintf("ach-card-%d", def.Idx),
 					StyleFunc: func() core.Style {
-						ac := a.activeAchView()
-						done := ac != nil && ac.CompletedMask&(1<<def.Idx) != 0
-						claimed := ac != nil && ac.ClaimedMask&(1<<def.Idx) != 0
+						st := a.achStatus()
+						done, claimed := st.done(def.Idx), st.claimedAt(def.Idx)
 						bdr := aeCreamBorder
 						bg := aeCreamCard
 						bw := core.Points(1)
 						if done && !claimed {
 							bdr = aeGoldBorder
-							bg = core.RGB(0xfef9e7)
+							bg = aeIvoryCream
 							bw = 1.6
 						} else if claimed {
-							bdr = core.RGB(0x86efac)
+							bdr = aeGreen300
 						}
 						return core.Style{
 							Width:        core.Pt(384),
@@ -324,18 +353,14 @@ func (a *clientApp) achievementModal() core.Node {
 									Children: []core.Node{
 										core.View{
 											StyleFunc: func() core.Style {
-												ac := a.activeAchView()
-												var cur uint32
-												if ac != nil {
-													cur = ac.Progress[def.Idx]
-												}
+												cur := a.achStatus().progress[def.Idx]
 												pct := float32(0)
 												if def.Target > 0 {
 													pct = min(float32(100), float32(cur)/float32(def.Target)*100)
 												}
-												col := core.RGB(0x3b82f6)
+												col := aeBlue500
 												if cur >= def.Target {
-													col = core.RGB(0x16a34a)
+													col = aeGreen600
 												}
 												return core.Style{Width: core.Pct(pct), Height: core.Pt(6), Background: col}
 											},
@@ -343,12 +368,9 @@ func (a *clientApp) achievementModal() core.Node {
 									},
 								},
 								core.Text{
+									TestID: fmt.Sprintf("ach-progress-%d", def.Idx),
 									ContentFunc: func() string {
-										ac := a.activeAchView()
-										var cur uint32
-										if ac != nil {
-											cur = ac.Progress[def.Idx]
-										}
+										cur := a.achStatus().progress[def.Idx]
 										if cur > def.Target {
 											cur = def.Target
 										}
@@ -369,23 +391,21 @@ func (a *clientApp) achievementModal() core.Node {
 									TestID:  fmt.Sprintf("ach-claim-%d", def.Idx),
 									OnPress: func(core.PressEvent) { a.sendAchCmd(protocol.AchActClaimBase + def.Idx) },
 									StyleFunc: func() core.Style {
-										ac := a.activeAchView()
-										done := ac != nil && ac.CompletedMask&(1<<def.Idx) != 0
-										claimed := ac != nil && ac.ClaimedMask&(1<<def.Idx) != 0
+										st := a.achStatus()
+										done, claimed := st.done(def.Idx), st.claimedAt(def.Idx)
 										bg := aeCreamAlt
 										if done && !claimed {
 											bg = aeGold
 										} else if claimed {
-											bg = core.RGB(0xdcfce7)
+											bg = aeGreen100
 										}
 										return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(3, 10)}
 									},
 									Children: []core.Node{
 										core.Text{
 											ContentFunc: func() string {
-												ac := a.activeAchView()
-												done := ac != nil && ac.CompletedMask&(1<<def.Idx) != 0
-												claimed := ac != nil && ac.ClaimedMask&(1<<def.Idx) != 0
+												st := a.achStatus()
+												done, claimed := st.done(def.Idx), st.claimedAt(def.Idx)
 												if claimed {
 													return "已领取"
 												}
@@ -395,12 +415,11 @@ func (a *clientApp) achievementModal() core.Node {
 												return "进行中"
 											},
 											StyleFunc: func() core.Style {
-												ac := a.activeAchView()
-												done := ac != nil && ac.CompletedMask&(1<<def.Idx) != 0
-												claimed := ac != nil && ac.ClaimedMask&(1<<def.Idx) != 0
+												st := a.achStatus()
+												done, claimed := st.done(def.Idx), st.claimedAt(def.Idx)
 												col := aeTextSubOnCr
 												if claimed {
-													col = core.RGB(0x166534)
+													col = aeGreen800
 												} else if done {
 													col = aeGoldBtnText
 												}
@@ -483,7 +502,7 @@ func (a *clientApp) achievementModal() core.Node {
 							}
 							return fmt.Sprintf("佩戴称号将生效被动属性并展示于头像框与头顶名牌 · 已解锁 %d/%d", unlocked, len(progression.TitleCatalog))
 						},
-						Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 10.5},
+						Style: core.Style{Color: aeSlate300, FontSize: 10.5},
 					},
 				},
 			},
@@ -491,9 +510,9 @@ func (a *clientApp) achievementModal() core.Node {
 				TestID:  "ach-title-unequip",
 				OnPress: func(core.PressEvent) { a.sendAchCmd(protocol.AchActEquipTitleBase) },
 				Style: core.Style{
-					Background:   core.RGBA(0xffffff, 0.12),
+					Background:   aeWhite.Faded(0.12),
 					BorderWidth:  1,
-					BorderColor:  core.RGBA(0xffffff, 0.25),
+					BorderColor:  aeWhite.Faded(0.25),
 					CornerRadius: 999,
 					Padding:      core.Symmetric(5, 12),
 				},
@@ -517,7 +536,7 @@ func (a *clientApp) achievementModal() core.Node {
 				bdr := aeCreamBorder
 				bw := core.Points(1)
 				if active {
-					bg = core.RGB(0xfef9e7)
+					bg = aeIvoryCream
 					bdr = aeGoldBorder
 					bw = 1.6
 				} else if unlocked {
@@ -547,7 +566,7 @@ func (a *clientApp) achievementModal() core.Node {
 								core.View{
 									Style: core.Style{Background: core.RGB(td.ColorRGB), CornerRadius: 6, Padding: core.Symmetric(2, 7)},
 									Children: []core.Node{
-										core.Text{Content: fmt.Sprintf("「%s」", td.Name), Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11, FontWeight: core.FontWeightBold}},
+										core.Text{Content: fmt.Sprintf("「%s」", td.Name), Style: core.Style{Color: aeWhite, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
 								core.Text{Content: td.SourceLabel, Style: core.Style{Color: aeTextSubOnCr, FontSize: 10}},
@@ -565,7 +584,7 @@ func (a *clientApp) achievementModal() core.Node {
 						unlocked := ac != nil && ac.UnlockedTitleMask&(1<<(td.ID-1)) != 0
 						bg := aeCreamAlt
 						if active {
-							bg = core.RGB(0x16a34a)
+							bg = aeGreen600
 						} else if unlocked {
 							bg = aeNavy
 						}
@@ -587,7 +606,7 @@ func (a *clientApp) achievementModal() core.Node {
 								ac := a.activeAchView()
 								col := aeTextSubOnCr
 								if ac != nil && (ac.ActiveTitle == td.ID || ac.UnlockedTitleMask&(1<<(td.ID-1)) != 0) {
-									col = core.RGB(0xffffff)
+									col = aeWhite
 								}
 								return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 							},
@@ -651,9 +670,9 @@ func (a *clientApp) achievementModal() core.Node {
 					visited := bits.OnesCount8(ac.VisitedBiomeMask & 0x0f)
 					wps := bits.OnesCount16(prof.WaypointMask)
 					chests := bits.OnesCount16(prof.OpenedChestMask)
-					oculi := bits.OnesCount16(prof.OculiMask)
-					return fmt.Sprintf("大陆总探索度 %d%% · 生态区 %d/4 · 锚点 %d/%d · 宝箱 %d/%d · 风神瞳 %d/%d",
-						sumPct/4, visited, wps, len(world.Waypoints), chests, len(world.Chests), oculi, len(world.Oculi))
+					skyseeds := bits.OnesCount16(prof.SkyseedMask)
+					return fmt.Sprintf("大陆总探索度 %d%% · 生态区 %d/4 · 锚点 %d/%d · 宝箱 %d/%d · 灵种 %d/%d",
+						sumPct/4, visited, wps, len(world.Waypoints), chests, len(world.Chests), skyseeds, len(world.Skyseeds))
 				},
 				Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
 			},
@@ -665,17 +684,17 @@ func (a *clientApp) achievementModal() core.Node {
 				},
 				Style: core.Style{Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 				Children: []core.Node{
-					core.Text{Content: "打开大地图 (M)", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+					core.Text{ContentFunc: func() string { return "打开大地图 (" + a.inputHint("minimap") + ")" }, Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 				},
 			},
 		},
 	}
 
 	biomeColors := [4]core.Color{
-		core.RGB(0x16a34a), // 风起草原
-		core.RGB(0x0284c7), // 龙脊雪原
-		core.RGB(0xd97706), // 琥珀峡谷
-		core.RGB(0x0d9488), // 翡翠湖泽
+		aeGreen600, // 风起草原
+		aeSky600,   // 龙脊雪原
+		aeAmber600, // 琥珀峡谷
+		aeTeal600,  // 翡翠湖泽
 	}
 	biomeCards := make([]core.Node, 4)
 	for b := range 4 {
@@ -692,7 +711,7 @@ func (a *clientApp) achievementModal() core.Node {
 			if prof.Professions != nil {
 				gMask = prof.Professions.GatheredMask
 			}
-			return progression.BiomeExplorationSummary(bIdx, ac.VisitedBiomeMask, prof.WaypointMask, prof.OpenedChestMask, prof.OculiMask, gMask)
+			return progression.BiomeExplorationSummary(bIdx, ac.VisitedBiomeMask, prof.WaypointMask, prof.OpenedChestMask, prof.SkyseedMask, gMask)
 		}
 		milestoneBtn := func(tier uint8, reqPct uint8, label string, testID string) core.Node {
 			bit := uint8(1 << uint(bIdx))
@@ -712,7 +731,7 @@ func (a *clientApp) achievementModal() core.Node {
 					if ready {
 						bg = aeGold
 					} else if claimed {
-						bg = core.RGB(0xdcfce7)
+						bg = aeGreen100
 					}
 					return core.Style{FlexGrow: 1, Background: bg, CornerRadius: 8, Padding: core.Symmetric(5, 8), AlignItems: core.AlignCenter}
 				},
@@ -734,7 +753,7 @@ func (a *clientApp) achievementModal() core.Node {
 							ready := ac != nil && ac.BiomePct[bIdx] >= reqPct && !claimed
 							col := aeTextSubOnCr
 							if claimed {
-								col = core.RGB(0x166534)
+								col = aeGreen800
 							} else if ready {
 								col = aeGoldBtnText
 							}
@@ -775,7 +794,7 @@ func (a *clientApp) achievementModal() core.Node {
 									StyleFunc: func() core.Style {
 										bg := aeCreamAlt
 										if getBD().Visited {
-											bg = core.RGB(0xdcfce7)
+											bg = aeGreen100
 										}
 										return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
 									},
@@ -790,7 +809,7 @@ func (a *clientApp) achievementModal() core.Node {
 											StyleFunc: func() core.Style {
 												col := aeTextSubOnCr
 												if getBD().Visited {
-													col = core.RGB(0x166534)
+													col = aeGreen800
 												}
 												return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
 											},
@@ -827,9 +846,9 @@ func (a *clientApp) achievementModal() core.Node {
 				core.Text{
 					ContentFunc: func() string {
 						bd := getBD()
-						base := fmt.Sprintf("锚点 %d/%d  ·  宝箱 %d/%d  ·  风神瞳 %d/%d",
+						base := fmt.Sprintf("锚点 %d/%d  ·  宝箱 %d/%d  ·  灵种 %d/%d",
 							bd.WaypointsDone, bd.WaypointsTot, bd.ChestsDone, bd.ChestsTot,
-							bd.OculiDone, bd.OculiTot)
+							bd.SkyseedsDone, bd.SkyseedsTot)
 						if bd.GatherTot > 0 {
 							base += fmt.Sprintf("  ·  采集点 %d/%d", bd.GatherDone, bd.GatherTot)
 						}
@@ -900,23 +919,23 @@ func (a *clientApp) achievementModal() core.Node {
 		return protocol.CareerStatsView{}
 	}
 
-	combatCard := statCard("ach-stats-combat", "战斗生涯", core.RGB(0xb91c1c),
+	combatCard := statCard("ach-stats-combat", "战斗生涯", aeRed700,
 		statRow("累计击杀敌人", func() string { return fmt.Sprintf("%d", getStats().TotalKills) }, aeNavy),
-		statRow("副本首领击杀", func() string { return fmt.Sprintf("%d", getStats().BossKills) }, core.RGB(0x7c3aed)),
-		statRow("世界精英 / 首领击杀", func() string { return fmt.Sprintf("%d", getStats().WorldBossKills) }, core.RGB(0xd97706)),
-		statRow("累计造成伤害", func() string { return formatBigNum(getStats().TotalDamageDealt) }, core.RGB(0xc2410c)),
-		statRow("累计有效治疗", func() string { return formatBigNum(getStats().TotalHealingDone) }, core.RGB(0x15803d)),
-		statRow("累计暴击 / 元素反应", func() string { st := getStats(); return fmt.Sprintf("%d / %d", st.TotalCrits, st.TotalReactions) }, core.RGB(0x2563eb)),
+		statRow("副本首领击杀", func() string { return fmt.Sprintf("%d", getStats().BossKills) }, aeViolet600),
+		statRow("世界精英 / 首领击杀", func() string { return fmt.Sprintf("%d", getStats().WorldBossKills) }, aeAmber600),
+		statRow("累计造成伤害", func() string { return formatBigNum(getStats().TotalDamageDealt) }, aeOrange700),
+		statRow("累计有效治疗", func() string { return formatBigNum(getStats().TotalHealingDone) }, aeGreen700),
+		statRow("累计暴击 / 元素反应", func() string { st := getStats(); return fmt.Sprintf("%d / %d", st.TotalCrits, st.TotalReactions) }, aeBlue600),
 	)
-	exploreCard := statCard("ach-stats-explore", "探索与旅程", core.RGB(0x0284c7),
+	exploreCard := statCard("ach-stats-explore", "探索与旅程", aeSky600,
 		statRow("累计行进距离", func() string { return fmt.Sprintf("%d 米", getStats().DistanceMeters) }, aeNavy),
-		statRow("风之翼累计滑翔", func() string { return formatDurationZh(getStats().GlideSeconds) }, core.RGB(0x0284c7)),
+		statRow("滑翔翼累计滑翔", func() string { return formatDurationZh(getStats().GlideSeconds) }, aeSky600),
 		statRow("已踏足大陆生态区", func() string {
 			if ac := a.activeAchView(); ac != nil {
 				return fmt.Sprintf("%d / 4", bits.OnesCount8(ac.VisitedBiomeMask&0x0f))
 			}
 			return "1 / 4"
-		}, core.RGB(0x15803d)),
+		}, aeGreen700),
 		statRow("传送锚点激活", func() string {
 			if prof := a.profileSig.Get(); prof != nil {
 				return fmt.Sprintf("%d / %d", bits.OnesCount16(prof.WaypointMask), len(world.Waypoints))
@@ -928,15 +947,15 @@ func (a *clientApp) achievementModal() core.Node {
 				return fmt.Sprintf("%d / %d", bits.OnesCount16(prof.OpenedChestMask), len(world.Chests))
 			}
 			return "0 / 16"
-		}, core.RGB(0xb45309)),
-		statRow("散失风神瞳收集", func() string {
+		}, aeAmber700),
+		statRow("散失灵种收集", func() string {
 			if prof := a.profileSig.Get(); prof != nil {
-				return fmt.Sprintf("%d / %d", bits.OnesCount16(prof.OculiMask), len(world.Oculi))
+				return fmt.Sprintf("%d / %d", bits.OnesCount16(prof.SkyseedMask), len(world.Skyseeds))
 			}
 			return "0 / 12"
-		}, core.RGB(0x0d9488)),
+		}, aeTeal600),
 	)
-	lifeCard := statCard("ach-stats-life", "专业与伙伴", core.RGB(0x047857),
+	lifeCard := statCard("ach-stats-life", "专业与伙伴", aeEmerald700,
 		statRow("野外资源累计采集", func() string {
 			if prof := a.profileSig.Get(); prof != nil && prof.Professions != nil {
 				return fmt.Sprintf("%d 次", prof.Professions.TotalGathered)
@@ -948,19 +967,19 @@ func (a *clientApp) achievementModal() core.Node {
 				return fmt.Sprintf("%d 件", prof.Professions.TotalCrafted)
 			}
 			return "0 件"
-		}, core.RGB(0xd97706)),
+		}, aeAmber600),
 		statRow("战斗宠物收集", func() string {
 			if pv := a.activePetView(); pv != nil {
 				return fmt.Sprintf("%d / 6", bits.OnesCount16(pv.UnlockedBattleMask&0x3f))
 			}
 			return "1 / 6"
-		}, core.RGB(0x7c3aed)),
+		}, aeViolet600),
 		statRow("猎人战兽驯服", func() string {
 			if pv := a.activePetView(); pv != nil {
 				return fmt.Sprintf("%d / 4", bits.OnesCount8(pv.TamedBeastMask&0x0f))
 			}
 			return "1 / 4"
-		}, core.RGB(0x059669)),
+		}, aeEmerald600),
 		statRow("宠物对战总胜场", func() string {
 			if pv := a.activePetView(); pv != nil {
 				return fmt.Sprintf("%d 胜", pv.DuelWins)
@@ -972,11 +991,11 @@ func (a *clientApp) achievementModal() core.Node {
 				return fmt.Sprintf("%d / %d", bits.OnesCount16(prof.UnlockedMounts), len(progression.MountCatalog))
 			}
 			return "1 / 5"
-		}, core.RGB(0x0284c7)),
+		}, aeSky600),
 	)
-	wealthCard := statCard("ach-stats-wealth", "财富与荣耀", core.RGB(0xb45309),
+	wealthCard := statCard("ach-stats-wealth", "财富与荣耀", aeAmber700,
 		statRow("累计获得金币", func() string { return fmt.Sprintf("%s G", formatBigNum(getStats().TotalGoldEarned)) }, aeGoldDarkText),
-		statRow("星辉祈愿次数", func() string { return fmt.Sprintf("%d 次", getStats().TotalWishes) }, core.RGB(0x7c3aed)),
+		statRow("星辉祈愿次数", func() string { return fmt.Sprintf("%d 次", getStats().TotalWishes) }, aeViolet600),
 		statRow("公会捐献 / 邮件领奖", func() string { st := getStats(); return fmt.Sprintf("%d / %d", st.GuildDonates, st.MailsClaimed) }, aeNavy),
 		statRow("已完成任务数", func() string {
 			prof := a.profileSig.Get()
@@ -989,7 +1008,7 @@ func (a *clientApp) achievementModal() core.Node {
 				}
 			}
 			return fmt.Sprintf("%d 项", done)
-		}, core.RGB(0x15803d)),
+		}, aeGreen700),
 		statRow("总成就点数", func() string {
 			if ac := a.activeAchView(); ac != nil {
 				return fmt.Sprintf("%d 点", ac.TotalPoints)
@@ -1038,11 +1057,11 @@ func (a *clientApp) achievementModal() core.Node {
 		func() string {
 			ac := a.activeAchView()
 			if ac == nil {
-				return "成就 · 称号 · 探索 · 统计 · 按 F5 打开或关闭"
+				return "成就 · 称号 · 探索 · 统计 · 按 " + a.inputHint("achievements") + " 打开或关闭"
 			}
 			rank, _ := progression.AchievementRank(int(ac.TotalPoints))
-			done := bits.OnesCount32(ac.CompletedMask)
-			return fmt.Sprintf("%s · 成就点 %d · 已达成 %d/%d · 按 F5 打开或关闭", rank, ac.TotalPoints, done, protocol.MaxAchievements)
+			done := bits.OnesCount64(a.achStatus().completed)
+			return fmt.Sprintf("%s · 成就点 %d · 已达成 %d/%d · 按 %s 打开或关闭", rank, ac.TotalPoints, done, progression.AchievementCount, a.inputHint("achievements"))
 		},
 		tabs,
 		core.Points(860),

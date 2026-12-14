@@ -801,15 +801,15 @@ func main() {
 	}}
 
 	outDoc := gltfDoc{
-		Asset:    map[string]any{"version": "2.0", "generator": "kiln + aether pack_outfit"},
-		Scene:    0,
-		Scenes:   []map[string]any{{"nodes": rootSceneNodes}},
-		Nodes:    outNodes,
-		Meshes:   []gltfMesh{{Name: "outfit", Primitives: outPrims}},
-		Skins:    outSkins,
+		Asset:     map[string]any{"version": "2.0", "generator": "kiln + aether pack_outfit"},
+		Scene:     0,
+		Scenes:    []map[string]any{{"nodes": rootSceneNodes}},
+		Nodes:     outNodes,
+		Meshes:    []gltfMesh{{Name: "outfit", Primitives: outPrims}},
+		Skins:     outSkins,
 		Materials: outMats,
-		Textures: outTexs,
-		Images:   outImgs,
+		Textures:  outTexs,
+		Images:    outImgs,
 		Samplers: []map[string]any{{
 			"magFilter": 9729,
 			"minFilter": 9987,

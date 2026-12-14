@@ -57,9 +57,9 @@ func TestMountRigSkinningAndAnimationsMoveLimbsWingsAndLantern(t *testing.T) {
 
 	// 5. Vertex skinning keeps saddle region on Body while binding legs/wings cleanly.
 	pts := []math3d.Vec3{
-		{X: 0.0, Y: 1.25, Z: -0.15},  // horse saddle -> 100% Body
-		{X: 0.15, Y: 0.20, Z: 0.22},  // horse front-left hoof -> FLLow
-		{X: 1.20, Y: 0.48, Z: 0.05},  // phoenix outer left wing -> WingLOut
+		{X: 0.0, Y: 1.25, Z: -0.15}, // horse saddle -> 100% Body
+		{X: 0.15, Y: 0.20, Z: 0.22}, // horse front-left hoof -> FLLow
+		{X: 1.20, Y: 0.48, Z: 0.05}, // phoenix outer left wing -> WingLOut
 	}
 	hj, hw := toonchar.SkinMountVertices(1, pts[:2])
 	if hj[0][0] != toonchar.MountBoneBody || hw[0].X < 0.99 {

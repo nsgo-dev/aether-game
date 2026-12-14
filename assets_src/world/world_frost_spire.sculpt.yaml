@@ -1,0 +1,28 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 1100 -color-texture 256
+# Dragonfrost ice spire: a cluster of five tapering ice crystals of different heights leaning out of a snow-capped granite boulder, about 3 x 4.4 x 2.8 m.
+version: 1
+name: world_frost_spire
+resolution: 88
+smoothness: 0.03
+color: '#a9dcf2'
+roughness: 0.3
+materials:
+  - {name: ice, color: '#a9dcf2', roughness: 0.15}
+  - {name: ice_deep, color: '#5fb2dc', roughness: 0.15}
+  - {name: granite, color: '#6f747c', roughness: 0.85}
+  - {name: snow, color: '#f4f8fc', roughness: 0.9}
+primitives:
+  - name: boulder
+    shape: ellipsoid
+    pos: [0, 0.45, 0]
+    radii: [1.35, 0.6, 1.2]
+    material: granite
+    k: 0.05
+    detail:
+      - {type: fbm, amplitude: 0.08, scale: 0.6, seed: 11}
+  - {name: snow_cap, shape: ellipsoid, pos: [0.1, 0.88, 0.05], radii: [1.15, 0.28, 1.0], material: snow, k: 0.12}
+  - {name: crystal_main, shape: tube, section: ellipse, from: [0, 0.6, 0], to: [0.15, 4.4, -0.1], radius: [[0, 0.42], [0.8, 0.3], [1, 0.0]], material: ice, k: 0.01}
+  - {name: crystal_east, shape: tube, section: ellipse, from: [0.45, 0.6, 0.2], to: [1.3, 2.9, 0.55], radius: [[0, 0.3], [0.8, 0.22], [1, 0.0]], material: ice_deep, k: 0.01}
+  - {name: crystal_west, shape: tube, section: ellipse, from: [-0.4, 0.6, -0.1], to: [-1.25, 3.3, -0.45], radius: [[0, 0.32], [0.8, 0.24], [1, 0.0]], material: ice, k: 0.01}
+  - {name: crystal_north, shape: tube, section: ellipse, from: [0.0, 0.6, -0.4], to: [0.35, 2.3, -1.25], radius: [[0, 0.24], [0.8, 0.18], [1, 0.0]], material: ice_deep, k: 0.01}
+  - {name: crystal_south, shape: tube, section: ellipse, from: [-0.15, 0.6, 0.45], to: [-0.5, 1.9, 1.2], radius: [[0, 0.22], [0.8, 0.16], [1, 0.0]], material: ice, k: 0.01}

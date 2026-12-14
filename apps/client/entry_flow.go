@@ -39,10 +39,13 @@ func (a *clientApp) beginWorldLoading(startInHub bool) {
 	a.loadingToHub = startInHub
 	a.loadingProgress.Set(18)
 	a.entryStage.Set(entryLoading)
+	zoneLoader.request(zoneLandscape)
+	zoneLoader.request(zoneWorld)
 }
 
+// finishWorldLoading enters the world once the world zone's models have downloaded (or failed, leaving fallback looks); until then the loading screen keeps its bar and retries on the next step.
 func (a *clientApp) finishWorldLoading() {
-	if a.entryStage.Get() != entryLoading {
+	if a.entryStage.Get() != entryLoading || !worldZoneReadyToEnter() {
 		return
 	}
 	a.entryStage.Set(entryChars)
@@ -50,6 +53,20 @@ func (a *clientApp) finishWorldLoading() {
 }
 
 func (a *clientApp) entryFlowOverlay() core.Node {
+	return core.View{
+		PointerEvents: core.PointerEventsBoxNone,
+		Style: core.Style{
+			Position: core.Absolute,
+			Top:      core.Pt(0),
+			Right:    core.Pt(0),
+			Bottom:   core.Pt(0),
+			Left:     core.Pt(0),
+		},
+		Children: []core.Node{a.entryStageScreens(), a.zoneDownloadBanner(), a.crashNoticeBanner()},
+	}
+}
+
+func (a *clientApp) entryStageScreens() core.Node {
 	return core.Show{
 		When: func() bool { return a.entryStage.Get() == entryChars },
 		Then: func(*core.Scope) core.Node { return a.lobbyOverlay() },
@@ -69,7 +86,14 @@ func (a *clientApp) entryFlowOverlay() core.Node {
 					},
 					core.Show{
 						When: func() bool { return a.entryStage.Get() == entryLogin },
-						Then: func(*core.Scope) core.Node { return a.loginScreen() },
+						Then: func(cx *core.Scope) core.Node {
+							// Every visit to the login screen, and every language switch while it is open, reloads the server's message of the day.
+							cx.Effect(func() {
+								_ = a.locale.Get()
+								cx.Untrack(a.refreshLoginNews)
+							})
+							return a.loginScreen()
+						},
 					},
 					core.Show{
 						When: func() bool { return a.entryStage.Get() == entryServers },
@@ -298,10 +322,11 @@ func (a *clientApp) loginScreen() core.Node {
 							},
 						},
 					},
+					a.loginNewsCard(),
 					core.View{
 						Style: core.Style{Direction: core.Row, Gap: 12},
 						Children: []core.Node{
-							roundBtn("login-notice-btn", lucide.Megaphone(), nil),
+							roundBtn("login-notice-btn", lucide.Megaphone(), a.refreshLoginNews),
 							roundBtn("login-repair-btn", lucide.Wrench(), nil),
 							roundBtn("login-back-launcher", lucide.Power(), func() { a.entryStage.Set(entryLauncher) }),
 						},
@@ -438,6 +463,10 @@ func (a *clientApp) loginScreen() core.Node {
 											},
 										},
 									},
+									a.loginFieldHint("login-account-hint", func() string {
+										accErr, _ := loginFieldErrors(a.loginAccount.Get(), "", false)
+										return accErr
+									}),
 									// Cream Pill Password Input with leading Lock icon + Forgot Password
 									core.Show{
 										When: func() bool { return a.loginMode.Get() == 0 },
@@ -474,11 +503,18 @@ func (a *clientApp) loginScreen() core.Node {
 											}
 										},
 									},
+									a.loginFieldHint("login-pass-hint", func() string {
+										if a.loginMode.Get() != 0 {
+											return ""
+										}
+										_, pwErr := loginFieldErrors("", a.loginPass.Get(), false)
+										return pwErr
+									}),
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 										Children: []core.Node{
 											core.View{
-												Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), CornerRadius: 3, Background: aeNavy, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter},
+												Style:    core.Style{Width: core.Pt(15), Height: core.Pt(15), CornerRadius: 3, Background: aeNavy, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter},
 												Children: []core.Node{core.Text{Content: "✓", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold}}},
 											},
 											core.Text{Content: "我已阅读并同意《服务条款》与《隐私政策》", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11.5}},
@@ -573,6 +609,58 @@ func (a *clientApp) loginScreen() core.Node {
 					core.Text{TestID: "login-version", Content: clientVersionLabel(), Style: core.Style{Color: core.RGB(0xdce6f5), FontSize: 11.5}},
 				},
 			},
+		},
+	}
+}
+
+// loginNewsCard shows the server's message of the day and version notes (refreshLoginNews) on the login screen, in the current language.
+func (a *clientApp) loginNewsCard() core.Node {
+	lines := func() (string, string) {
+		_ = a.locale.Get()
+		return loginNewsLines(a.acct.news.Get())
+	}
+	return core.Show{
+		When: func() bool {
+			text, _ := lines()
+			return text != ""
+		},
+		Then: func(*core.Scope) core.Node {
+			return core.View{
+				TestID: "login-news",
+				Style: core.Style{
+					MaxWidth:     core.Pt(420),
+					Background:   core.RGBA(0x0e152c, 0.62),
+					BorderWidth:  1,
+					BorderColor:  core.RGBA(0xf3d48a, 0.45),
+					CornerRadius: 14,
+					Padding:      core.Symmetric(12, 16),
+					Gap:          6,
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+						Children: []core.Node{
+							core.Icon{SVG: lucide.Megaphone(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldText}},
+							core.Text{ContentFunc: func() string { return a.tr("login.news.title") }, Style: core.Style{Color: aeGoldText, FontSize: 13, FontWeight: core.FontWeightBold}},
+						},
+					},
+					core.Text{
+						TestID:      "login-news-text",
+						ContentFunc: func() string { text, _ := lines(); return text },
+						Style:       core.Style{Color: aeIvory, FontSize: 12.5},
+					},
+					core.Show{
+						When: func() bool { _, notes := lines(); return notes != "" },
+						Then: func(*core.Scope) core.Node {
+							return core.Text{
+								TestID:      "login-news-notes",
+								ContentFunc: func() string { _, notes := lines(); return notes },
+								Style:       core.Style{Color: aeSoft, FontSize: 11.5},
+							}
+						},
+					},
+				},
+			}
 		},
 	}
 }
@@ -1052,36 +1140,7 @@ func (a *clientApp) loadingScreen() core.Node {
 							},
 						},
 					},
-					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{FlexGrow: 1, Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.18), CornerRadius: 4, Overflow: core.Hidden},
-								Children: []core.Node{
-									core.View{
-										StyleFunc: func() core.Style {
-											return core.Style{Width: core.Pct(float32(a.loadingProgress.Get())), Height: core.Pt(6), Background: aeGold}
-										},
-									},
-								},
-							},
-							core.Text{
-								ContentFunc: func() string {
-									p := a.loadingProgress.Get()
-									stage := "载入地形"
-									if p >= 75 {
-										stage = "准备就绪"
-									} else if p >= 50 {
-										stage = "同步任务"
-									} else if p >= 30 {
-										stage = "载入角色"
-									}
-									return fmt.Sprintf("%s %d%%", stage, p)
-								},
-								Style: core.Style{Width: core.Pt(110), Color: aeNavyIvory, FontSize: 13, FontWeight: core.FontWeightSemibold},
-							},
-						},
-					},
+					a.worldLoadingProgressRow(),
 				},
 			},
 		},

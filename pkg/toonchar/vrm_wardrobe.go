@@ -977,7 +977,7 @@ func BuildWeaponAlbedoRGBA(partName string) *image.RGBA {
 	return rgba
 }
 
-// BuildWeaponAlbedoTexture synthesizes a crisp 512x512 Genshin-style painterly
+// BuildWeaponAlbedoTexture synthesizes a crisp 512x512 anime-style painterly
 // weapon/offhand surface texture (brushed blade steel with arcane fuller glow,
 // engraved gold filigree, enameled shield sunburst, parchment spell-circle pages,
 // embossed grimoire leather, diamond-wrapped leather grip, or crystalline caustic

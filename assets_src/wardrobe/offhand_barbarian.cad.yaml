@@ -15,7 +15,7 @@ materials:
     roughness: 0.10
     metallic: 0.12
 parts:
-  # Windwood Woodland Round Buckler (emerald silverleaf dome + hammered gold rim + anemo leaf crystal)
+  # Windwood Woodland Round Buckler (emerald silverleaf dome + hammered gold rim + gale leaf crystal)
   - name: shield_body
     material: shield_emerald
     primitive: loft

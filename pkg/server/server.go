@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +29,10 @@ type Config struct {
 	HubCapacity int
 	// InstanceCapacity is the player cap of one per-party instance room (default sim.MaxInstanceHumans, a full raid).
 	InstanceCapacity int
+	// MaxInstanceRooms caps the live per-party dungeon/raid instance rooms separately from MaxRooms (0, the default, leaves instances limited by MaxRooms alone). A party entering a dungeon while the cap is reached stays queued, with an "instances full" reason and its queue position, until an instance room ends.
+	MaxInstanceRooms int
+	// SimSpeed steps every room that many times faster than real time (values below 1 mean 1, the default). Each world step still advances 1/TickRate seconds of game time, so no game rule changes; only the wall-clock pace does. Headless end-to-end tests use it to play minutes of game time in seconds.
+	SimSpeed int
 	// Chat routes world chat, party chat and whispers across rooms; share one across Servers of a process (nil creates a private one).
 	Chat        *ChatHub
 	MaxRooms    int
@@ -57,6 +63,21 @@ type Config struct {
 
 	// AccountCharacters returns every character name on the account that owns name (see auth.AccountCharacters). When set, a ban on any of them refuses the join, so a banned player cannot keep playing on another character. Nil checks only the joining name.
 	AccountCharacters func(name string) []string
+
+	// InstanceGrace is how long an instance room whose last player left keeps running before it is torn down, so a party member who disconnected can return to the same run (default DefaultInstanceGrace, at least MinInstanceGrace). New raises EmptyTimeout and IdleTimeout to InstanceGrace plus a margin so the framework never stops an instance first.
+	InstanceGrace time.Duration
+	// SeatHold is how long a character that disconnected from an instance keeps its seat there and its carried combat state (default DefaultSeatHold).
+	SeatHold time.Duration
+	// Now is the server clock: every room's resets (daily, weekly, lockouts, festival events, PvP seasons, affix rotation, mail expiry), the shared ops and social hubs, the time announced to clients in the Welcome (protocol.ExtTagServerTime), and the instance grace period, seat holds and carried state. nil uses time.Now; it is always read in UTC.
+	Now func() time.Time
+	// DayCycle configures the day/night cycle length and the per-biome weather schedule every room derives from Now (the zero value uses sim.DefaultDayLength and sim.DefaultWeatherPeriod). All rooms of the server share it, so every shard shows the same time of day and weather; it is announced in the Welcome and every snapshot (protocol.ExtTagWorldClock).
+	DayCycle sim.DayCycle
+	// BeforeStep, when set, runs on a room's match goroutine right before every world step with the room's ID and world. It is an instrumentation hook (and the fault-injection point of the room panic tests); a panic in it is handled like a panic in the step.
+	BeforeStep func(roomID uint64, world *sim.World)
+	// Logf receives room panic reports (room ID, recovered value and stack); nil uses log.Printf.
+	Logf func(format string, args ...any)
+	// MinClientVersion is the oldest client protocol version (protocol.ExtTagClientVersion) a Join may announce; 0 uses protocol.MinProtocolVersion. Older clients, and clients newer than protocol.ProtocolVersion, are refused with protocol.JoinRejectClientTooOld / JoinRejectClientTooNew.
+	MinClientVersion uint16
 }
 
 // DefaultGuard enforces per-peer packet and payload limits against abuse.
@@ -76,6 +97,8 @@ type peerProfile struct {
 	class      uint8
 	gender     uint8
 	appearance protocol.Appearance
+	// locale is the display locale the Join announced (protocol.JoinLocale), for the login message.
+	locale string
 }
 
 // Server manages dungeon rooms and runs one authoritative sim.World per active room.
@@ -127,8 +150,29 @@ type Server struct {
 	started     atomic.Int64
 	stopped     atomic.Int64
 	roomSent    atomic.Int64
+	snapBytes   atomic.Uint64 // bytes of snapshot packets handed to the transport
 	bytesIn     atomic.Uint64
 	bytesOut    atomic.Uint64
+	// Runtime (runtime.go): tick and snapshot latency, recovered room panics, combat state carried between worlds by character, instance seats held for disconnected characters, and peers the server moved out of a room (so their removal there is not taken for a disconnect).
+	tickHist   latencyHistogram
+	snapHist   latencyHistogram
+	roomPanics atomic.Uint64
+	carries    map[string]carryEntry
+	seatHolds  map[string]seatHold
+	movedOut   map[netplay.PeerID]uint64
+	// Lifecycle (lifecycle.go): each running room's last tick start for readiness, the shutdown drain that refuses new logins, and the parties waiting for a free instance room under Config.MaxInstanceRooms with the queue notices waiting for their source worlds.
+	roomBeats     map[uint64]*atomic.Int64
+	draining      atomic.Bool
+	instanceQueue []queuedInstance
+	queueNotes    map[uint64][]queueNote
+	hasQueue      atomic.Bool
+	queueCheckAt  time.Time
+	// Ops (ops.go): per-connection input and per-command-kind token buckets (Host goroutine only), the connections that already got the login message, and the drop and AFK-kick counters.
+	inputBuckets   map[netplay.PeerID]*peerLimits
+	motdSent       map[netplay.PeerID]bool
+	inputDropped   atomic.Uint64
+	commandDropped atomic.Uint64
+	afkKicks       atomic.Uint64
 }
 
 // New constructs a Server driving transport with cfg.
@@ -160,6 +204,23 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	if cfg.MaxAuthPending <= 0 {
 		cfg.MaxAuthPending = DefaultMaxAuthPending
 	}
+	if cfg.InstanceGrace <= 0 {
+		cfg.InstanceGrace = DefaultInstanceGrace
+	}
+	cfg.InstanceGrace = max(cfg.InstanceGrace, MinInstanceGrace)
+	if cfg.SeatHold <= 0 {
+		cfg.SeatHold = DefaultSeatHold
+	}
+	// An empty instance must outlive its grace period: the framework closes empty rooms after EmptyTimeout and stops idle matches after IdleTimeout, either of which would end the run early.
+	cfg.EmptyTimeout = max(cfg.EmptyTimeout, cfg.InstanceGrace+graceMargin)
+	idle := cfg.IdleTimeout
+	if idle <= 0 {
+		idle = gameserver.DefaultIdleTimeout
+	}
+	cfg.IdleTimeout = max(idle, cfg.InstanceGrace+graceMargin)
+	if cfg.Logf == nil {
+		cfg.Logf = log.Printf
+	}
 	guard := cfg.Guard
 	if guard == nil {
 		guard = DefaultGuard()
@@ -167,6 +228,10 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 
 	rooms := gameserver.NewRooms()
 	rooms.EmptyTimeout = cfg.EmptyTimeout
+	if cfg.Now != nil {
+		// Empty rooms close on the same clock as instance grace periods and seat holds.
+		rooms.Now = cfg.Now
+	}
 
 	opsHub := cfg.Ops
 	if opsHub == nil {
@@ -174,6 +239,11 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	}
 	if len(cfg.GMNames) > 0 {
 		opsHub.SetGMNames(cfg.GMNames...)
+	}
+	if cfg.Now != nil {
+		// The hubs are shared by every room, so their clock is set once here, before any room runs; newMatch only sets each World's own clock.
+		opsHub.SetClock(cfg.Now)
+		opsHub.Social().SetClock(cfg.Now)
 	}
 
 	s := &Server{
@@ -202,6 +272,13 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		authRetryAt:   make(map[netplay.PeerID]time.Time),
 		peerAlts:      make(map[netplay.PeerID][]string),
 		chat:          cfg.Chat,
+		carries:       make(map[string]carryEntry),
+		seatHolds:     make(map[string]seatHold),
+		movedOut:      make(map[netplay.PeerID]uint64),
+		roomBeats:     make(map[uint64]*atomic.Int64),
+		queueNotes:    make(map[uint64][]queueNote),
+		inputBuckets:  make(map[netplay.PeerID]*peerLimits),
+		motdSent:      make(map[netplay.PeerID]bool),
 	}
 	if s.chat == nil {
 		s.chat = NewChatHub()
@@ -219,10 +296,10 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	if s.names == nil {
 		s.names = NewNameLocks()
 	}
-	// Kick a character the moment it is banned instead of leaving it online until it next reconnects.
+	// Kick a character the moment it is banned instead of leaving it online until it next reconnects; an anti-cheat escalation lockout carries its own reject code.
 	opsHub.OnSanction(func(target string, kind uint8, reason string) {
 		if kind == 0 {
-			s.KickName(target, "账号已封禁（"+reason+"）")
+			s.kickNameCode(target, banRejectCode(reason), "账号已封禁（"+reason+"）")
 		}
 	})
 
@@ -292,16 +369,25 @@ func (p *pumpTransport) NextEvent() (netplay.PeerEvent, bool) {
 	return ev, ok
 }
 
-// Healthy reports whether Run is active and its Host loop drained the transport within maxStall of now.
+// Healthy reports whether Run is active, its Host loop drained the transport within maxStall of now, and every running room's loop started a tick within maxStall of now (see StalledRoom).
 func (s *Server) Healthy(now time.Time, maxStall time.Duration) bool {
 	if !s.running.Load() {
 		return false
 	}
-	return now.Sub(time.Unix(0, s.lastPump.Load())) <= maxStall
+	if now.Sub(time.Unix(0, s.lastPump.Load())) > maxStall {
+		return false
+	}
+	_, stalled := s.StalledRoom(now, maxStall)
+	return !stalled
 }
 
 // KickName disconnects every peer logged in as name (compared canonically) after sending reason as a join reject and system notice. It returns how many peers were kicked; the normal leave path then removes and persists the player.
 func (s *Server) KickName(name, reason string) int {
+	return s.kickNameCode(name, protocol.JoinRejectKicked, reason)
+}
+
+// kickNameCode is KickName with the MsgJoinReject code sent before the disconnect.
+func (s *Server) kickNameCode(name string, code uint8, reason string) int {
 	canon := progression.CanonicalName(name)
 	if canon == "" {
 		return 0
@@ -315,7 +401,7 @@ func (s *Server) KickName(name, reason string) int {
 	}
 	s.mu.Unlock()
 	for _, peer := range peers {
-		s.sendRejectCode(peer, protocol.JoinRejectGeneric, reason)
+		s.sendRejectCode(peer, code, reason)
 		_ = s.Host.Transport.Kick(peer, reason)
 	}
 	return len(peers)
@@ -343,6 +429,8 @@ func (s *Server) onEvent(ev netplay.PeerEvent) {
 		// A join verification still running for this connection is dropped when it finishes, and the name it reserved is free again.
 		delete(s.authPending, ev.Peer)
 		delete(s.authRetryAt, ev.Peer)
+		// onEvent runs on the Host goroutine, the only one touching inputBuckets.
+		delete(s.inputBuckets, ev.Peer)
 		s.dropAuthReservationLocked(ev.Peer)
 		s.releaseIfIdleLocked(ev.Peer)
 		s.mu.Unlock()
@@ -359,6 +447,8 @@ func (s *Server) releaseLocked(peer netplay.PeerID) {
 	delete(s.profiles, peer)
 	delete(s.arrivals, peer)
 	delete(s.peerAlts, peer)
+	delete(s.movedOut, peer)
+	delete(s.motdSent, peer)
 	if canon, ok := s.peerNames[peer]; ok {
 		delete(s.peerNames, peer)
 		s.chat.unregister(canon, s.owner(peer))
@@ -425,11 +515,17 @@ func (s *Server) markSeated(peer netplay.PeerID, roomID uint64) {
 }
 
 func (s *Server) sendWelcome(peer netplay.PeerID, roomID uint64) {
+	now := s.now().UTC()
 	welcome := protocol.EncodeWelcome(protocol.Welcome{
 		RoomID:      roomID,
 		PeerID:      peer,
 		TickRate:    uint16(s.cfg.TickRate),
 		ArenaRadius: sim.DefaultArenaRadius,
+		// The server clock every reset runs on (Config.Now), so the client shows reset and expiry timers on it rather than on its own clock; and the time of day and weather derived from it (Config.DayCycle), so the first frame already shows the shard's sky.
+		Ext: []protocol.ExtField{
+			{Tag: protocol.ExtTagServerTime, Data: protocol.AppendServerTime(nil, now.UnixMilli())},
+			{Tag: protocol.ExtTagWorldClock, Data: protocol.AppendWorldClock(nil, sim.WorldClockAt(now, s.cfg.DayCycle))},
+		},
 	})
 	if err := sendControl(s.Host.Transport, peer, welcome); err == nil {
 		s.bytesOut.Add(uint64(len(welcome)))
@@ -491,16 +587,24 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 	case protocol.MsgJoin:
 		req, err := protocol.DecodeJoin(packet.Payload)
 		if err != nil {
+			// A Join that does not decode comes from a client built against another protocol version.
+			s.sendRejectCode(packet.From, protocol.JoinRejectVersionMismatch, "登录被拒绝：客户端版本与服务器不一致，请更新客户端")
+			return nil
+		}
+		// The version handshake runs before anything else: a client without the version field predates it and counts as protocol.ProtocolVersionLegacy, which decodes every optional trailer and is accepted unless an operator raised MinClientVersion.
+		ver := protocol.JoinClientVersion(req)
+		if code, ok := protocol.VersionCheck(ver, s.cfg.MinClientVersion); !ok {
+			s.sendRejectCode(packet.From, code, versionRejectText(code, ver, s.cfg.MinClientVersion, protocol.JoinLocale(req)))
 			return nil
 		}
 		name := strings.TrimSpace(req.Name)
 		canon := progression.CanonicalName(name)
 		if canon == "" {
-			s.sendReject(packet.From, "登录被拒绝：角色名不能为空")
+			s.sendRejectCode(packet.From, protocol.JoinRejectInvalidName, "登录被拒绝：角色名不能为空")
 			return nil
 		}
 		if s.cfg.RequireAuth && s.cfg.AuthVerify == nil {
-			s.sendReject(packet.From, "登录被拒绝：服务器未配置账号认证校验")
+			s.sendRejectCode(packet.From, protocol.JoinRejectAuthFailed, "登录被拒绝：服务器未配置账号认证校验")
 			return nil
 		}
 		// This loop routes every packet of every room, so nothing here may wait on the store: the token check of a first Join runs on a goroutine (beginJoinVerify), and the save is loaded by the room's world on a background job after the peer is seated, which only then sends the Welcome (or a reject for an unreadable or corrupt save).
@@ -510,17 +614,23 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		case had && prev != canon:
 			// A connection keeps the identity it first logged in with: the world, store and lock all track that name, so a mid-session rename would desync them.
 			s.mu.Unlock()
-			s.sendReject(packet.From, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
+			s.sendRejectCode(packet.From, protocol.JoinRejectSessionInUse, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
 			return nil
 		case had:
 			// A repeated Join (a room switch or a re-sent handshake) from the connection that already holds this name was verified when it logged in, so it is not re-verified: no store round-trip, and a join token that expired since login does not lock the player out of switching rooms. Bans are still checked, in memory.
 			alts := s.peerAlts[packet.From]
 			s.mu.Unlock()
 			if reason, banned := s.bannedAmong(name, alts); banned {
-				s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
+				s.rejectBanned(packet.From, reason)
 				return nil
 			}
 			s.admitJoin(packet.From, req, name, canon, room, nil)
+			return nil
+		}
+		if s.draining.Load() {
+			// The server is shutting down (BeginDrain): players already in the game keep playing until it stops, but no new login starts.
+			s.mu.Unlock()
+			s.sendRejectCode(packet.From, protocol.JoinRejectServerFull, DrainJoinReason)
 			return nil
 		}
 		if _, pending := s.authPending[packet.From]; pending {
@@ -538,7 +648,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			// Nothing to look up: admit right away.
 			s.mu.Unlock()
 			if reason, banned := s.bannedAmong(name, nil); banned {
-				s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
+				s.rejectBanned(packet.From, reason)
 				return nil
 			}
 			s.admitJoin(packet.From, req, name, canon, room, nil)
@@ -548,7 +658,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			if err := pre(name, req.AuthToken); err != nil {
 				s.authRetryAt[packet.From] = time.Now().Add(authRetryCooldown)
 				s.mu.Unlock()
-				s.sendReject(packet.From, "登录被拒绝：账号凭证验证失败")
+				s.sendRejectCode(packet.From, protocol.JoinRejectAuthFailed, "登录被拒绝：账号凭证验证失败")
 				return nil
 			}
 		}
@@ -578,16 +688,31 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		if _, err := protocol.DecodeInput(packet.Payload); err != nil {
 			return nil
 		}
+		if !s.allowInput(packet.From) {
+			// Past InputRateFactor × tick rate the packet is dropped (and counted) before it reaches the room.
+			return nil
+		}
 		return room
 
 	case protocol.MsgCommand:
-		if _, err := protocol.DecodeCommand(packet.Payload); err != nil {
+		cmd, err := protocol.DecodeCommand(packet.Payload)
+		if err != nil {
+			return nil
+		}
+		if !s.allowCommand(packet.From, cmd.Kind) {
+			// Past the kind's CommandRateLimits the command is dropped (and counted) before it reaches the room.
 			return nil
 		}
 		return room
 
 	case protocol.MsgChat:
 		if _, err := protocol.DecodeChat(packet.Payload); err != nil {
+			return nil
+		}
+		return room
+
+	case protocol.MsgSnapshotAck:
+		if _, err := protocol.DecodeSnapshotAck(packet.Payload); err != nil {
 			return nil
 		}
 		return room
@@ -705,9 +830,9 @@ func (s *Server) runJoinVerifications() {
 			s.mu.Unlock()
 			if res.err != nil {
 				// Do not echo verifier internals (expiry vs. signature) back to the client.
-				s.sendReject(res.peer, "登录被拒绝：账号凭证验证失败")
+				s.sendRejectCode(res.peer, protocol.JoinRejectAuthFailed, "登录被拒绝：账号凭证验证失败")
 			} else {
-				s.sendReject(res.peer, "登录被拒绝：账号已封禁（"+reason+"）")
+				s.rejectBanned(res.peer, reason)
 			}
 			continue
 		}
@@ -733,7 +858,7 @@ func (s *Server) admitJoin(peer netplay.PeerID, req protocol.Join, name, canon s
 	s.mu.Lock()
 	if prev, had := s.peerNames[peer]; had && prev != canon {
 		s.mu.Unlock()
-		s.sendReject(peer, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
+		s.sendRejectCode(peer, protocol.JoinRejectSessionInUse, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
 		return
 	}
 	if !s.names.acquire(canon, s.owner(peer)) {
@@ -758,6 +883,7 @@ func (s *Server) admitJoin(peer netplay.PeerID, req protocol.Join, name, canon s
 		class:      req.Class,
 		gender:     req.Gender % 2,
 		appearance: req.Appearance.Normalize(),
+		locale:     protocol.JoinLocale(req),
 	}
 	s.mu.Unlock()
 
@@ -790,6 +916,12 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 		}
 	}
 	tag = s.resolveAutoTagLocked(tag)
+	if tag == "" && current == nil {
+		// A character that disconnected from an instance within Config.SeatHold goes back to its seat there, even when the reconnecting client lost the instance's tag.
+		if held := s.heldInstanceTagLocked(s.peerNames[peer]); held != "" {
+			tag = held
+		}
+	}
 	if tag != "" && s.instanceRefusesLocked(tag, peer) {
 		return nil, ErrInstancePrivate
 	}
@@ -830,6 +962,9 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 		// Do not leave a rejected peer parked in a room that will never seat it.
 		s.Rooms.Leave(room.ID(), peer)
 		return nil, err
+	}
+	if canon := s.peerNames[peer]; canon != "" {
+		delete(s.seatHolds, canon)
 	}
 	return room, nil
 }
@@ -902,7 +1037,7 @@ func (s *Server) joinQuickLocked(peer netplay.PeerID) (*gameserver.Room, error) 
 	return join.Room, nil
 }
 
-// Room creation limits. Live rooms (with members, not ended) are capped at MaxRooms; empty rooms waiting for EmptyTimeout still count toward a hard cap of maxTotalRoomsFactor×MaxRooms so join/leave churn cannot pile up unbounded worlds; each peer may create at most roomCreateBurst rooms per roomCreateWindow.
+// Room creation limits. Live rooms (with members, not ended) are capped at MaxRooms; empty rooms whose match still runs (and holds its world) while they wait for EmptyTimeout count toward a hard cap of maxTotalRoomsFactor×MaxRooms so join/leave churn cannot pile up unbounded worlds. Ended rooms (a torn-down instance, a room stopped after a panic) have stopped their match and saved and dropped their players, so they are left out, otherwise instance churn would fill the hard cap with dead rooms for EmptyTimeout and refuse every new dungeon run (gameserver.Rooms cannot close one ended room at once: https://github.com/nsgo-dev/nsgo-game/issues/3933). Each peer may create at most roomCreateBurst rooms per roomCreateWindow.
 const (
 	maxTotalRoomsFactor = 2
 	roomCreateBurst     = 6
@@ -986,8 +1121,11 @@ func (s *Server) checkRoomCapsLocked(peer netplay.PeerID, leaving *gameserver.Ro
 	if limit := s.cfg.MaxRooms; limit > 0 {
 		live, total := 0, 0
 		for _, info := range s.Rooms.List() {
+			if info.State == gameserver.RoomEnded {
+				continue
+			}
 			total++
-			if info.State == gameserver.RoomEnded || info.Members == 0 {
+			if info.Members == 0 {
 				continue
 			}
 			if leaving != nil && info.ID == leaving.ID() && info.Members == 1 && roomHasMember(leaving, peer) {
@@ -1083,6 +1221,7 @@ func (s *Server) pruneClosedTags() {
 			delete(s.instanceSpecs, id)
 			delete(s.instanceHome, id)
 			delete(s.cancels, id)
+			delete(s.queueNotes, id)
 		}
 	}
 }
@@ -1183,6 +1322,11 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		world.SetStore(s.cfg.Store)
 	}
 	world.SetLiveOpsHub(s.Ops)
+	if s.cfg.Now != nil {
+		// One server clock drives every reset (daily, weekly, lockouts, events, seasons, affixes, mail expiry) as well as instance grace and seat holds.
+		world.SetRoomClock(s.cfg.Now)
+	}
+	world.SetDayCycle(s.cfg.DayCycle)
 	s.mu.Lock()
 	kind := s.roomKind[roomID]
 	spec := s.instanceSpecs[roomID]
@@ -1195,7 +1339,14 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		world.SetInstance(spec)
 	default:
 		world.SetStartInHub(s.cfg.StartInHub)
+		if !s.cfg.StartInHub {
+			// A dungeon-only room opens straight into its wing, so it runs the full route (trash packs, mini-boss, final boss) like an instance entered from the hub.
+			world.StartWingRoute()
+		}
 	}
+
+	beat := s.trackRoomBeat(roomID)
+	metricsEvery := uint64(max(1, s.cfg.TickRate))
 
 	s.started.Add(1)
 	if s.cfg.OnMatchStart != nil {
@@ -1206,7 +1357,10 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	loading := make(map[netplay.PeerID]string) // claimed peers whose save is being loaded by a background job, with the character name
 	active := make(map[netplay.PeerID]struct{}, s.cfg.RoomCapacity)
 	snaps := newSnapshotSender()
-	hadPlayers := false // an instance room ends once the party it was made for has left
+	hadPlayers := false // an instance room ends once the party it was made for has left and InstanceGrace passed
+	var emptySince time.Time
+	// poisoned is set once a tick of this room panicked: the world's state can no longer be trusted, so it never steps again, its players were saved and are being moved to a fresh hub shard, and the room has ended.
+	poisoned := false
 	var profBuf []byte
 	var fullSnap protocol.Snapshot
 	var targets []netplay.PeerID
@@ -1224,19 +1378,19 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			if l == nil {
 				// The job never ran (match busy or stopping): only the mail claim needs undoing.
 				world.AbandonProfileLoad(prof.name)
-				s.sendReject(m, "进入世界失败：服务器繁忙，请稍后重试")
+				s.sendRejectCode(m, protocol.JoinRejectServerFull, "进入世界失败：服务器繁忙，请稍后重试")
 				s.Rooms.Leave(roomID, m)
 				s.leaveWorld(m, roomID)
 				return
 			}
-			if !roomHasMember(room, m) {
-				// The peer left (or switched rooms) while its save was loading; nothing was seated or saved.
+			if poisoned || !roomHasMember(room, m) {
+				// The peer left (or switched rooms) while its save was loading, or this room's tick panicked meanwhile; nothing was seated or saved.
 				world.AbandonProfileLoad(prof.name)
 				s.leaveWorld(m, roomID)
 				return
 			}
 			if err := world.AddLoadedPlayer(m, l, prof.gender, prof.appearance); err != nil {
-				s.sendReject(m, "进入世界失败：角色存档读取失败或已损坏，已阻止登录以保护存档")
+				s.sendRejectCode(m, protocol.JoinRejectSaveUnreadable, "进入世界失败：角色存档读取失败或已损坏，已阻止登录以保护存档")
 				s.Rooms.Leave(roomID, m)
 				s.leaveWorld(m, roomID)
 				return
@@ -1244,16 +1398,67 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			if spot, ok := s.takeArrival(m, roomID); ok {
 				world.PlaceArrival(m, spot.x, spot.z)
 			}
+			// Never seat anyone inside a dungeon portal: that would pull them into an instance on their first tick.
+			world.SettleHubArrival(m)
+			// HP, resources, cooldowns and buffs the character had in the room it came from (or before it disconnected).
+			if c, ok := s.takeCarry(prof.name); ok {
+				world.ApplyCarry(m, c)
+			}
 			seated[m] = struct{}{}
 			s.markSeated(m, roomID)
 			s.sendWelcome(m, roomID)
+			s.sendMOTDOnce(m)
 		})
+	}
+
+	// removeSeated takes peer out of the world (queuing its final save) and records what the next world needs: its carried combat state and, for a disconnect from an instance, its held seat.
+	removeSeated := func(m netplay.PeerID) {
+		world.EndSessionActions(m)
+		name := ""
+		if c, ok := world.CaptureCarry(m); ok {
+			name = c.Name
+			s.storeCarry(c)
+		}
+		world.RemovePlayer(m)
+		delete(seated, m)
+		s.noteWorldExit(m, name, roomID, kind)
+		s.leaveWorld(m, roomID)
+	}
+	// onPanic secures and re-homes this room's players after a tick panicked; it runs on the match goroutine inside the recover.
+	onPanic := func(v any, stack []byte) {
+		poisoned = true
+		s.roomPanics.Add(1)
+		s.cfg.Logf("server: room %d (%s) tick panicked; saving %d players and moving them to a fresh hub shard: %v\n%s", roomID, roomKindName(kind), len(seated), v, stack)
+		for m := range seated {
+			s.evacuate(world, m)
+			delete(seated, m)
+			s.leaveWorld(m, roomID)
+		}
+		// Players whose save is still loading are released by their load callback, which sees poisoned.
+		func() {
+			defer func() { _ = recover() }()
+			_ = world.FlushSaves()
+		}()
+		s.queueRehome(roomID, room.Members())
+		room.End()
 	}
 
 	match = &gameserver.Match{
 		Name: fmt.Sprintf("dungeon-%d", roomID),
-		Rate: s.cfg.TickRate,
+		Rate: s.cfg.TickRate * max(1, s.cfg.SimSpeed),
 		Update: func(time.Duration) {
+			tickStart := time.Now()
+			beat.Store(tickStart.UnixNano())
+			if poisoned {
+				return
+			}
+			defer func() {
+				if v := recover(); v != nil {
+					onPanic(v, debug.Stack())
+					return
+				}
+				s.tickHist.record(time.Since(tickStart))
+			}()
 			if world.RoomTag() == "" {
 				// Every room gets a joinable tag so party invites and LFG groups can send players here (quick-join rooms have none of their own).
 				world.SetRoomTag(s.ensureRoomTag(roomID))
@@ -1294,21 +1499,27 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					case protocol.MsgChat:
 						if chat, err := protocol.DecodeChat(pkt.Payload); err == nil {
 							if out, ok := world.HandleChat(m, chat); ok {
+								s.logPlayerChat(out)
 								s.routeChat(world, m, members, out)
 							}
+						}
+					case protocol.MsgSnapshotAck:
+						if tick, err := protocol.DecodeSnapshotAck(pkt.Payload); err == nil {
+							snaps.ack(m, tick)
 						}
 					}
 				}
 			}
 			for m := range seated {
 				if _, ok := active[m]; !ok {
-					world.RemovePlayer(m)
-					delete(seated, m)
-					s.leaveWorld(m, roomID)
+					removeSeated(m)
 				}
 			}
 			for _, c := range s.takeCancels(roomID) {
 				world.CancelTransfer(c.peers, c.reason)
+			}
+			for _, q := range s.takeQueueNotes(roomID) {
+				world.NoteInstanceQueued(q.peers, q.notice)
 			}
 			if kind == roomInstance && world.InstancePending() {
 				// A party member who disconnected or left after the move but before its save loaded here is no longer a room member; stop waiting for it instead of holding the run for the whole assembly timeout.
@@ -1317,23 +1528,59 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				}
 			}
 
+			if hook := s.cfg.BeforeStep; hook != nil {
+				hook(roomID, world)
+			}
 			world.Step()
+			stepDone := time.Now()
 			room.Advance()
+			// Idle players past the AFK policy's KickAfter: take them out of the room and the world, write their saves, then disconnect them with the AFK reason.
+			for _, m := range world.StepAFK() {
+				if _, ok := seated[m]; !ok {
+					continue
+				}
+				s.Rooms.Leave(roomID, m)
+				removeSeated(m)
+				if err := world.FlushSaves(); err != nil {
+					s.cfg.Logf("server: room %d: saving AFK player %d before disconnecting it: %v", roomID, m, err)
+				}
+				s.afkKicks.Add(1)
+				s.sendRejectCode(m, protocol.JoinRejectAFK, sim.AFKKickReason)
+				_ = s.Host.Transport.Kick(m, sim.AFKKickReason)
+			}
+			if world.Tick()%metricsEvery == 0 {
+				world.PublishMetrics()
+			}
 			if ts := world.DrainTransfers(); len(ts) > 0 {
 				s.queueTransfers(roomID, ts)
 			}
 			if kind == roomInstance {
-				if len(seated) > 0 {
-					hadPlayers = true
-				} else if hadPlayers && len(members) == 0 && len(loading) == 0 {
-					// Nobody can rejoin an instance room, so end it now instead of holding a room slot for EmptyTimeout.
-					room.End()
-					return
+				switch {
+				case len(seated) > 0 || len(members) > 0 || len(loading) > 0:
+					if len(seated) > 0 {
+						hadPlayers = true
+					}
+					emptySince = time.Time{}
+				case hadPlayers:
+					// The party has left. Keep the run for InstanceGrace so a member who disconnected can come back to it (its seat is held, see noteWorldExit), then end the room instead of holding a room slot for EmptyTimeout.
+					now := s.now()
+					if emptySince.IsZero() {
+						emptySince = now
+					} else if now.Sub(emptySince) >= s.cfg.InstanceGrace {
+						room.End()
+						return
+					}
 				}
 			}
 
 			if updates := world.DrainProfileUpdates(); len(updates) > 0 {
+				queued := s.instanceQueueViews(roomID)
 				for peer, prof := range updates {
+					if v, ok := queued[peer]; ok {
+						// A party waiting for a free instance room carries its queue state on every update, so a client shows the reason and position until the move or a cancellation (an update without it) arrives.
+						// It goes first: the block ends with the large paged social fields, and fields past protocol.MaxExtBytes are dropped.
+						prof.Ext = append([]protocol.ExtField{{Tag: protocol.ExtTagInstanceQueue, Data: protocol.AppendInstanceQueue(nil, v)}}, prof.Ext...)
+					}
 					profBuf = protocol.EncodeProfileAppend(profBuf[:0], prof)
 					if err := sendControl(s.Host.Transport, peer, profBuf); err == nil {
 						s.bytesOut.Add(uint64(len(profBuf)))
@@ -1355,7 +1602,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					targets = append(targets, m)
 				}
 			}
-			if len(targets) == 0 {
+			if len(targets) == 0 || !snapshotDue(kind, len(targets), world.Tick()) {
 				return
 			}
 			world.FillSnapshot(&fullSnap)
@@ -1365,13 +1612,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				preview = world.HubPreview
 			}
 			snaps.send(s, &fullSnap, targets, preview)
+			s.snapHist.record(time.Since(stepDone))
 		},
 		OnStop: func() {
 			// OnStop runs on the match goroutine after its final tick and after the Runner delivered every pending load callback: remove every player still in this world so their name locks are not leaked, and write their saves before the room is gone.
 			for m := range seated {
-				world.RemovePlayer(m)
-				delete(seated, m)
-				s.leaveWorld(m, roomID)
+				removeSeated(m)
 			}
 			for m, name := range loading {
 				// Only reached if the Runner dropped a load callback; undo the claim without saving.
@@ -1381,8 +1627,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			}
 			// Failed writes stay in the save queue, which keeps retrying them and reports them through its stats and the final flush at server shutdown.
 			_ = world.FlushSaves()
+			world.ReleaseMetrics()
 			s.mu.Lock()
 			s.stoppedEpoch[roomID] = epoch
+			if s.roomBeats[roomID] == beat {
+				delete(s.roomBeats, roomID)
+			}
 			s.mu.Unlock()
 			s.stopped.Add(1)
 			if s.cfg.OnMatchStop != nil {

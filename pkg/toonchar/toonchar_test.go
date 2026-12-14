@@ -176,7 +176,7 @@ func renderToonLighting(t *testing.T, format gpu.TextureFormat) ([]byte, []byte)
 }
 
 func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {
-	av, err := toonchar.LoadCustomAvatarGLB("../../apps/client/assets/models/boss_colossus.glb")
+	av, err := toonchar.LoadCustomAvatarGLB("../../apps/client/resources/zones/world/boss_colossus.glb")
 	if err != nil {
 		t.Fatalf("LoadCustomAvatarGLB: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestVRMWardrobeMeshesAndTexturesValidate(t *testing.T) {
 		t.Fatalf("LoadVRMAvatarBytes: %v", err)
 	}
 	for _, okKey := range []string{"royal", "tide", "starfall", "verdant"} {
-		oRaw, err := os.ReadFile("../../apps/client/assets/models/wardrobe/outfit_" + okKey + ".glb")
+		oRaw, err := os.ReadFile("../../apps/client/resources/zones/lobby/wardrobe/outfit_" + okKey + ".glb")
 		if err != nil {
 			t.Fatalf("read CC0 outfit_%s.glb: %v", okKey, err)
 		}

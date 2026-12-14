@@ -33,7 +33,8 @@ func TestEquipmentSetsBonusesAndThresholds(t *testing.T) {
 	}
 	baseBonuses := p.StatBonuses()
 
-	// Equipping knight-cuirass completes 4/5 Starlight Sanctum (+6% crit, +6% CDR).
+	// Equipping knight-cuirass completes 4/5 Starlight Sanctum (+6% crit, +6% CDR). It is Normal-dungeon gear, so the character first needs its equip level.
+	p.Level = 10
 	if _, err := p.Bag.Add("knight-cuirass", 1); err != nil {
 		t.Fatalf("Bag.Add knight-cuirass: %v", err)
 	}
@@ -171,5 +172,109 @@ func TestEnhanceMilestonesEnchantAndGemSocketing(t *testing.T) {
 	}
 	if restored.Enhance[0] != 9 || restored.Enchants[0] != 3 || restored.Enchants[1] != 5 || restored.Enchants[14] != 8 || restored.Gems[0] != 6 {
 		t.Fatalf("restored craft state mismatch: enh=%v ench=%v gems=%v", restored.Enhance, restored.Enchants, restored.Gems)
+	}
+}
+
+func setShards(t *testing.T, p *progression.Profile, n int) {
+	t.Helper()
+	if have := p.Bag.Count("aether-shard"); have > 0 {
+		if err := p.Bag.Remove("aether-shard", have); err != nil {
+			t.Fatalf("remove shards: %v", err)
+		}
+	}
+	if n > 0 {
+		if err := p.AddBagItemStrict("aether-shard", n); err != nil {
+			t.Fatalf("add shards: %v", err)
+		}
+	}
+}
+
+// The enhancement curve is the data/enhance.yaml table: deterministic (no failure, no downgrade), rising costs, a flat per-level stat gain, and atomic payment.
+func TestEnhanceCurveFollowsTheDataTableAndIsDeterministic(t *testing.T) {
+	curve := data.EnhanceCurve()
+	if curve.FailureRule != "none" || curve.MaxLevel != progression.MaxEnhanceLevel || len(curve.Costs) != curve.MaxLevel {
+		t.Fatalf("curve rule %q max %d costs %d, want none/%d/%d", curve.FailureRule, curve.MaxLevel, len(curve.Costs), progression.MaxEnhanceLevel, progression.MaxEnhanceLevel)
+	}
+	wantGold := []int{40, 70, 100, 130, 160, 190, 220, 250, 280, 310}
+	for lvl := range progression.MaxEnhanceLevel {
+		g, s := progression.EnhanceCostForLevel(lvl)
+		if g != wantGold[lvl] || s != lvl+2 {
+			t.Fatalf("+%d -> +%d costs %d gold/%d shards, want %d/%d", lvl, lvl+1, g, s, wantGold[lvl], lvl+2)
+		}
+	}
+
+	_, p := newInstanceTestProfile(t)
+	// A second, untouched profile isolates the curve's stat gain from quest XP the enhance attempts may grant p.
+	_, ref := newInstanceTestProfile(t)
+	// An empty slot shows the flat per-level gain alone (an equipped item adds its own stats times EnhanceItemScale on top).
+	slot := -1
+	for i, name := range progression.EquipmentSlotNames {
+		if _, worn := ref.Equip.Equipped(name); !worn {
+			slot = i
+			break
+		}
+	}
+	if slot < 0 {
+		t.Fatal("a fresh character has no empty equipment slot")
+	}
+	base := ref.StatBonuses()
+	totalGold, totalShards := 0, 0
+	for lvl := range progression.MaxEnhanceLevel {
+		g, s := progression.EnhanceCostForLevel(lvl)
+		totalGold += g
+		totalShards += s
+	}
+	p.Gold = totalGold
+	setShards(t, p, totalShards)
+	for want := 1; want <= progression.MaxEnhanceLevel; want++ {
+		got, err := p.EnhanceSlot(slot)
+		if err != nil || got != want {
+			t.Fatalf("attempt %d: level %d err %v (an affordable attempt must always succeed)", want, got, err)
+		}
+		ref.Enhance[slot] = want
+		b := ref.StatBonuses()
+		hp, pow := progression.EnhanceFlatBonus(want)
+		if hp != float64(want)*curve.PerLevel.Health || pow != float64(want)*curve.PerLevel.Power {
+			t.Fatalf("+%d flat gain %.0f hp / %.0f power", want, hp, pow)
+		}
+		if math.Abs(b.MaxHealth-base.MaxHealth-hp) > 1e-6 || math.Abs(b.PowerBonus-base.PowerBonus-pow) > 1e-6 {
+			t.Fatalf("+%d stat gain %.1f hp / %.1f power, want %.1f / %.1f", want, b.MaxHealth-base.MaxHealth, b.PowerBonus-base.PowerBonus, hp, pow)
+		}
+		if scale := progression.EnhanceItemScale(want); math.Abs(scale-(1+float64(want)*curve.PerLevel.ItemStatPct)) > 1e-9 {
+			t.Fatalf("+%d item scale %.2f", want, scale)
+		}
+	}
+	if p.Gold != 0 || p.Bag.Count("aether-shard") != 0 {
+		t.Fatalf("+0 -> +10 left %d gold / %d shards, want exactly the table total spent", p.Gold, p.Bag.Count("aether-shard"))
+	}
+	if lvl, err := p.EnhanceSlot(slot); err == nil || lvl != progression.MaxEnhanceLevel {
+		t.Fatalf("enhancing past +10: level %d err %v", lvl, err)
+	}
+}
+
+func TestEnhanceRefusesWithoutFullPaymentAndChargesNothing(t *testing.T) {
+	_, p := newInstanceTestProfile(t)
+	g, s := progression.EnhanceCostForLevel(0)
+	for _, c := range []struct {
+		name         string
+		gold, shards int
+	}{
+		{"one gold short", g - 1, s},
+		{"one shard short", g, s - 1},
+	} {
+		p.Gold = c.gold
+		setShards(t, p, c.shards)
+		if lvl, err := p.EnhanceSlot(2); err == nil || lvl != 0 {
+			t.Fatalf("%s: enhanced to +%d", c.name, lvl)
+		}
+		if p.Gold != c.gold || p.Bag.Count("aether-shard") != c.shards || p.Enhance[2] != 0 {
+			t.Fatalf("%s: charged to %d gold/%d shards", c.name, p.Gold, p.Bag.Count("aether-shard"))
+		}
+	}
+	if _, err := p.EnhanceSlot(-1); err == nil {
+		t.Fatal("negative slot accepted")
+	}
+	if _, err := p.EnhanceSlot(len(progression.EquipmentSlotNames)); err == nil {
+		t.Fatal("slot past the paperdoll accepted")
 	}
 }

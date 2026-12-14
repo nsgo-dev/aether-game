@@ -84,7 +84,7 @@ func stageHub(root, folder, district string) error {
 	if err != nil {
 		return err
 	}
-	atlasData, err := os.ReadFile(filepath.Join(root, "assets", "landscape", "ground.jpg"))
+	atlasData, err := os.ReadFile(filepath.Join(root, "resources", "zones", "landscape", "ground.jpg"))
 	if err != nil {
 		return err
 	}

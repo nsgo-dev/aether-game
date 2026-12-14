@@ -15,7 +15,9 @@ const (
 
 const (
 	// MaxFriends is the maximum number of friends (including blocked ones) per character.
-	MaxFriends = 24
+	MaxFriends = 100
+	// LegacyFriendSlots is how many friends the fixed ProfileUpdate friend list and the index-based FriendAct* commands address (friend index 0..23); the rest of the list travels in paged protocol.ExtTagFriendPage blocks and is addressed by name (protocol.SocialCmd).
+	LegacyFriendSlots = 24
 	// MaxFriendRequests is the maximum number of pending incoming friend requests.
 	MaxFriendRequests = 8
 	// MaxFriendAffinity is the affinity cap per individual friend.
@@ -77,7 +79,7 @@ func (p *Profile) FriendBondStatBonus() (hp float64, power float64) {
 
 // SyncFriends makes p.Friends hold exactly the real friends named in friends (in that order), keeping affinity, gift and block state for friends already present and starting new ones at 20 affinity. pendingFrom lists friends with an unclaimed gift for this character today; requests replaces the incoming request list. It reports whether anything changed.
 func (p *Profile) SyncFriends(friends []string, pendingFrom map[string]bool, requests []FriendRequestRecord) bool {
-	p.ensureFriendGiftCycle(time.Now())
+	p.ensureFriendGiftCycle(p.Now())
 	old := make(map[string]FriendRecord, len(p.Friends))
 	for _, f := range p.Friends {
 		old[CanonicalName(f.Name)] = f
@@ -140,6 +142,23 @@ func (p *Profile) IsBlocking(name string) bool {
 	return false
 }
 
+// SyncFriendBlocks sets each friend's Blocked flag from isBlocked (the server block list is authoritative) and reports whether any flag changed. A newly blocked friend's pending gift is dropped.
+func (p *Profile) SyncFriendBlocks(isBlocked func(name string) bool) bool {
+	changed := false
+	for i := range p.Friends {
+		b := isBlocked(p.Friends[i].Name)
+		if p.Friends[i].Blocked == b {
+			continue
+		}
+		p.Friends[i].Blocked = b
+		if b {
+			p.Friends[i].GiftPending = false
+		}
+		changed = true
+	}
+	return changed
+}
+
 // ToggleBlockFriend moves a friend into or out of the blacklist.
 func (p *Profile) ToggleBlockFriend(idx int) (name string, blocked bool, err error) {
 	if idx < 0 || idx >= len(p.Friends) {
@@ -173,7 +192,7 @@ func (p *Profile) ensureFriendGiftCycle(now time.Time) {
 
 // SendFriendGift sends today's friendship gift to real friend idx, raising affinity and awarding reciprocity Gold + Aether Shard. The caller records the gift in the server friend registry so the friend can claim it.
 func (p *Profile) SendFriendGift(idx int) (string, error) {
-	p.ensureFriendGiftCycle(time.Now())
+	p.ensureFriendGiftCycle(p.Now())
 	if idx < 0 || idx >= len(p.Friends) {
 		return "", fmt.Errorf("progression: invalid friend index %d", idx)
 	}
@@ -198,7 +217,7 @@ func (p *Profile) SendFriendGift(idx int) (string, error) {
 
 // ClaimFriendGift claims the gift real friend idx sent today (GiftPending, synced from the server friend registry), granting Gold, a supply item (aether-shard x2 or health-potion x1), and +20 affinity. The caller consumes the gift in the registry first.
 func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string, qty int, err error) {
-	p.ensureFriendGiftCycle(time.Now())
+	p.ensureFriendGiftCycle(p.Now())
 	if idx < 0 || idx >= len(p.Friends) {
 		return "", 0, "", 0, fmt.Errorf("progression: invalid friend index %d", idx)
 	}
@@ -227,7 +246,7 @@ func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string
 
 // CanClaimFriendGift reports whether ClaimFriendGift(idx) would succeed right now, without changing anything.
 func (p *Profile) CanClaimFriendGift(idx int) bool {
-	p.ensureFriendGiftCycle(time.Now())
+	p.ensureFriendGiftCycle(p.Now())
 	if idx < 0 || idx >= len(p.Friends) || p.FriendGiftsClaimedToday >= MaxDailyFriendGifts {
 		return false
 	}

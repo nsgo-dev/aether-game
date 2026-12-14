@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("\a\x01 nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\x80nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn\x02\x06Cleric")

@@ -1,0 +1,165 @@
+# Combat rules shared by the authoritative simulation (pkg/sim), the stat formulas (pkg/progression/stats.go) and the client character panel. stats.yaml cannot carry these tables because stats.Parse refuses unknown fields, so they live here and Load cross-checks every effect name against stats.yaml.
+version: 1
+
+# Stat definitions. kind is primary (grown by level, gear and talents) or secondary (derived rates). Every formula below is implemented once in pkg/progression/stats.go and used by the pkg/sim damage, heal, dodge, cooldown and reaction math; floor and cap bound the final value, and softCap/softCapRate apply diminishing returns above softCap (only softCapRate of the excess counts).
+stats:
+  - id: attack
+    label: 攻击力
+    kind: primary
+    base: 100
+    floor: 25
+    formula: "attack = 100 + power (level, gear, enhancement, gems, guild and friend bonuses); outgoing damage = skill power x attack / 100 x (1 + talent damage%) x buff damage_mult"
+  - id: healing
+    label: 治疗强度
+    kind: primary
+    base: 100
+    floor: 25
+    formula: "healing = 100 + power; outgoing healing = skill heal x healing / 100 x (1 + talent heal%) x buff heal_mult"
+  - id: max_health
+    label: 生命上限
+    kind: primary
+    base: 0
+    formula: "max health = class maxHealth + 18 per level above 1 + gear, enhancement, talent, guild and set health"
+  - id: defense
+    label: 防御
+    kind: primary
+    base: 0
+    cap: 0.60
+    params:
+      k: 200
+      kPerLevel: 20
+    formula: "defense = class defense (classProfiles); mitigation = defense / (defense + k + kPerLevel x level), capped at 60%; incoming damage x (1 - mitigation)"
+  - id: crit_chance
+    label: 暴击率
+    kind: secondary
+    base: 0.15
+    floor: 0.05
+    softCap: 0.50
+    softCapRate: 0.5
+    cap: 0.75
+    formula: "crit chance = 0.15 + gear and talent crit + buff crit_bonus; above 50% only half of the excess counts; capped at 75%, never below 5%"
+  - id: crit_damage
+    label: 暴击伤害
+    kind: secondary
+    base: 1.65
+    cap: 2.50
+    formula: "crit damage multiplier = 1.65 + class critDamage + 0.10 while Arcane Surge is active; capped at 2.50x (critical heals use a flat 1.50x)"
+  - id: haste
+    label: 急速
+    kind: secondary
+    base: 0
+    softCap: 0.35
+    softCapRate: 0
+    cap: 0.45
+    formula: "cooldown scale = (1 - min(gear and talent cooldown reduction, 35%)) x 0.90 per haste buff (Scroll of Haste, Arcane Flask); haste = 1 - scale, capped at 45%; cooldowns and the global cooldown are multiplied by the scale"
+  - id: elemental_mastery
+    label: 元素精通
+    kind: secondary
+    base: 1.0
+    cap: 2.50
+    formula: "reaction multiplier = (1 + gear and talent reaction bonus) x 1.15 while the Arcane Flask is active; capped at 2.50x; multiplies every reaction's bonus damage"
+  - id: dodge
+    label: 闪避
+    kind: secondary
+    base: 0.05
+    cap: 0.30
+    formula: "dodge chance = 0.05 + class dodge + 0.04 while Taunt Resolve is active; capped at 30%"
+
+# Class-specific stat inputs (classes.yaml ids). Missing fields are zero.
+classProfiles:
+  vanguard:
+    defense: 110
+    dodge: 0.04
+  cleric:
+    defense: 12
+  arcanist:
+    critDamage: 0.10
+
+# Crowd control. Each kind names the stats.yaml effects that inflict it and the status tag those effects grant; the simulation enforces blocksMove / blocksCast while the tag is active and reads slow from the effect's move_speed modifier.
+crowdControl:
+  kinds:
+    - id: stun
+      tag: status.cc.stun
+      effects: [cc-stun]
+      blocksMove: true
+      blocksCast: true
+    - id: root
+      tag: status.cc.root
+      effects: [cc-root]
+      blocksMove: true
+    - id: slow
+      tag: status.cc.slow
+      effects: [frostbite]
+    - id: silence
+      tag: status.cc.silence
+      effects: [cc-silence]
+      blocksCast: true
+  # PvP diminishing returns, tracked per victim per kind: the 1st, 2nd and 3rd application within resetSec of the previous one last 100%, 50% and 25% of the base duration; after the 3rd the victim is immune to that kind for immunitySec.
+  diminishingReturns:
+    factors: [1.0, 0.5, 0.25]
+    immunitySec: 15
+    resetSec: 18
+  # Bosses ignore every crowd control kind except the listed exceptions.
+  bossImmune: true
+  bossExceptions:
+    - kind: slow
+      reason: "Slows still land on bosses so kiting and Frostbite pressure keep working; they never stop the boss."
+    - kind: interrupt
+      reason: "Interrupt skills still cancel interruptible boss casts; an interrupt is a cast cancel, not a lasting control effect."
+
+# Elemental reactions: an incoming element onto a target carrying another element's aura triggers the reaction (order does not matter). damageMult scales the triggering hit into bonus damage (times the caster's elemental mastery); applyEffect, when set, is a stats.yaml effect put on the target. A reaction cannot trigger again on the same target until icdSec has passed; while on cooldown the incoming element just replaces the aura.
+reactions:
+  - id: steamburst
+    label: Steamburst
+    elements: [ember, frost]
+    damageMult: 0.80
+    icdSec: 2.0
+    description: "Steam explosion: 80% of the triggering hit as bonus damage."
+  - id: flashfire
+    label: Flashfire
+    elements: [ember, storm]
+    damageMult: 0.65
+    applyEffect: sunder-armor
+    icdSec: 2.0
+    description: "Flashfire: 65% bonus damage and one Sunder Armor stack (+10% damage taken)."
+  - id: brittlecharge
+    label: Brittlecharge
+    elements: [frost, storm]
+    damageMult: 0.45
+    applyEffect: boss-exposed
+    icdSec: 3.0
+    description: "Brittlecharge: 45% bonus damage and Exposed (+30% damage taken for 5 s)."
+  - id: galespread
+    label: Galespread
+    elements: [gale, any]
+    damageMult: 0.50
+    applyEffect: frostbite
+    icdSec: 1.5
+    description: "Galespread: Gale scatters any other aura for 50% bonus damage and slows the target (Frostbite)."
+
+# Death and respawn.
+death:
+  # A dead player may release at once; one who has not released after autoReleaseSec is released automatically.
+  autoReleaseSec: 60
+  releaseHealthPct: 0.50
+  # Death cost applied on every release or resurrection.
+  costEffect: weakened
+  # Respawn protection: incoming damage is ignored for this long after a release or resurrection, ending early when the player attacks.
+  immunitySec: 3.5
+  # Ally resurrection (Radiant Resurrection, outside the 6-slot action bar): the classes allowed to cast it, its range, mana cost and cooldown, and the health and mana fraction it restores. It needs line of sight like any targeted cast.
+  resurrect:
+    label: Radiant Resurrection
+    classes: [cleric]
+    range: 30
+    manaCost: 30
+    cooldownSec: 60
+    healthPct: 0.35
+
+# Cast validation and movement.
+casting:
+  # Line of sight is checked on the open-world heightmap from eyeHeight above the caster's feet to eyeHeight above the target's, sampled every losStep metres.
+  eyeHeight: 1.6
+  losStep: 0.5
+movement:
+  # Horizontal speed over the mode's maximum by more than speedTolerance is clamped back to the maximum and flagged.
+  speedTolerance: 0.10

@@ -17,8 +17,255 @@ const (
 	bagCellSize = 52
 	bagCellGap  = 4
 	bagGridW    = bagCols*bagCellSize + (bagCols-1)*bagCellGap // 444
-	bagWinWidth = bagGridW + 24                                // 468
+	// The equipment column beside the grid: 3x6 cells of the bag cell size, as tall as the 6-row grid.
+	bagEquipCols = 3
+	bagEquipW    = bagEquipCols*bagCellSize + (bagEquipCols-1)*bagCellGap // 164
+	bagEquipGap  = 10
+	// bagContentW is the grid and the equipment column side by side; the window adds a 1.6 border and 12 padding on each side.
+	bagContentW = bagGridW + bagEquipGap + bagEquipW // 618
+	bagWinWidth = bagContentW + 2*(1.6+12)           // 645.2
 )
+
+// bagEquipLayout orders the 18 equipment slots in the bag's 3-column equipment column, head to feet, then jewellery and weapons.
+var bagEquipLayout = [protocol.EquipSlots]int{3, 4, 5, 6, 1, 7, 8, 9, 10, 11, 12, 13, 14, 15, 2, 16, 0, 17}
+
+// bagEquipShort is the short empty-cell label of each equipment slot index.
+var bagEquipShort = [protocol.EquipSlots]string{"主手", "胸甲", "饰品", "头部", "项链", "肩部", "披风", "衬衣", "战袍", "护腕", "手套", "腰带", "腿部", "鞋子", "戒指", "戒指", "饰品", "副手"}
+
+// bagDragKind says where a drag inside the bag window started.
+type bagDragKind uint8
+
+const (
+	bagDragNone bagDragKind = iota
+	bagDragBag
+	bagDragEquip
+)
+
+type bagDragSource struct {
+	kind bagDragKind
+	slot int
+}
+
+// bagConfirmKind is a destructive bag action waiting for the player's confirmation.
+type bagConfirmKind uint8
+
+const (
+	bagConfirmNone bagConfirmKind = iota
+	bagConfirmSalvage
+	bagConfirmDiscard
+	bagConfirmSalvageJunk
+)
+
+type bagConfirm struct {
+	kind   bagConfirmKind
+	slot   int
+	itemID string
+}
+
+// bagUX is the bag window's transient interaction state: the drag in flight, the last drop's feedback and the destroy confirmation. Inventory contents come only from the server profile; nothing here changes them locally.
+type bagUX struct {
+	drag      *core.Signal[bagDragSource]
+	note      *core.Signal[string]
+	confirm   *core.Signal[bagConfirm]
+	bagRefs   [progression.BagSize]core.Ref
+	equipRefs [protocol.EquipSlots]core.Ref
+	gridRef   core.Ref
+}
+
+func newBagUX(cx *core.Scope) *bagUX {
+	return &bagUX{
+		drag:    core.NewSignal(cx, bagDragSource{}),
+		note:    core.NewSignal(cx, ""),
+		confirm: core.NewSignal(cx, bagConfirm{}),
+	}
+}
+
+// itemIsEpicOrAbove reports whether destroying itemID needs a confirmation (4★ epic and 5★ legendary).
+func (a *clientApp) itemIsEpicOrAbove(itemID string) bool {
+	def, ok := a.bundle.Items.Item(itemID)
+	return ok && (def.HasTag("epic") || def.HasTag("legendary"))
+}
+
+// bagDropCommand maps a drag that ended at page point at to the server command it requests. ok is false when the drop does nothing; note then explains a refused drop (empty for a drop outside any target).
+func (a *clientApp) bagDropCommand(ux *bagUX, src bagDragSource, at core.Point) (cmd protocol.Command, ok bool, note string) {
+	prof := a.profileSig.Get()
+	if prof == nil {
+		return protocol.Command{}, false, ""
+	}
+	inside := func(r *core.Ref) bool {
+		b, placed := r.Bounds()
+		return placed && b.Contains(at)
+	}
+	switch src.kind {
+	case bagDragBag:
+		bi, has := bagItemAt(prof, src.slot)
+		if !has {
+			return protocol.Command{}, false, ""
+		}
+		for i := range ux.equipRefs {
+			if !inside(&ux.equipRefs[i]) {
+				continue
+			}
+			def, exists := a.bundle.Items.Item(bi.ItemID)
+			if !exists || def.Equip == "" {
+				return protocol.Command{}, false, fmt.Sprintf("%s 不是装备", zhItemByID(a.bundle, bi.ItemID))
+			}
+			if def.Equip != progression.EquipmentSlotNames[i] {
+				return protocol.Command{}, false, fmt.Sprintf("%s 只能穿戴在%s", zhItemByID(a.bundle, bi.ItemID), zhEquipSlotLabel(def.Equip))
+			}
+			return protocol.Command{Kind: protocol.CmdEquipBagSlot, Arg: uint8(src.slot)}, true, ""
+		}
+	case bagDragEquip:
+		if src.slot < 0 || src.slot >= protocol.EquipSlots || prof.Equipped[src.slot] == "" {
+			return protocol.Command{}, false, ""
+		}
+		if inside(&ux.gridRef) {
+			return protocol.Command{Kind: protocol.CmdUnequipSlot, Arg: uint8(src.slot)}, true, ""
+		}
+	}
+	return protocol.Command{}, false, ""
+}
+
+// bagPan follows a drag that starts on a bag or equipment cell and sends the resulting equip or unequip command when it is dropped on a target.
+func (a *clientApp) bagPan(ux *bagUX, src bagDragSource) func(core.PanEvent) {
+	return func(ev core.PanEvent) {
+		switch ev.Phase {
+		case core.GestureBegan:
+			prof := a.profileSig.Get()
+			switch src.kind {
+			case bagDragBag:
+				if _, has := bagItemAt(prof, src.slot); !has {
+					return
+				}
+			case bagDragEquip:
+				if prof == nil || prof.Equipped[src.slot] == "" {
+					return
+				}
+			}
+			ux.note.Set("")
+			ux.drag.Set(src)
+		case core.GestureEnded:
+			if ux.drag.Get() != src {
+				return
+			}
+			ux.drag.Set(bagDragSource{})
+			cmd, ok, note := a.bagDropCommand(ux, src, ev.PagePosition)
+			ux.note.Set(note)
+			if ok && a.session != nil {
+				_ = a.session.SendCommand(cmd)
+			}
+		case core.GestureCancelled:
+			if ux.drag.Get() == src {
+				ux.drag.Set(bagDragSource{})
+			}
+		}
+	}
+}
+
+// requestDestroy sends a salvage, discard or junk-salvage command, first asking for confirmation when it would destroy epic or legendary items.
+func (a *clientApp) requestDestroy(ux *bagUX, kind bagConfirmKind, slot int) {
+	prof := a.profileSig.Get()
+	if prof == nil {
+		return
+	}
+	switch kind {
+	case bagConfirmSalvage, bagConfirmDiscard:
+		bi, has := bagItemAt(prof, slot)
+		if !has {
+			return
+		}
+		if a.itemIsEpicOrAbove(bi.ItemID) {
+			ux.confirm.Set(bagConfirm{kind: kind, slot: slot, itemID: bi.ItemID})
+			return
+		}
+	case bagConfirmSalvageJunk:
+		if len(a.epicGearInBag(prof)) > 0 {
+			ux.confirm.Set(bagConfirm{kind: kind})
+			return
+		}
+	default:
+		return
+	}
+	a.sendDestroy(kind, slot)
+}
+
+// confirmDestroy runs the pending confirmation, refusing it when the confirmed bag slot no longer holds the item the player saw.
+func (a *clientApp) confirmDestroy(ux *bagUX) {
+	c := ux.confirm.Get()
+	ux.confirm.Set(bagConfirm{})
+	if c.kind == bagConfirmSalvage || c.kind == bagConfirmDiscard {
+		bi, has := bagItemAt(a.profileSig.Get(), c.slot)
+		if !has || bi.ItemID != c.itemID {
+			ux.note.Set("物品已变化，操作已取消")
+			return
+		}
+	}
+	a.sendDestroy(c.kind, c.slot)
+}
+
+func (a *clientApp) sendDestroy(kind bagConfirmKind, slot int) {
+	if a.session == nil {
+		return
+	}
+	switch kind {
+	case bagConfirmSalvage:
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageBagSlot, Arg: uint8(slot)})
+	case bagConfirmDiscard:
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdBankAction, Arg: protocol.BankActDiscardBagBase + uint8(slot)})
+	case bagConfirmSalvageJunk:
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageJunk})
+	}
+}
+
+// epicGearInBag lists the epic or legendary gear in the bag, which a junk salvage may break down.
+func (a *clientApp) epicGearInBag(prof *protocol.ProfileUpdate) []string {
+	if prof == nil {
+		return nil
+	}
+	var out []string
+	for _, b := range prof.Bag {
+		if b.ItemID == "" || b.Count == 0 {
+			continue
+		}
+		if def, ok := a.bundle.Items.Item(b.ItemID); ok && def.Equip != "" && a.itemIsEpicOrAbove(b.ItemID) {
+			out = append(out, zhItemByID(a.bundle, b.ItemID))
+		}
+	}
+	return out
+}
+
+// bagConfirmText is the title and body of the pending destroy confirmation.
+func (a *clientApp) bagConfirmText(c bagConfirm) (title, body string) {
+	switch c.kind {
+	case bagConfirmSalvage:
+		rar, _, _ := zhItemRarity(a.bundle, c.itemID)
+		return "分解" + rar + "物品？", fmt.Sprintf("%s 将被分解为金币和碎片，无法撤销。", zhItemByID(a.bundle, c.itemID))
+	case bagConfirmDiscard:
+		rar, _, _ := zhItemRarity(a.bundle, c.itemID)
+		return "丢弃" + rar + "物品？", fmt.Sprintf("%s 将被永久丢弃，无法撤销。", zhItemByID(a.bundle, c.itemID))
+	case bagConfirmSalvageJunk:
+		names := a.epicGearInBag(a.profileSig.Get())
+		list := ""
+		for i, n := range names {
+			if i == 3 {
+				list += fmt.Sprintf(" 等 %d 件", len(names))
+				break
+			}
+			if i > 0 {
+				list += "、"
+			}
+			list += n
+		}
+		return "批量分解含史诗装备", fmt.Sprintf("背包中的 %s 不是当前部位的最佳提升时会被一并分解，无法撤销。", list)
+	}
+	return "", ""
+}
+
+func (a *clientApp) bagModal() core.Node {
+	return core.Func(func(cx *core.Scope) core.Node {
+		return a.bagWindow(newBagUX(cx))
+	})
+}
 
 func bagItemAt(prof *protocol.ProfileUpdate, slot int) (protocol.BagItemView, bool) {
 	if prof == nil {
@@ -92,11 +339,8 @@ func (a *clientApp) itemStatsLine(itemID string) string {
 	return out
 }
 
-// bagModal renders a classic World of Warcraft Bagnon-style All-in-One Bag:
-// draggable header ("<Hero>的背包" + red/gold X), dense 8x6 square icon grid with
-// rarity borders & bottom-right stack counts, slim selected-item tooltip/equip strip,
-// toggleable bottom bag pouch bar, and WoW Gold/Silver/Copper currency footer.
-func (a *clientApp) bagModal() core.Node {
+// bagWindow renders the combined all-in-one bag: a draggable header ("<Hero>的背包" with a close button), a dense 8x6 square icon grid with rarity borders and bottom-right stack counts, a slim selected-item tooltip and equip strip, a toggleable bottom pouch bar, and a gold/silver/copper currency footer. An equipment column beside the grid takes drag-and-drop from bag cells (equip) and drags back onto the grid (unequip).
+func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 	fill := core.Style{
 		Position: core.Absolute,
 		Top:      core.Pt(0),
@@ -181,6 +425,7 @@ func (a *clientApp) bagModal() core.Node {
 				now := time.Now()
 				isDouble := ev.Clicks >= 2 || (lastClickSlot == slotIdx && now.Sub(lastClickAt) <= 450*time.Millisecond)
 				a.selectedBagSlot.Set(slotIdx)
+				ux.note.Set("")
 				if isDouble {
 					lastClickSlot = -1
 					lastClickAt = time.Time{}
@@ -190,15 +435,13 @@ func (a *clientApp) bagModal() core.Node {
 					lastClickAt = now
 				}
 			},
+			// Right-click uses or equips, like a double click; destroying lives behind the selected-item bar.
 			OnContextMenu: func(core.ContextMenuEvent) {
-				bi, ok := bagSlotAt(slotIdx)
-				if !ok || a.session == nil {
-					return
-				}
-				if def, exists := a.bundle.Items.Item(bi.ItemID); exists && def.Equip != "" {
-					_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageBagSlot, Arg: uint8(slotIdx)})
-				}
+				a.selectedBagSlot.Set(slotIdx)
+				activateBagSlot(slotIdx)
 			},
+			Ref:   &ux.bagRefs[slotIdx],
+			OnPan: a.bagPan(ux, bagDragSource{kind: bagDragBag, slot: slotIdx}),
 			OnMouseEnter: func(ev core.MouseEvent) {
 				a.setHoveredItem(itemHoverTarget{kind: hoverBagSlot, slotIdx: slotIdx, pos: ev.PagePosition})
 			},
@@ -221,6 +464,14 @@ func (a *clientApp) bagModal() core.Node {
 					}
 				}
 				if selected && ok {
+					border = aeGoldBorder
+					bw = 2.0
+				}
+				switch d := ux.drag.Get(); {
+				case d.kind == bagDragBag && d.slot == slotIdx:
+					op = core.Alpha(0.45)
+				case d.kind == bagDragEquip:
+					// Any grid cell takes an unequipped item; the server picks the first free slot.
 					border = aeGoldBorder
 					bw = 2.0
 				}
@@ -267,14 +518,14 @@ func (a *clientApp) bagModal() core.Node {
 								Position:     core.Absolute,
 								Left:         core.Pt(2),
 								Top:          core.Pt(2),
-								Background:   core.RGBA(0x0b0e1a, 0.82),
+								Background:   aeNightSlate.Faded(0.82),
 								BorderWidth:  0.8,
-								BorderColor:  core.RGB(0xfbbf24),
+								BorderColor:  aeAmber400,
 								CornerRadius: 3,
 								Padding:      core.Symmetric(0, 3),
 							},
 							Children: []core.Node{
-								core.Text{Content: "绑", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 8, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "绑", Style: core.Style{Color: aeAmber200, FontSize: 8, FontWeight: core.FontWeightBold}},
 							},
 						}
 					},
@@ -292,7 +543,7 @@ func (a *clientApp) bagModal() core.Node {
 								Position:     core.Absolute,
 								Right:        core.Pt(1),
 								Bottom:       core.Pt(1),
-								Background:   core.RGBA(0x05040a, 0.78),
+								Background:   aeVoidInk.Faded(0.78),
 								CornerRadius: 2,
 								Padding:      core.Symmetric(1, 4),
 							},
@@ -305,7 +556,145 @@ func (a *clientApp) bagModal() core.Node {
 										}
 										return fmt.Sprintf("%d", bi.Count)
 									},
-									Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeWhite, FontSize: 11.5, FontWeight: core.FontWeightBold},
+								},
+							},
+						}
+					},
+				},
+			},
+		}
+	}
+
+	equippedAt := func(slot int) (string, uint8) {
+		prof := a.profileSig.Get()
+		if prof == nil {
+			return "", 0
+		}
+		return prof.Equipped[slot], prof.Enhance[slot]
+	}
+	unequip := func(slot int) {
+		if id, _ := equippedAt(slot); id != "" && a.session != nil {
+			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdUnequipSlot, Arg: uint8(slot)})
+		}
+	}
+	lastEquipClick := -1
+	var lastEquipAt time.Time
+
+	equipSlotCell := func(slot int) core.Node {
+		return core.View{
+			TestID: fmt.Sprintf("bag-equip-%d", slot),
+			Role:   core.RoleButton,
+			Label:  zhEquipSlotLabel(progression.EquipmentSlotNames[slot]),
+			OnPress: func(ev core.PressEvent) {
+				now := time.Now()
+				if ev.Clicks >= 2 || (lastEquipClick == slot && now.Sub(lastEquipAt) <= 450*time.Millisecond) {
+					lastEquipClick = -1
+					lastEquipAt = time.Time{}
+					unequip(slot)
+					return
+				}
+				lastEquipClick = slot
+				lastEquipAt = now
+			},
+			OnContextMenu: func(core.ContextMenuEvent) { unequip(slot) },
+			Ref:           &ux.equipRefs[slot],
+			OnPan:         a.bagPan(ux, bagDragSource{kind: bagDragEquip, slot: slot}),
+			OnMouseEnter: func(ev core.MouseEvent) {
+				a.setHoveredItem(itemHoverTarget{kind: hoverBagEquipSlot, slotIdx: slot, pos: ev.PagePosition})
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				a.clearHoveredItem(hoverBagEquipSlot, slot)
+			},
+			StyleFunc: func() core.Style {
+				id, _ := equippedAt(slot)
+				border := aeCreamBorder
+				bg := aeCreamAlt
+				bw := core.Points(1.0)
+				op := core.Alpha(1.0)
+				if id != "" {
+					bg = aeNavy
+					_, border, _ = zhItemRarity(a.bundle, id)
+					bw = 1.6
+				}
+				switch d := ux.drag.Get(); d.kind {
+				case bagDragBag:
+					// Light up the one slot the dragged item fits; dim the rest.
+					fits := false
+					if bi, ok := bagSlotAt(d.slot); ok {
+						if def, exists := a.bundle.Items.Item(bi.ItemID); exists {
+							fits = def.Equip == progression.EquipmentSlotNames[slot]
+						}
+					}
+					if fits {
+						border = aeGoldBorder
+						bw = 2.4
+					} else {
+						op = core.Alpha(0.45)
+					}
+				case bagDragEquip:
+					if d.slot == slot {
+						op = core.Alpha(0.45)
+					}
+				}
+				return core.Style{
+					Width:          core.Pt(bagCellSize),
+					Height:         core.Pt(bagCellSize),
+					Background:     bg,
+					BorderWidth:    bw,
+					BorderColor:    border,
+					CornerRadius:   8,
+					Opacity:        op,
+					Overflow:       core.Hidden,
+					JustifyContent: core.JustifyCenter,
+					AlignItems:     core.AlignCenter,
+				}
+			},
+			Children: []core.Node{
+				core.Show{
+					When: func() bool {
+						id, _ := equippedAt(slot)
+						return id != ""
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.Image{
+							SourceFunc: func() core.ImageSource {
+								id, _ := equippedAt(slot)
+								return itemIconSource(id)
+							},
+							Style: fill,
+						}
+					},
+					Else: func(*core.Scope) core.Node {
+						return core.Text{
+							Content: bagEquipShort[slot],
+							Style:   core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
+						}
+					},
+				},
+				core.Show{
+					When: func() bool {
+						_, enh := equippedAt(slot)
+						return enh > 0
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:     core.Absolute,
+								Right:        core.Pt(1),
+								Bottom:       core.Pt(1),
+								Background:   aeVoidInk.Faded(0.78),
+								CornerRadius: 2,
+								Padding:      core.Symmetric(1, 4),
+							},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										_, enh := equippedAt(slot)
+										return fmt.Sprintf("+%d", enh)
+									},
+									Style: core.Style{Color: aeAmber200, FontSize: 10.5, FontWeight: core.FontWeightBold},
 								},
 							},
 						}
@@ -396,14 +785,14 @@ func (a *clientApp) bagModal() core.Node {
 								Position:     core.Absolute,
 								Left:         core.Pt(2),
 								Top:          core.Pt(2),
-								Background:   core.RGBA(0x0b0e1a, 0.82),
+								Background:   aeNightSlate.Faded(0.82),
 								BorderWidth:  0.8,
-								BorderColor:  core.RGB(0xfbbf24),
+								BorderColor:  aeAmber400,
 								CornerRadius: 3,
 								Padding:      core.Symmetric(0, 3),
 							},
 							Children: []core.Node{
-								core.Text{Content: "绑", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 8, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "绑", Style: core.Style{Color: aeAmber200, FontSize: 8, FontWeight: core.FontWeightBold}},
 							},
 						}
 					},
@@ -420,7 +809,7 @@ func (a *clientApp) bagModal() core.Node {
 								Position:     core.Absolute,
 								Right:        core.Pt(1),
 								Bottom:       core.Pt(1),
-								Background:   core.RGBA(0x05040a, 0.78),
+								Background:   aeVoidInk.Faded(0.78),
 								CornerRadius: 2,
 								Padding:      core.Symmetric(1, 4),
 							},
@@ -433,7 +822,7 @@ func (a *clientApp) bagModal() core.Node {
 										}
 										return fmt.Sprintf("%d", bi.Count)
 									},
-									Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeWhite, FontSize: 11.5, FontWeight: core.FontWeightBold},
 								},
 							},
 						}
@@ -459,6 +848,17 @@ func (a *clientApp) bagModal() core.Node {
 		bankRows[r] = core.View{
 			Style:    core.Style{Direction: core.Row, Gap: bagCellGap},
 			Children: bcells,
+		}
+	}
+	equipRows := make([]core.Node, len(bagEquipLayout)/bagEquipCols)
+	for r := range equipRows {
+		cells := make([]core.Node, bagEquipCols)
+		for c := range bagEquipCols {
+			cells[c] = equipSlotCell(bagEquipLayout[r*bagEquipCols+c])
+		}
+		equipRows[r] = core.View{
+			Style:    core.Style{Direction: core.Row, Gap: bagCellGap},
+			Children: cells,
 		}
 	}
 
@@ -550,7 +950,7 @@ func (a *clientApp) bagModal() core.Node {
 		return recipeRows
 	}
 
-	pouchSlot := func(artName string, borderHex uint32) core.Node {
+	pouchSlot := func(artName string, border core.Color) core.Node {
 		return core.Image{
 			Source: artImageSource(artName),
 			Style: core.Style{
@@ -558,26 +958,26 @@ func (a *clientApp) bagModal() core.Node {
 				Height:       core.Pt(38),
 				CornerRadius: 2,
 				BorderWidth:  1.2,
-				BorderColor:  core.RGB(borderHex),
+				BorderColor:  border,
 				Overflow:     core.Hidden,
 			},
 		}
 	}
 
-	coinDot := func(hex uint32) core.Node {
+	coinDot := func(fill core.Color) core.Node {
 		return core.View{
 			Style: core.Style{
 				Width:        core.Pt(10),
 				Height:       core.Pt(10),
 				CornerRadius: 5,
-				Background:   core.RGB(hex),
+				Background:   fill,
 				BorderWidth:  0.8,
-				BorderColor:  core.RGBA(0x000000, 0.55),
+				BorderColor:  aeBlack.Faded(0.55),
 			},
 		}
 	}
 
-	return base.FloatingWindow{
+	return a.fitPanelWindow(bagContentW, base.FloatingWindow{
 		ID:            "bag",
 		TestID:        "bag-modal",
 		Stack:         a.winStack,
@@ -654,9 +1054,9 @@ func (a *clientApp) bagModal() core.Node {
 					bg = aeNavy
 					fg = aeGoldText
 				} else if danger {
-					bg = core.RGB(0xfef2f2)
-					border = core.RGB(0xfca5a5)
-					fg = core.RGB(0xb91c1c)
+					bg = aeRed50
+					border = aeRed300
+					fg = aeRed700
 				}
 				return base.Button{
 					TestID:  testID,
@@ -727,11 +1127,12 @@ func (a *clientApp) bagModal() core.Node {
 											Padding:      core.Symmetric(3, 9),
 										},
 										Children: []core.Node{
-											core.Text{Content: "专业 K", Style: core.Style{Color: aeGoldBtnText, FontSize: 10, FontWeight: core.FontWeightBold}},
+											core.Text{ContentFunc: func() string { return "专业 " + a.inputHint("professions") }, Style: core.Style{Color: aeGoldBtnText, FontSize: 10, FontWeight: core.FontWeightBold}},
 										},
 									},
 									base.Button{
 										TestID: "bag-close",
+										Ref:    a.pad.entry("bag"),
 										OnPress: func(core.PressEvent) {
 											a.bagOpen.Set(false)
 										},
@@ -784,9 +1185,7 @@ func (a *clientApp) bagModal() core.Node {
 												}
 											}),
 											miniActBtn("bag-salvage-junk", "清垃圾", false, true, func() {
-												if a.session != nil {
-													_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageJunk})
-												}
+												a.requestDestroy(ux, bagConfirmSalvageJunk, 0)
 											}),
 										},
 									},
@@ -848,8 +1247,20 @@ func (a *clientApp) bagModal() core.Node {
 						When: func() bool { return a.bagTab.Get() == 0 },
 						Then: func(*core.Scope) core.Node {
 							return core.View{
-								Style:    core.Style{Gap: bagCellGap},
-								Children: gridRows,
+								Style: core.Style{Direction: core.Row, Gap: bagEquipGap},
+								Children: []core.Node{
+									core.View{
+										TestID:   "bag-equip-column",
+										Style:    core.Style{Gap: bagCellGap},
+										Children: equipRows,
+									},
+									core.View{
+										TestID:   "bag-grid",
+										Ref:      &ux.gridRef,
+										Style:    core.Style{Gap: bagCellGap},
+										Children: gridRows,
+									},
+								},
 							}
 						},
 					},
@@ -858,7 +1269,7 @@ func (a *clientApp) bagModal() core.Node {
 						Then: func(*core.Scope) core.Node {
 							return core.View{
 								TestID:   "bank-grid",
-								Style:    core.Style{Gap: bagCellGap},
+								Style:    core.Style{Gap: bagCellGap, AlignSelf: core.AlignCenter},
 								Children: bankRows,
 							}
 						},
@@ -914,10 +1325,14 @@ func (a *clientApp) bagModal() core.Node {
 												Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 											},
 											core.Text{
+												TestID: "bag-selected-sub",
 												ContentFunc: func() string {
+													if note := ux.note.Get(); note != "" {
+														return note
+													}
 													bi, ok := bagSlotAt(a.selectedBagSlot.Get())
 													if !ok {
-														return "双击快捷使用/穿戴 · 可拆分堆叠或存入仓库"
+														return "双击或右键使用/穿戴 · 拖到装备栏穿戴"
 													}
 													sb, bk := progression.UnpackItemFlags(bi.Flags)
 													if bk == progression.BindNone {
@@ -974,12 +1389,13 @@ func (a *clientApp) bagModal() core.Node {
 														},
 														Then: func(*core.Scope) core.Node {
 															return miniActBtn("bag-act-salvage", "分解", false, true, func() {
-																if a.session != nil {
-																	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageBagSlot, Arg: uint8(a.selectedBagSlot.Get())})
-																}
+																a.requestDestroy(ux, bagConfirmSalvage, a.selectedBagSlot.Get())
 															})
 														},
 													},
+													miniActBtn("bag-act-discard", "丢弃", false, true, func() {
+														a.requestDestroy(ux, bagConfirmDiscard, a.selectedBagSlot.Get())
+													}),
 												},
 											}
 										},
@@ -1082,12 +1498,12 @@ func (a *clientApp) bagModal() core.Node {
 							return core.View{
 								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Padding: core.Edges{Top: 2}},
 								Children: []core.Node{
-									pouchSlot("bag_pouch_0.jpg", 0xb8a070),
-									pouchSlot("bag_pouch_0.jpg", 0xb8a070),
-									pouchSlot("bag_pouch_1.jpg", 0x3b82f6),
-									pouchSlot("bag_pouch_2.jpg", 0x7c3aed),
-									pouchSlot("bag_pouch_2.jpg", 0x7c3aed),
-									pouchSlot("bag_pouch_3.jpg", 0x64748b),
+									pouchSlot("bag_pouch_0.jpg", aeLeather),
+									pouchSlot("bag_pouch_0.jpg", aeLeather),
+									pouchSlot("bag_pouch_1.jpg", aeBlue500),
+									pouchSlot("bag_pouch_2.jpg", aeViolet600),
+									pouchSlot("bag_pouch_2.jpg", aeViolet600),
+									pouchSlot("bag_pouch_3.jpg", aeSlate500),
 								},
 							}
 						},
@@ -1122,7 +1538,7 @@ func (a *clientApp) bagModal() core.Node {
 										ContentFunc: func() string {
 											return fmt.Sprintf("碎片 %d", shardCountInProfile(a.profileSig.Get()))
 										},
-										Style: core.Style{Color: core.RGB(0x0f766e), FontSize: 11, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeTeal700, FontSize: 11, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										TestID: "bag-valor-count",
@@ -1132,7 +1548,7 @@ func (a *clientApp) bagModal() core.Node {
 											}
 											return ""
 										},
-										Style: core.Style{Color: core.RGB(0x1d4ed8), FontSize: 11, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeBlue700, FontSize: 11, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										TestID: "bag-crystal-count",
@@ -1142,7 +1558,7 @@ func (a *clientApp) bagModal() core.Node {
 											}
 											return fmt.Sprintf("结晶 %d", a.crystals.Get())
 										},
-										Style: core.Style{Color: core.RGB(0x6d28d9), FontSize: 11, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeViolet700, FontSize: 11, FontWeight: core.FontWeightBold},
 									},
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
@@ -1153,15 +1569,80 @@ func (a *clientApp) bagModal() core.Node {
 												},
 												Style: core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
 											},
-											coinDot(0xeab308),
+											coinDot(aeYellow500),
 										},
 									},
 								},
 							},
 						},
 					},
+
+					// Destroy confirmation for epic and legendary items (salvage, discard, junk salvage)
+					core.Show{
+						When: func() bool { return ux.confirm.Get().kind != bagConfirmNone },
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "bag-confirm",
+								Role:   core.RoleDialog,
+								Style: core.Style{
+									Position:       core.Absolute,
+									Top:            core.Pt(-11),
+									Right:          core.Pt(-12),
+									Bottom:         core.Pt(-11),
+									Left:           core.Pt(-12),
+									Background:     aeNightSlate.Faded(0.55),
+									CornerRadius:   16,
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+									ZIndex:         10,
+								},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{
+											Width:        core.Pt(320),
+											Background:   aeCreamBg,
+											BorderWidth:  1.6,
+											BorderColor:  aePurple500,
+											CornerRadius: 12,
+											Padding:      core.All(14),
+											Gap:          10,
+										},
+										Children: []core.Node{
+											core.Text{
+												TestID: "bag-confirm-title",
+												ContentFunc: func() string {
+													title, _ := a.bagConfirmText(ux.confirm.Get())
+													return title
+												},
+												Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
+											},
+											core.Text{
+												TestID: "bag-confirm-body",
+												ContentFunc: func() string {
+													_, body := a.bagConfirmText(ux.confirm.Get())
+													return body
+												},
+												Style: core.Style{Color: aeTextSubOnCr, FontSize: 11, LineHeight: 16},
+											},
+											core.View{
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifyEnd, Gap: 8},
+												Children: []core.Node{
+													miniActBtn("bag-confirm-cancel", "取消", false, false, func() {
+														ux.confirm.Set(bagConfirm{})
+													}),
+													miniActBtn("bag-confirm-ok", "确认", false, true, func() {
+														a.confirmDestroy(ux)
+													}),
+												},
+											},
+										},
+									},
+								},
+							}
+						},
+					},
 				},
 			}
 		},
-	}
+	})
 }

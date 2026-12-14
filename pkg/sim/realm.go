@@ -14,9 +14,10 @@ func (w *World) buildRealmSystemView(p *playerState) *protocol.RealmSystemView {
 	}
 	prof := p.profile
 	prof.EnsureRealmInitialized()
+	prof.EnsurePvPSeason(w.now())
 	power := prof.CombatPowerScore()
 	prosp := prof.HomesteadProsperity()
-	// SelfRanks are the character's real places on the server leaderboards (level, PvP rating, achievements, Mythic+), computed from stored profiles; 0 = not ranked yet.
+	// SelfRanks are the character's real places on the server leaderboards (level, PvP rating, achievements, best Mythic Ascent keystone), computed from stored profiles; 0 = not ranked yet.
 	_, ranks := w.social().Leaderboards(prof.Name)
 	var selfRanks [4]uint8
 	for i, r := range ranks {
@@ -59,8 +60,12 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 	var notice string
 
 	switch {
-	case arg <= protocol.RealmActDuelDecline:
+	case arg <= protocol.RealmActDuelDecline || arg == protocol.RealmActArena2v2Queue:
 		// Arena / Battleground queues, practice matches and duels are real fights (pvp.go).
+		if other := w.duelCounterpart(p, arg); other != "" && w.social().Blocked(p.name, other) {
+			w.markProfileDirty(p.peerID, protocol.Noticef("无法与 %s 切磋：对方拒绝与你互动", other))
+			return
+		}
 		w.handlePvPAction(p, arg)
 		return
 
@@ -113,7 +118,7 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 	case arg == protocol.RealmActHomeHarvest:
 		gold, shards, essence := prof.HarvestHomestead()
 		if gold == 0 && shards == 0 && essence == 0 {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("今日庄园收获次数已达上限（%d/%d）", progression.MaxDailyHomesteadHarvests, progression.MaxDailyHomesteadHarvests))
+			w.markProfileDirty(p.peerID, protocol.Noticef("今日庄园收获次数已达上限（%d/%d）", progression.MaxDailyHomesteadHarvests, progression.MaxDailyHomesteadHarvests))
 			return
 		}
 		notice = fmt.Sprintf("星穹庄园收获：+%d 金币、+%d 以太碎片", gold, shards)
@@ -151,7 +156,7 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 			}
 		}
 		if best == 0 {
-			w.markProfileDirty(p.peerID, "尚未进入任何全服排行榜，排行榜每分钟根据全服角色存档刷新")
+			w.markProfileDirty(p.peerID, protocol.Noticef("尚未进入任何全服排行榜，排行榜每分钟根据全服角色存档刷新"))
 			return
 		}
 		crystals, gold, err := prof.ClaimWeeklyLeaderboardReward(best)
@@ -186,7 +191,17 @@ func (w *World) handleRealmChatCommand(p *playerState, text, lower string) (prot
 	switch {
 	case lower == "/duel" || strings.HasPrefix(lower, "/duel "):
 		// Replies to realm commands only concern the asker; the duel target hears about a challenge through its own notice.
-		return privateReplyFrom(p, "荣耀殿堂", w.challengeDuelByName(p, strings.TrimSpace(text[len("/duel"):]))), true
+		name := strings.TrimSpace(text[len("/duel"):])
+		other := name
+		if other == "" {
+			if from := w.players[p.soc.duelFrom]; from != nil {
+				other = from.name
+			}
+		}
+		if other != "" && w.social().Blocked(p.name, other) {
+			return privateReplyFrom(p, "荣耀殿堂", "无法与 "+other+" 切磋："+errBlocked.Error()), true
+		}
+		return privateReplyFrom(p, "荣耀殿堂", w.challengeDuelByName(p, name)), true
 	case lower == "/pvp":
 		rv := w.buildRealmSystemView(p)
 		rankName := progression.PvPRankNames[min(int(rv.PvPRank), len(progression.PvPRankNames)-1)]
@@ -257,4 +272,19 @@ func (w *World) onRealmBossClear(p *playerState, encounterIdx uint8) {
 	p.profile.RecordCodexKill(codexIdx)
 	p.profile.AddFactionRep(0, 80)
 	p.profile.AddFactionRep(1, 120)
+}
+
+// duelCounterpart returns the name of the other player a duel action (challenge a candidate, or accept the pending challenge) involves, or "" for other realm actions.
+func (w *World) duelCounterpart(p *playerState, arg uint8) string {
+	switch {
+	case arg >= protocol.RealmActDuelBase && arg < protocol.RealmActDuelBase+protocol.MaxDuelCandidates:
+		if cands := w.duelCandidates(p); int(arg-protocol.RealmActDuelBase) < len(cands) {
+			return cands[arg-protocol.RealmActDuelBase].name
+		}
+	case arg == protocol.RealmActDuelAccept:
+		if from := w.players[p.soc.duelFrom]; from != nil {
+			return from.name
+		}
+	}
+	return ""
 }

@@ -1,48 +1,76 @@
 # yaml-language-server: $schema=https://nsgo.games/schemas/loot.v1.json
+#
+# Loot rules (validated by data.Load):
+# - Every boss table (5-player final bosses, wing mini-bosses, raid bosses) is personal loot: each player rolls the "<table>@<role>" copy data.Load derives for their class role (tank / healer / dps), with gear not built for that role (item_meta.yaml roles) filtered out.
+# - Every boss table carries an epic pity rule whose target sub-table holds only epic-or-better gear and whose guaranteeAt is at most data.EpicPityKills (8). Each kill makes at least one pick, so a player gets an epic within 8 kills of that boss; the counters live in the player's save (lootPity) and survive relog.
+# - Trash, mini-boss and wild-monster tables only name items from items.yaml.
 version: 1
 tables:
+  # ---- Aether Spire ----
   - name: boss-sentinel
     rolls:
       min: 1
-      max: 2
+      max: 1
     guaranteed:
       - item: aether-shard
         count:
           min: 3
           max: 6
     entries:
-      - item: skyward-blade
-        weight: 2.0
+      - item: zenith-blade
+        weight: 1.0
       - item: knight-cuirass
-        weight: 2.0
-      - item: celestial-staff
-        weight: 1.8
-      - item: starweave-robe
-        weight: 2.0
-      - item: valkyrie-diadem
-        weight: 2.0
-      - item: zephyr-amulet
-        weight: 1.8
-      - item: celestial-girdle
-        weight: 1.8
-      - item: radiant-aegis
-        weight: 2.0
+        weight: 1.0
       - item: windcleaver-axe
-        weight: 1.8
+        weight: 1.0
       - item: windwood-buckler
-        weight: 1.8
-      - item: sakura-kimono
-        weight: 1.4
-      - item: sakura-bow
-        weight: 1.4
-      - item: windsong-signet
-        weight: 1.2
-      - item: starlight-helm
-        weight: 1.4
-      - item: silverwing-boots
-        weight: 1.4
+        weight: 1.0
       - item: moonsilk-shirt
-        weight: 1.2
+        weight: 0.8
+      - item: wayfarer-hood
+        weight: 1.0
+      - item: spire-scout-spaulders
+        weight: 1.0
+      - item: spire-scout-gloves
+        weight: 1.0
+      - item: gale-chime-talisman
+        weight: 1.0
+      - item: willow-focus-rod
+        weight: 1.0
+      - item: tideglass-orb
+        weight: 1.0
+      - item: gale-knot-choker
+        weight: 1.0
+      - table: sentinel-epic
+        weight: 4.0
+    pity:
+      - name: epic-guarantee
+        table: sentinel-epic
+        guaranteeAt: 8
+  - name: sentinel-epic
+    entries:
+      - item: celestial-staff
+        weight: 1.0
+      - item: starweave-robe
+        weight: 1.0
+      - item: valkyrie-diadem
+        weight: 1.0
+      - item: zephyr-amulet
+        weight: 1.0
+      - item: celestial-girdle
+        weight: 1.0
+      - item: radiant-aegis
+        weight: 1.0
+      - item: sakura-kimono
+        weight: 0.8
+      - item: sakura-bow
+        weight: 0.8
+      - item: windsong-signet
+        weight: 0.8
+      - item: starlight-helm
+        weight: 0.8
+      - item: silverwing-boots
+        weight: 0.8
       - table: legendary-gear
         weight: 1.0
     pity:
@@ -65,44 +93,133 @@ tables:
         weight: 1
       - item: seraph-wings
         weight: 1
+  - name: miniboss-gale-warden
+    rolls:
+      min: 1
+      max: 1
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 2
+          max: 3
+    entries:
+      - item: spire-scout-sash
+        weight: 1.0
+      - item: spire-scout-treads
+        weight: 1.0
+      - item: spire-scout-cuffs
+        weight: 1.0
+      - item: wayfarer-cloak
+        weight: 1.0
+      - item: tidewatch-band
+        weight: 1.0
+      - item: windcleaver-axe
+        weight: 0.8
+      - item: tideglass-orb
+        weight: 0.8
+      - table: gale-warden-epic
+        weight: 2.0
+    pity:
+      - name: epic-guarantee
+        table: gale-warden-epic
+        guaranteeAt: 8
+  - name: gale-warden-epic
+    entries:
+      - item: windsong-signet
+        weight: 1.0
+      - item: lionheart-pauldrons
+        weight: 1.0
+      - item: windwing-cloak
+        weight: 1.0
+      - item: aether-order-tabard
+        weight: 1.0
+      - item: phoenix-ember-charm
+        weight: 1.0
+  - name: trash-aether-spire
+    rolls:
+      min: 1
+      max: 1
+    entries:
+      - nothing: true
+        weight: 6.0
+      - item: health-potion
+        weight: 1.5
+      - item: mana-potion
+        weight: 1.2
+      - item: aether-shard
+        weight: 1.5
+      - item: linen-undershirt
+        weight: 0.3
+      - item: militia-tabard
+        weight: 0.3
+      - item: copper-loop
+        weight: 0.3
+      - item: riverstone-locket
+        weight: 0.3
+      - item: apprentice-focus
+        weight: 0.3
+
+  # ---- Frostspire Sanctum ----
   - name: boss-glacial
     rolls:
       min: 1
-      max: 2
+      max: 1
     guaranteed:
       - item: aether-shard
         count:
           min: 5
           max: 8
     entries:
+      - item: spire-scout-sash
+        weight: 1.0
+      - item: spire-scout-treads
+        weight: 1.0
+      - item: wayfarer-leggings
+        weight: 1.0
+      - item: wayfarer-cloak
+        weight: 1.0
+      - item: tidewatch-band
+        weight: 1.0
+      - item: spidersilk-undershirt
+        weight: 1.0
+      - item: tideglass-orb
+        weight: 1.0
+      - item: windcleaver-axe
+        weight: 1.0
+      - item: knight-cuirass
+        weight: 1.0
+      - table: glacial-epic
+        weight: 3.5
+    pity:
+      - name: epic-guarantee
+        table: glacial-epic
+        guaranteeAt: 8
+  - name: glacial-epic
+    entries:
       - item: glacier-blade
-        weight: 2.0
+        weight: 1.0
       - item: frostweave-mantle
-        weight: 2.2
+        weight: 1.0
       - item: frostfang-pauldrons
-        weight: 2.2
+        weight: 1.0
       - item: starforged-gauntlets
-        weight: 2.0
+        weight: 1.0
       - item: glacial-cuisses
-        weight: 2.0
+        weight: 1.0
       - item: starlight-wand
-        weight: 1.8
+        weight: 0.9
       - item: silverwing-crossbow
-        weight: 1.8
+        weight: 0.9
       - item: celestial-codex
-        weight: 1.8
-      - item: azure-academy-uniform
-        weight: 1.5
+        weight: 0.9
       - item: academy-sailor-dress
-        weight: 1.5
-      - item: windsong-signet
-        weight: 1.2
+        weight: 0.8
       - item: mithril-bracers
-        weight: 1.4
+        weight: 0.7
       - item: obsidian-belt
-        weight: 1.4
+        weight: 0.7
       - item: crescent-pendant
-        weight: 1.3
+        weight: 0.7
       - table: frost-legendary
         weight: 1.1
     pity:
@@ -125,40 +242,133 @@ tables:
         weight: 1
       - item: royal-tower-shield
         weight: 1
+      - item: azure-academy-uniform
+        weight: 1
+  - name: miniboss-rime-weaver
+    rolls:
+      min: 1
+      max: 1
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 3
+          max: 5
+    entries:
+      - item: spire-scout-spaulders
+        weight: 1.0
+      - item: spire-scout-gloves
+        weight: 1.0
+      - item: wayfarer-hood
+        weight: 1.0
+      - item: gale-chime-talisman
+        weight: 1.0
+      - item: gale-knot-choker
+        weight: 1.0
+      - item: willow-focus-rod
+        weight: 0.8
+      - item: windwood-buckler
+        weight: 0.8
+      - table: rime-weaver-epic
+        weight: 2.0
+    pity:
+      - name: epic-guarantee
+        table: rime-weaver-epic
+        guaranteeAt: 8
+  - name: rime-weaver-epic
+    entries:
+      - item: glacierguard-spaulders
+        weight: 1.0
+      - item: glacierguard-grips
+        weight: 1.0
+      - item: glacierguard-cinch
+        weight: 1.0
+      - item: frostlace-ring
+        weight: 1.0
+      - item: rimefire-idol
+        weight: 1.0
+      - item: frostlight-tome
+        weight: 0.8
+  - name: trash-frostspire
+    rolls:
+      min: 1
+      max: 1
+    entries:
+      - nothing: true
+        weight: 6.0
+      - item: health-potion
+        weight: 1.4
+      - item: mana-potion
+        weight: 1.4
+      - item: frost-fish
+        weight: 1.0
+      - item: aether-shard
+        weight: 1.6
+      - item: linen-undershirt
+        weight: 0.3
+      - item: copper-loop
+        weight: 0.3
+      - item: apprentice-focus
+        weight: 0.3
+      - item: gem-sapphire
+        weight: 0.3
+
+  # ---- Astral Citadel ----
   - name: boss-astral
     rolls:
       min: 1
-      max: 2
+      max: 1
     guaranteed:
       - item: aether-shard
         count:
           min: 7
           max: 10
     entries:
+      - item: spire-scout-cuffs
+        weight: 1.0
+      - item: spire-scout-gloves
+        weight: 1.0
+      - item: wayfarer-hood
+        weight: 1.0
+      - item: gale-knot-choker
+        weight: 1.0
+      - item: gale-chime-talisman
+        weight: 1.0
+      - item: willow-focus-rod
+        weight: 1.0
+      - item: windwood-buckler
+        weight: 1.0
+      - item: zenith-blade
+        weight: 1.0
+      - table: astral-epic
+        weight: 3.5
+    pity:
+      - name: epic-guarantee
+        table: astral-epic
+        guaranteeAt: 8
+  - name: astral-epic
+    entries:
       - item: glacier-blade
-        weight: 1.6
+        weight: 0.8
       - item: frostweave-mantle
-        weight: 1.8
+        weight: 0.9
       - item: windstrider-boots
-        weight: 2.2
+        weight: 1.1
       - item: runic-vambraces
-        weight: 2.0
+        weight: 1.0
       - item: gleam-handbow
-        weight: 1.8
+        weight: 0.9
       - item: thorned-bulwark
-        weight: 1.8
+        weight: 0.9
       - item: ribbon-cape
-        weight: 1.5
+        weight: 0.8
       - item: sunfire-band
-        weight: 2.0
+        weight: 1.0
       - item: lionheart-pauldrons
-        weight: 1.4
+        weight: 0.7
       - item: sanctum-greaves
-        weight: 1.4
-      - item: astral-aegis-shield
-        weight: 1.3
+        weight: 0.7
       - item: phoenix-ember-charm
-        weight: 1.2
+        weight: 0.6
       - table: astral-legendary
         weight: 1.4
     pity:
@@ -185,6 +395,77 @@ tables:
         weight: 1
       - item: seraph-wings
         weight: 1
+  - name: miniboss-orbit-magistrate
+    rolls:
+      min: 1
+      max: 1
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 4
+          max: 6
+    entries:
+      - item: wayfarer-leggings
+        weight: 1.0
+      - item: wayfarer-cloak
+        weight: 1.0
+      - item: tidewatch-band
+        weight: 1.0
+      - item: spidersilk-undershirt
+        weight: 1.0
+      - item: spire-scout-treads
+        weight: 1.0
+      - item: tideglass-orb
+        weight: 0.8
+      - item: knight-cuirass
+        weight: 0.8
+      - item: spire-warden-tabard
+        weight: 0.8
+      - table: orbit-magistrate-epic
+        weight: 2.0
+    pity:
+      - name: epic-guarantee
+        table: orbit-magistrate-epic
+        guaranteeAt: 8
+  - name: orbit-magistrate-epic
+    entries:
+      - item: glacierguard-sabatons
+        weight: 1.0
+      - item: glacierguard-bindings
+        weight: 1.0
+      - item: frostbloom-reliquary
+        weight: 1.0
+      - item: amethyst-band
+        weight: 1.0
+      - item: ribbon-cape
+        weight: 1.0
+      - item: starlight-wand
+        weight: 0.8
+  - name: trash-astral-citadel
+    rolls:
+      min: 1
+      max: 1
+    entries:
+      - nothing: true
+        weight: 5.5
+      - item: health-potion
+        weight: 1.3
+      - item: mana-potion
+        weight: 1.3
+      - item: aether-shard
+        weight: 1.8
+      - item: starlight-essence
+        weight: 0.5
+      - item: riverstone-locket
+        weight: 0.3
+      - item: militia-tabard
+        weight: 0.3
+      - item: apprentice-focus
+        weight: 0.3
+      - item: gem-amethyst
+        weight: 0.3
+
+  # ---- Overworld monsters (data.WildMobLootTables) ----
   - name: wild-mob-common
     rolls:
       min: 1
@@ -204,7 +485,7 @@ tables:
         weight: 0.7
       - item: gem-emerald
         weight: 0.7
-      - item: skyward-blade
+      - item: zenith-blade
         weight: 0.4
       - item: knight-cuirass
         weight: 0.4
@@ -257,6 +538,29 @@ tables:
         weight: 1.0
       - item: astral-aegis-shield
         weight: 1.2
+
+  # ---- Raids ----
+  - name: trash-raid
+    rolls:
+      min: 1
+      max: 1
+    entries:
+      - nothing: true
+        weight: 4.0
+      - item: health-potion
+        weight: 1.5
+      - item: mana-potion
+        weight: 1.5
+      - item: aether-shard
+        weight: 2.0
+      - item: starlight-essence
+        weight: 0.8
+      - item: gem-topaz
+        weight: 0.4
+      - item: spire-warden-tabard
+        weight: 0.3
+      - item: frostlace-ring
+        weight: 0.2
   - name: boss-raid-warden
     rolls:
       min: 2
@@ -267,16 +571,22 @@ tables:
           min: 8
           max: 12
     entries:
-      - item: aether-aegis-plate
-        weight: 2.0
-      - item: frostfang-pauldrons
-        weight: 2.0
-      - item: royal-tower-shield
-        weight: 2.0
       - item: gem-ruby
         weight: 1.8
       - item: gem-topaz
         weight: 1.8
+      - item: starlight-essence
+        weight: 1.4
+      - table: raid-warden-gear
+        weight: 4.0
+    pity:
+      - name: epic-guarantee
+        table: raid-warden-gear
+        guaranteeAt: 3
+  - name: raid-warden-gear
+    entries:
+      - item: frostfang-pauldrons
+        weight: 2.0
       - item: dragonscale-gauntlets
         weight: 1.6
       - item: windwing-cloak
@@ -285,6 +595,10 @@ tables:
         weight: 1.4
       - item: crimson-signet
         weight: 1.4
+      - item: glacierguard-grips
+        weight: 1.2
+      - item: frostlight-tome
+        weight: 1.0
       - table: legendary-gear
         weight: 1.8
     pity:
@@ -296,12 +610,26 @@ tables:
   - name: boss-raid-twins
     rolls:
       min: 2
-      max: 3
+      max: 2
     guaranteed:
       - item: aether-shard
         count:
           min: 10
           max: 14
+    entries:
+      - item: gem-amethyst
+        weight: 2.0
+      - item: gem-diamond
+        weight: 1.6
+      - item: starlight-essence
+        weight: 1.4
+      - table: raid-twins-gear
+        weight: 4.0
+    pity:
+      - name: epic-guarantee
+        table: raid-twins-gear
+        guaranteeAt: 3
+  - name: raid-twins-gear
     entries:
       - item: frostweave-mantle
         weight: 2.0
@@ -309,16 +637,14 @@ tables:
         weight: 2.0
       - item: celestial-codex
         weight: 2.0
-      - item: gem-amethyst
-        weight: 2.0
-      - item: gem-diamond
-        weight: 1.6
       - item: glacial-cuisses
         weight: 1.8
       - item: starlight-wand
         weight: 1.6
       - item: amethyst-band
         weight: 1.6
+      - item: rimefire-idol
+        weight: 1.2
       - table: frost-legendary
         weight: 2.0
     pity:
@@ -330,7 +656,7 @@ tables:
   - name: boss-raid-eclipse
     rolls:
       min: 2
-      max: 3
+      max: 2
     guaranteed:
       - item: aether-shard
         count:
@@ -340,6 +666,18 @@ tables:
         count:
           min: 1
           max: 2
+    entries:
+      - item: gem-topaz
+        weight: 1.6
+      - item: starlight-essence
+        weight: 1.6
+      - table: raid-eclipse-gear
+        weight: 5.0
+    pity:
+      - name: epic-guarantee
+        table: raid-eclipse-gear
+        guaranteeAt: 3
+  - name: raid-eclipse-gear
     entries:
       - item: astral-greatsword
         weight: 2.2
@@ -357,8 +695,14 @@ tables:
         weight: 1.8
       - item: sunfire-band
         weight: 1.8
-      - item: phoenix-ember-charm
-        weight: 1.6
+      - item: orbit-heart-pendant
+        weight: 1.4
+      - item: starcore-seal
+        weight: 1.4
+      - item: arbiter-tabard
+        weight: 1.2
+      - item: astral-silk-undershirt
+        weight: 1.2
       - table: astral-legendary
         weight: 2.5
     pity:

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 )
 
@@ -34,15 +35,15 @@ func TestEveryWaterBodyIsDrawn(t *testing.T) {
 	}
 }
 
-// Each encounter's boss uses the model meant for it; in particular the raid's Abyssal Warden is no longer drawn as the wing 0 VRM siren.
+// Each encounter's boss uses the model sculpted for it; the raid bosses no longer reuse the dungeon sculpts in other tints.
 func TestEncounterBossModels(t *testing.T) {
 	want := map[uint8]int{
-		0: -1,
+		0: kilnBossSentinel,
 		1: kilnBossFrost,
 		2: kilnBossAstral,
-		3: kilnBossAbyssal,
-		4: kilnBossFrost,
-		5: kilnBossAstral,
+		3: kilnBossWarden,
+		4: kilnBossTwins,
+		5: kilnBossEmperor,
 		6: -1,
 	}
 	for idx, model := range want {
@@ -50,24 +51,17 @@ func TestEncounterBossModels(t *testing.T) {
 			t.Fatalf("encounter %d boss model = %d, want %d", idx, got, model)
 		}
 	}
-	if kilnBossModels[kilnBossAbyssal].file != kilnBossModels[kilnBossColossus].file {
-		t.Fatal("the abyssal boss must reuse the existing colossus sculpt")
-	}
-	if kilnBossModels[kilnBossAbyssal].base == kilnBossModels[kilnBossColossus].base {
-		t.Fatal("the abyssal boss needs its own tint")
-	}
 }
 
-// Two clients at the same wall time in the same biome show the same clock and the same automatic weather, while a manual override stays local.
+// Two clients that heard the server's world clock (the default schedule) at the same server instant show the same clock and weather in every biome, whatever their local time zone, the hour advances with the default day length, the weather changes as the server announces new periods, and a manual override stays local.
 func TestWeatherAndClockFollowWallTime(t *testing.T) {
 	at := time.Date(2026, 12, 12, 9, 41, 7, 0, time.UTC)
-	newAt := func() *weatherSystem {
-		ws := newWeatherSystem()
-		ws.now = func() time.Time { return at }
-		return ws
+	// following returns a client that received the server's default-schedule announcement for server time server at local time local, now showing local time *now.
+	following := func(server, local time.Time, now *time.Time) *weatherSystem {
+		return weatherOn(&fakeWorldClock{view: sim.WorldClockAt(server, sim.DayCycle{}), at: local, server: server}, now)
 	}
 	for _, biome := range []world.BiomeID{world.BiomeWindrise, world.BiomeDragonfrost, world.BiomeAmberCanyon, world.BiomeWetlands} {
-		a, b := newAt(), newAt()
+		a, b := following(at, at, &at), following(at, at, &at)
 		a.Step(0.05, protocol.ZoneHub, 0, biome)
 		b.Step(0.05, protocol.ZoneHub, 0, biome)
 		b.Step(0.05, protocol.ZoneHub, 0, biome)
@@ -76,24 +70,25 @@ func TestWeatherAndClockFollowWallTime(t *testing.T) {
 		}
 	}
 	// The same instant seen from another time zone is the same world time.
-	a, b := newAt(), newWeatherSystem()
-	b.now = func() time.Time { return at.In(time.FixedZone("UTC+9", 9*3600)) }
+	tokyo := at.In(time.FixedZone("UTC+9", 9*3600))
+	a, b := following(at, at, &at), following(at, tokyo, &tokyo)
 	a.Step(0.05, protocol.ZoneHub, 0, world.BiomeWetlands)
 	b.Step(0.05, protocol.ZoneHub, 0, world.BiomeWetlands)
 	if a.ClockString() != b.ClockString() || a.target != b.target {
 		t.Fatal("the world clock must not depend on the local time zone")
 	}
-	// The clock runs at one in-game minute per four real seconds.
-	later := newWeatherSystem()
-	later.now = func() time.Time { return at.Add(4 * time.Minute) }
+	// The clock follows the server's default day: sim.DefaultDayLength (48 real minutes) per in-game day, so 4 real minutes are 2 in-game hours.
+	fourLater := at.Add(4 * time.Minute)
+	later := following(at, at, &fourLater)
 	later.Step(0.05, protocol.ZoneHub, 0, world.BiomeWindrise)
 	a.Step(0.05, protocol.ZoneHub, 0, world.BiomeWindrise)
 	d := later.gameClockMin - a.gameClockMin
 	if d < 0 {
 		d += 24 * 60
 	}
-	if d < 59.9 || d > 60.1 {
-		t.Fatalf("4 real minutes advanced the world clock by %.2f in-game minutes, want 60", d)
+	want := float32(4*time.Minute) / float32(sim.DefaultDayLength) * 24 * 60
+	if d < want-0.1 || d > want+0.1 {
+		t.Fatalf("4 real minutes advanced the world clock by %.2f in-game minutes, want %.2f", d, want)
 	}
 	// A manual override is local and is not replaced by the shared schedule.
 	b.SetManual(WeatherSnow)
@@ -101,16 +96,15 @@ func TestWeatherAndClockFollowWallTime(t *testing.T) {
 	if b.target != WeatherSnow {
 		t.Fatalf("manual weather = %d, want Snow", b.target)
 	}
-	// The auto schedule changes with the cycle.
+	// The weather the server announces changes from one weather period to the next, and the client follows it.
 	seen := map[WeatherKind]bool{}
-	for i := range 7 {
-		ws := newWeatherSystem()
-		ts := at.Add(time.Duration(i*weatherCyclePeriodSec) * time.Second)
-		ws.now = func() time.Time { return ts }
+	for i := range 24 {
+		ts := at.Add(time.Duration(i) * sim.DefaultWeatherPeriod)
+		ws := following(ts, ts, &ts)
 		ws.Step(0.05, protocol.ZoneHub, 0, world.BiomeWindrise)
 		seen[ws.target] = true
 	}
 	if len(seen) < 3 {
-		t.Fatalf("a full Windrise cycle showed only %d weather kinds", len(seen))
+		t.Fatalf("24 Windrise weather periods showed only %d weather kinds", len(seen))
 	}
 }

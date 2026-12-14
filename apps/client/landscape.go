@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
+	"log"
 	"math"
 	"math/rand/v2"
 	"strings"
@@ -11,6 +14,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo/gpu"
 )
 
 // The 4x4 sheet combines nine building finishes, six ground finishes and a page of exact Kiln swatches for small details.
@@ -21,12 +25,16 @@ type landscapeAtlas struct {
 	spots map[uint32]math3d.Vec2
 }
 
-func newLandscapeAtlas(ground *image.RGBA) (*landscapeAtlas, error) {
-	craft, err := decodeArt("assets/landscape/craft.jpg")
-	if err != nil {
+func newLandscapeAtlas(ground, craft *image.RGBA) (*landscapeAtlas, error) {
+	a := &landscapeAtlas{image.NewRGBA(image.Rect(0, 0, 4*panel, 4*panel)), make(map[uint32]math3d.Vec2)}
+	if err := a.paintTiles(ground, craft); err != nil {
 		return nil, err
 	}
-	a := &landscapeAtlas{image.NewRGBA(image.Rect(0, 0, 4*panel, 4*panel)), make(map[uint32]math3d.Vec2)}
+	return a, nil
+}
+
+// paintTiles copies the fifteen finish panels from the ground and craft sheets. The sixteenth panel holds the Kiln swatches project adds, which it leaves alone, so the renderer repaints a projected atlas in place once the real sheets download.
+func (a *landscapeAtlas) paintTiles(ground, craft *image.RGBA) error {
 	for i, tile := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 5, 6, 7, 1, 1} {
 		src := craft
 		if i >= 9 && i < 14 {
@@ -34,13 +42,145 @@ func newLandscapeAtlas(ground *image.RGBA) (*landscapeAtlas, error) {
 		}
 		pitch := src.Bounds().Dx() / 3
 		if pitch < panel || src.Bounds().Dy() != pitch*3 {
-			return nil, fmt.Errorf("invalid landscape grid %v", src.Bounds())
+			return fmt.Errorf("invalid landscape grid %v", src.Bounds())
 		}
 		margin := (pitch - panel) / 2
 		x, y := i%4*panel, i/4*panel
 		draw.Draw(a.image, image.Rect(x, y, x+panel, y+panel), src, image.Pt(tile%3*pitch+margin, tile/3*pitch+margin), draw.Src)
 	}
-	return a, nil
+	return nil
+}
+
+// ---- Landscape sheets ----
+//
+// The ground, craft and leaf sheets download with the landscape zone (scene_loader.go) instead of being embedded, which keeps them out of the web download that reaches the login screen. Renderer setup paints placeholders of the same size, and syncLandscape uploads the real pixels into the same textures once they arrive, so no material or static draw has to be rebuilt.
+
+// landscapeSheetSize is the edge in pixels of each landscape sheet: a 3x3 grid of 418-pixel cells.
+const landscapeSheetSize = 1254
+
+// landscapeImages are the three landscape sheets, decoded.
+type landscapeImages struct {
+	ground, craft, leaf *image.RGBA
+}
+
+// downloadedLandscape decodes the landscape zone's sheets. It fails with errZoneAssetPending until the zone has delivered all three, and with a decode or size error for a damaged sheet.
+func downloadedLandscape() (landscapeImages, error) {
+	var out landscapeImages
+	for _, s := range []struct {
+		file string
+		dst  **image.RGBA
+	}{{"ground.jpg", &out.ground}, {"craft.jpg", &out.craft}, {"leaf.png", &out.leaf}} {
+		raw, err := readZoneFile(s.file)
+		if err != nil {
+			return landscapeImages{}, err
+		}
+		img, err := decodeArtBytes(s.file, raw)
+		if err != nil {
+			return landscapeImages{}, err
+		}
+		if b := img.Bounds(); b.Dx() != landscapeSheetSize || b.Dy() != landscapeSheetSize {
+			return landscapeImages{}, fmt.Errorf("landscape sheet %s is %dx%d, want %dx%d", s.file, b.Dx(), b.Dy(), landscapeSheetSize, landscapeSheetSize)
+		}
+		*s.dst = img
+	}
+	return out, nil
+}
+
+// placeholderLandscape is painted until the sheets download: flat meadow and plaster tones at the sheets' size, and fully transparent foliage, so the cutout leaf cards stay hidden rather than drawing as solid squares.
+func placeholderLandscape() landscapeImages {
+	rect := image.Rect(0, 0, landscapeSheetSize, landscapeSheetSize)
+	fill := func(c color.RGBA) *image.RGBA {
+		img := image.NewRGBA(rect)
+		draw.Draw(img, rect, image.NewUniform(c), image.Point{}, draw.Src)
+		return img
+	}
+	return landscapeImages{
+		ground: fill(color.RGBA{R: 0x86, G: 0x9a, B: 0x6c, A: 0xff}),
+		craft:  fill(color.RGBA{R: 0xcf, G: 0xc4, B: 0xa9, A: 0xff}),
+		leaf:   image.NewRGBA(rect),
+	}
+}
+
+// landscapeTextures are the GPU textures painted from the landscape sheets.
+type landscapeTextures struct {
+	// sheets are the images setup painted: the downloaded sheets, or placeholderLandscape while they download.
+	sheets landscapeImages
+	// painted is set once the downloaded sheets are on the GPU, or once repainting failed (the placeholders then stay).
+	painted bool
+	terrain *render3d.GPUTexture // the ground sheet as is
+	leaves  *render3d.GPUTexture // the leaf sheet as is
+	atlas   *landscapeAtlas      // district finishes and swatches
+	craft   *render3d.GPUTexture // atlas.image
+	houses  []houseTexture       // the cottage and inn atlases, which carry two craft finishes
+}
+
+type houseTexture struct {
+	image *image.RGBA
+	tex   *render3d.GPUTexture
+}
+
+// newLandscapeTextures picks the sheets renderer setup paints: the downloaded ones when the zone already arrived, placeholders otherwise.
+func newLandscapeTextures() *landscapeTextures {
+	if imgs, err := downloadedLandscape(); err == nil {
+		return &landscapeTextures{sheets: imgs, painted: true}
+	} else if !errors.Is(err, errZoneAssetPending) {
+		log.Printf("aether: landscape sheets: %v (using placeholder colours)", err)
+	}
+	return &landscapeTextures{sheets: placeholderLandscape()}
+}
+
+// repaintImages redraws the CPU-side atlases from imgs: the district atlas panels and the house craft regions. Swatches and every other region keep their pixels.
+func (lt *landscapeTextures) repaintImages(imgs landscapeImages) error {
+	if err := lt.atlas.paintTiles(imgs.ground, imgs.craft); err != nil {
+		return err
+	}
+	for _, h := range lt.houses {
+		paintHouseCraft(h.image, imgs.craft)
+	}
+	lt.sheets = imgs
+	return nil
+}
+
+// repaint uploads imgs into every landscape texture in place.
+func (lt *landscapeTextures) repaint(dev *gpu.Device, imgs landscapeImages) error {
+	if err := lt.repaintImages(imgs); err != nil {
+		return err
+	}
+	if err := lt.terrain.UpdateImage(dev, imgs.ground); err != nil {
+		return fmt.Errorf("terrain sheet: %w", err)
+	}
+	if err := lt.leaves.UpdateImage(dev, imgs.leaf); err != nil {
+		return fmt.Errorf("leaf sheet: %w", err)
+	}
+	if err := lt.craft.UpdateImage(dev, lt.atlas.image); err != nil {
+		return fmt.Errorf("district atlas: %w", err)
+	}
+	for _, h := range lt.houses {
+		if err := h.tex.UpdateImage(dev, h.image); err != nil {
+			return fmt.Errorf("house atlas: %w", err)
+		}
+	}
+	return nil
+}
+
+// syncLandscape runs every frame until the landscape sheets are painted: it keeps the landscape zone requested and, once the zone has downloaded, uploads the real sheets over the placeholders. A failed download leaves the placeholders until the player retries it from the download banner.
+func (r *toonRenderer) syncLandscape(dev *gpu.Device) {
+	lt := r.landscape
+	if lt == nil || lt.painted {
+		return
+	}
+	zoneLoader.request(zoneLandscape)
+	if !zoneLoader.state(zoneLandscape).complete() {
+		return
+	}
+	lt.painted = true
+	imgs, err := downloadedLandscape()
+	if err == nil {
+		err = lt.repaint(dev, imgs)
+	}
+	if err != nil {
+		log.Printf("aether: landscape sheets: %v (keeping placeholder colours)", err)
+	}
 }
 
 func finish(name string, col uint32) (tile int, meters float32) {

@@ -117,7 +117,7 @@ func TestLootDropNoDoubleGoldWhenBagAndBankFull(t *testing.T) {
 		_, _ = p.profile.Bank.Add("starter-blade", 1)
 	}
 	goldBefore := p.profile.Gold
-	w.SpawnLootDrop(p.x, p.z, "skyward-blade", 1, 125, peer)
+	w.SpawnLootDrop(p.x, p.z, "zenith-blade", 1, 125, peer)
 
 	// First pickup claims 125G once while item stays on ground because bag+bank are full.
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})

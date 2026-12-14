@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -31,6 +32,123 @@ func (a *clientApp) activeGuild() *protocol.GuildView {
 		return nil
 	}
 	return prof.Guild
+}
+
+// guildBankGoldStep is the gold one deposit or withdrawal button moves.
+const guildBankGoldStep = 100
+
+// guildPermFlags lists the configurable rank permissions in table order (progression.GuildPerm*).
+var guildPermFlags = [...]uint8{progression.GuildPermInvite, progression.GuildPermKick, progression.GuildPermPromote, progression.GuildPermBankWithdraw, progression.GuildPermEditMOTD}
+
+// guildBankTab is the guild bank (gold, items, the player's remaining daily withdrawals and the transaction log) and the rank permission table; the leader toggles permissions, disbands or leaves.
+func (a *clientApp) guildBankTab() core.Node {
+	return core.Dynamic(func(*core.Scope) core.Node {
+		g, _ := a.extGuildDetail()
+		leader := g.MyRank == progression.GuildRankLeader
+		muted := core.Style{Color: aeTextMutedOnCr, FontSize: 11}
+		bold := core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}
+		card := func(testID string, kids ...core.Node) core.Node {
+			return core.View{TestID: testID, Style: core.Style{Gap: 6, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 12, Padding: core.Symmetric(8, 11)}, Children: kids}
+		}
+
+		items := []core.Node{}
+		for i, st := range g.Bank {
+			if st.ItemID == "" || st.Count == 0 {
+				continue
+			}
+			slot := i
+			items = append(items, core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(3, 9)},
+				Children: []core.Node{
+					core.Text{Content: fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, st.ItemID), st.Count), Style: core.Style{Color: aeNavy, FontSize: 11}},
+					socialSmallBtn(fmt.Sprintf("guild-bank-take-%d", slot), a.tr("social.guild.take"), func() {
+						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpGuildDrawItem, A: uint32(slot)})
+					}),
+				},
+			})
+		}
+		if len(items) == 0 {
+			items = append(items, core.Text{Content: a.tr("social.guild.empty"), Style: muted})
+		}
+		bank := card("guild-bank",
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 8}, Children: []core.Node{
+				core.Text{TestID: "guild-bank-gold", Content: a.tr("social.guild.bank", g.BankGold), Style: bold},
+				core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: []core.Node{
+					socialSmallBtn("guild-bank-dep", a.tr("social.guild.dep", guildBankGoldStep), func() {
+						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpGuildDepGold, A: guildBankGoldStep})
+					}),
+					socialSmallBtn("guild-bank-draw", a.tr("social.guild.draw", guildBankGoldStep), func() {
+						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpGuildDrawGold, A: guildBankGoldStep})
+					}),
+				}},
+			}},
+			core.Text{TestID: "guild-bank-left", Content: a.tr("social.guild.left", g.GoldLeft, g.ItemsLeft), Style: muted},
+			core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6}, Children: items},
+		)
+
+		logRows := []core.Node{core.Text{Content: a.tr("social.guild.log"), Style: bold}}
+		for i := len(g.Log) - 1; i >= 0; i-- {
+			e := g.Log[i]
+			what := a.tr("social.guild.gold", e.Count)
+			if e.ItemID != "" {
+				what = fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, e.ItemID), e.Count)
+			}
+			key := "social.guild.logIn"
+			if e.Withdraw {
+				key = "social.guild.logOut"
+			}
+			logRows = append(logRows, core.Text{Content: time.Unix(e.At, 0).Format("01-02 15:04") + "  " + a.tr(key, zhName(e.Member), what), Style: muted})
+		}
+
+		head := []core.Node{core.Text{Content: a.tr("social.guild.ranks"), Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold, Width: core.Pt(90)}}}
+		for i := range guildPermFlags {
+			head = append(head, core.Text{Content: a.tr(fmt.Sprintf("social.guild.perm.%d", i)), Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11, Width: core.Pt(58)}})
+		}
+		rankRows := []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4}, Children: head}}
+		for rank := int(progression.GuildRankLeader) - 1; rank >= 0; rank-- {
+			r := uint8(rank)
+			perm := g.Ranks[r]
+			cells := []core.Node{core.Text{Content: zhGuildRank(r), Style: core.Style{Color: aeNavy, FontSize: 11.5, Width: core.Pt(90)}}}
+			for i, flag := range guildPermFlags {
+				on := perm.Flags&flag != 0
+				mark := "—"
+				if on {
+					mark = "✓"
+				}
+				f := flag
+				if leader {
+					cells = append(cells, base.Button{
+						TestID: fmt.Sprintf("guild-perm-%d-%d", r, i),
+						OnPress: func(core.PressEvent) {
+							a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpGuildRankPerm, A: uint32(r) | uint32(perm.Flags^f)<<8 | uint32(perm.ItemsPerDay)<<16, B: perm.GoldPerDay})
+						},
+						Style:    core.Style{Width: core.Pt(58), Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 8, Padding: core.Symmetric(2, 4), AlignItems: core.AlignCenter},
+						Children: []core.Node{core.Text{Content: mark, Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}}},
+					})
+				} else {
+					cells = append(cells, core.Text{Content: mark, Style: core.Style{Color: aeNavy, FontSize: 11, Width: core.Pt(58)}})
+				}
+			}
+			cells = append(cells, core.Text{Content: a.tr("social.guild.limit", perm.GoldPerDay, perm.ItemsPerDay), Style: muted})
+			rankRows = append(rankRows, core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4}, Children: cells})
+		}
+
+		leave := []core.Node{core.Text{Content: a.tr("social.guild.level", g.Level, g.XP, g.NextXP), Style: muted}}
+		if leader {
+			leave = append(leave, socialSmallBtn("guild-disband", a.tr("social.guild.disband"), func() {
+				a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpGuildDisband})
+			}))
+		}
+		return core.Scroll{
+			Style: core.Style{MaxHeight: core.Pt(430)},
+			Children: []core.Node{core.View{Style: core.Style{Gap: 8}, Children: []core.Node{
+				core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween}, Children: leave},
+				bank,
+				card("guild-ranks", rankRows...),
+				card("guild-bank-log", logRows...),
+			}}},
+		}
+	})
 }
 
 func (a *clientApp) sendGuildCmd(arg uint8) {
@@ -365,7 +483,7 @@ func (a *clientApp) guildModal() core.Node {
 													}
 													return "0"
 												},
-												Style: core.Style{Color: core.RGB(0x15803d), FontSize: 14, FontWeight: core.FontWeightBold},
+												Style: core.Style{Color: aeSuccessText, FontSize: 14, FontWeight: core.FontWeightBold},
 											},
 										},
 									},
@@ -531,7 +649,7 @@ func (a *clientApp) guildModal() core.Node {
 									crit := float64(g.PerkLevels[3]) * 1.5
 									return fmt.Sprintf("最大生命 +%d  ·  攻击强度 +%d  ·  移动速度 +%.2f  ·  暴击率 +%.1f%%", hp, pwr, spd, crit)
 								},
-								Style: core.Style{Color: core.RGB(0x15803d), FontSize: 12.5, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeSuccessText, FontSize: 12.5, FontWeight: core.FontWeightBold},
 							},
 							core.Text{
 								Content: "提示：通关任意难度秘境都会自动为公会提供额外资金、经验与个人贡献。",
@@ -562,7 +680,7 @@ func (a *clientApp) guildModal() core.Node {
 			core.View{
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
 				Children: []core.Node{
-					core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: core.RGB(0x2f9e5b)}},
+					core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: aeOnline}},
 					core.Text{
 						ContentFunc: func() string { return a.activeHeroName() + "（我）" },
 						Style:       core.Style{Width: core.Pt(112), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
@@ -597,7 +715,7 @@ func (a *clientApp) guildModal() core.Node {
 					}
 					return "贡献 0"
 				},
-				Style: core.Style{Color: core.RGB(0x15803d), FontSize: 12, FontWeight: core.FontWeightBold},
+				Style: core.Style{Color: aeSuccessText, FontSize: 12, FontWeight: core.FontWeightBold},
 			},
 		},
 	})
@@ -635,9 +753,9 @@ func (a *clientApp) guildModal() core.Node {
 							Children: []core.Node{
 								core.View{
 									StyleFunc: func() core.Style {
-										col := core.RGB(0x9aa0b2)
+										col := aeOffline
 										if m, _ := member(idx); m.online {
-											col = core.RGB(0x2f9e5b)
+											col = aeOnline
 										}
 										return core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}
 									},
@@ -701,6 +819,15 @@ func (a *clientApp) guildModal() core.Node {
 													m, _ := member(idx)
 													a.sendGuildCmd(protocol.GuildActKickBase + uint8(m.rosterIdx))
 												}),
+												core.Show{
+													When: func() bool { g, ok := a.extGuildDetail(); return ok && g.MyRank == progression.GuildRankLeader },
+													Then: func(*core.Scope) core.Node {
+														return creamLinePillBtn(fmt.Sprintf("guild-transfer-%d", idx), a.tr("social.guild.transfer"), func() {
+															m, _ := member(idx)
+															a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpGuildLeader, Name: m.name})
+														})
+													},
+												},
 											},
 										}
 									},
@@ -773,7 +900,7 @@ func (a *clientApp) guildModal() core.Node {
 							return fmt.Sprintf("当前生效：暴击率 +%.1f%%（%s）", float64(lv)*1.5, pk.BonusLabel)
 						}
 					},
-					Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11.5, FontWeight: core.FontWeightBold},
+					Style: core.Style{Color: aeSuccessText, FontSize: 11.5, FontWeight: core.FontWeightBold},
 				},
 				base.Button{
 					TestID: fmt.Sprintf("guild-perk-%d", idx),
@@ -962,7 +1089,7 @@ func (a *clientApp) guildModal() core.Node {
 							}
 							return "我的可用贡献：0 点"
 						},
-						Style: core.Style{Color: core.RGB(0x15803d), FontSize: 13, FontWeight: core.FontWeightBold},
+						Style: core.Style{Color: aeSuccessText, FontSize: 13, FontWeight: core.FontWeightBold},
 					},
 				},
 			},
@@ -978,6 +1105,7 @@ func (a *clientApp) guildModal() core.Node {
 			core.Show{When: func() bool { return a.guildTab.Get() == 1 }, Then: func(*core.Scope) core.Node { return rosterTab }},
 			core.Show{When: func() bool { return a.guildTab.Get() == 2 }, Then: func(*core.Scope) core.Node { return perksTab }},
 			core.Show{When: func() bool { return a.guildTab.Get() == 3 }, Then: func(*core.Scope) core.Node { return shopTab }},
+			core.Show{When: func() bool { return a.guildTab.Get() == 4 }, Then: func(*core.Scope) core.Node { return a.guildBankTab() }},
 		},
 	}
 
@@ -1006,8 +1134,10 @@ func (a *clientApp) guildModal() core.Node {
 			{testID: "guild-tab-1", label: "成员", active: func() bool { return a.guildTab.Get() == 1 }, onTap: func() { a.guildTab.Set(1) }},
 			{testID: "guild-tab-2", label: "科技", active: func() bool { return a.guildTab.Get() == 2 }, onTap: func() { a.guildTab.Set(2) }},
 			{testID: "guild-tab-3", label: "商店", active: func() bool { return a.guildTab.Get() == 3 }, onTap: func() { a.guildTab.Set(3) }},
+			{testID: "guild-tab-4", label: tr("social.guild.tab"), active: func() bool { return a.guildTab.Get() == 4 }, onTap: func() { a.guildTab.Set(4) }},
 		},
-		790, 520, core.Point{},
+		// 744 points of content (two fixed columns) plus creamPanelChrome.
+		805, 520, core.Point{},
 		func() { a.guildOpen.Set(false) },
 		body,
 	)

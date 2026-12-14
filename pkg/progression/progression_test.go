@@ -19,17 +19,25 @@ func TestProgressionLootPityQuestsEquipAndPersistence(t *testing.T) {
 		t.Fatalf("NewProfile: %v", err)
 	}
 
-	// Entering the spire completes the starter reach quest and unlocks slay-sentinel.
+	// Quests are accepted from their giver and turned in before the next step opens: entering the spire completes enter-spire, and turning it in unlocks slay-sentinel.
+	if _, err := p.AcceptQuest(p.QuestIndexByID("enter-spire")); err != nil {
+		t.Fatalf("AcceptQuest(enter-spire): %v", err)
+	}
 	enterRes := p.OnEnterDungeon()
 	if !slices.Contains(enterRes.CompletedQuests, "enter-spire") {
 		t.Fatalf("expected enter-spire completion, got %v", enterRes.CompletedQuests)
 	}
+	if _, _, _, _, _, err := p.ClaimQuest(p.QuestIndexByID("enter-spire")); err != nil {
+		t.Fatalf("ClaimQuest(enter-spire): %v", err)
+	}
+	if _, err := p.AcceptQuest(p.QuestIndexByID("slay-sentinel")); err != nil {
+		t.Fatalf("AcceptQuest(slay-sentinel): %v", err)
+	}
 
-	// Defeating the sentinel 4 times guarantees at least one 5-star legendary drop via hard pity,
-	// completes slay-sentinel and master-spire, and levels up the character.
-	sawLegendary := false
+	// Defeating the sentinel data.EpicPityKills times guarantees at least one epic-or-better drop via the epic hard pity, completes slay-sentinel and master-spire, and levels up the character.
+	sawEpic := false
 	completedMaster := false
-	for range 4 {
+	for range data.EpicPityKills {
 		res, err := p.OnBossDefeated("aether-sentinel", "boss-sentinel")
 		if err != nil {
 			t.Fatalf("OnBossDefeated: %v", err)
@@ -38,19 +46,27 @@ func TestProgressionLootPityQuestsEquipAndPersistence(t *testing.T) {
 			t.Fatal("expected boss drops")
 		}
 		for _, d := range res.Drops {
-			if def, ok := bundle.Items.Item(d.Item); ok && def.HasTag("legendary") {
-				sawLegendary = true
+			if def, ok := bundle.Items.Item(d.Item); ok && data.ItemRarity(def) >= data.RarityEpic {
+				sawEpic = true
 			}
 		}
 		if slices.Contains(res.CompletedQuests, "master-spire") {
 			completedMaster = true
 		}
+		if slices.Contains(res.CompletedQuests, "slay-sentinel") {
+			if _, _, _, _, _, err := p.ClaimQuest(p.QuestIndexByID("slay-sentinel")); err != nil {
+				t.Fatalf("ClaimQuest(slay-sentinel): %v", err)
+			}
+			if _, err := p.AcceptQuest(p.QuestIndexByID("master-spire")); err != nil {
+				t.Fatalf("AcceptQuest(master-spire): %v", err)
+			}
+		}
 	}
-	if !sawLegendary {
-		t.Fatal("expected 4-clear hard pity to guarantee a legendary drop")
+	if !sawEpic {
+		t.Fatalf("expected %d-clear hard pity to guarantee an epic drop", data.EpicPityKills)
 	}
 	if !completedMaster {
-		t.Fatal("expected master-spire quest to complete within 4 clears")
+		t.Fatalf("expected master-spire quest to complete within %d clears", data.EpicPityKills)
 	}
 	if p.Level <= 1 {
 		t.Fatalf("expected character to level up, level=%d", p.Level)
@@ -145,14 +161,21 @@ func TestTalentsEnhancementShopChestsAndWaypoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	p, err := progression.NewProfile(bundle, "Diluc", 2)
+	p, err := progression.NewProfile(bundle, "Corvin", 2)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
 	}
 
-	// Level 1 starts with 1 talent point, 100 Gold, 2 Health Potions, and default Sanctuary Waypoint.
-	if p.AvailableTalentPoints() != 1 || p.Gold != 100 || p.Bag.Count("health-potion") != 2 {
+	// Level 1 starts with no talent point (the first comes at level 3, data/talents.yaml points), 100 Gold, 2 Health Potions, and default Sanctuary Waypoint.
+	if p.AvailableTalentPoints() != 0 || p.Gold != 100 || p.Bag.Count("health-potion") != 2 {
 		t.Fatalf("unexpected starter state: pts=%d gold=%d hpPot=%d", p.AvailableTalentPoints(), p.Gold, p.Bag.Count("health-potion"))
+	}
+	if _, err := p.InvestTalent(0); err == nil {
+		t.Fatal("a level 1 character has no talent point to spend")
+	}
+	p.Level = 3
+	if p.AvailableTalentPoints() != 1 {
+		t.Fatalf("level 3 talent points = %d, want 1", p.AvailableTalentPoints())
 	}
 	beforeDmg := p.StatBonuses().DamageMultiplier()
 	if _, err := p.InvestTalent(0); err != nil {
@@ -207,14 +230,15 @@ func TestSortBagAndSalvageJunkPreservesUpgrades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
 	}
-	// Equip a high-tier weapon so weaker/duplicate weapons become junk.
+	// Equip a high-tier weapon so weaker/duplicate weapons become junk. Endgame gear needs the level cap.
+	p.Level = progression.LevelCap()
 	_, _ = p.Bag.Add("astral-greatsword", 1)
 	if upgraded := p.AutoEquipUpgrades(); upgraded == 0 {
 		t.Fatal("expected astral-greatsword to auto-equip")
 	}
 	// Fill bag with duplicate low weapons + two genuine upgrades (astral-plate, astral-crown) + new full-slot gear.
-	_, _ = p.Bag.Add("skyward-blade", 1)
-	_, _ = p.Bag.Add("skyward-blade", 1)
+	_, _ = p.Bag.Add("zenith-blade", 1)
+	_, _ = p.Bag.Add("zenith-blade", 1)
 	_, _ = p.Bag.Add("celestial-staff", 1)
 	_, _ = p.Bag.Add("astral-plate", 1)
 	_, _ = p.Bag.Add("knight-cuirass", 1)
@@ -234,9 +258,9 @@ func TestSortBagAndSalvageJunkPreservesUpgrades(t *testing.T) {
 		t.Fatalf("expected best upgrades preserved: plate=%d crown=%d", p.Bag.Count("astral-plate"), p.Bag.Count("astral-crown"))
 	}
 	// Inferior duplicates must be gone!
-	if p.Bag.Count("skyward-blade") != 0 || p.Bag.Count("knight-cuirass") != 0 || p.Bag.Count("valkyrie-diadem") != 0 {
-		t.Fatalf("expected inferior gear salvaged: skyward=%d knight=%d diadem=%d",
-			p.Bag.Count("skyward-blade"), p.Bag.Count("knight-cuirass"), p.Bag.Count("valkyrie-diadem"))
+	if p.Bag.Count("zenith-blade") != 0 || p.Bag.Count("knight-cuirass") != 0 || p.Bag.Count("valkyrie-diadem") != 0 {
+		t.Fatalf("expected inferior gear salvaged: zenith=%d knight=%d diadem=%d",
+			p.Bag.Count("zenith-blade"), p.Bag.Count("knight-cuirass"), p.Bag.Count("valkyrie-diadem"))
 	}
 	// Consumables and shards must be compacted to the front after SortBag!
 	if p.Bag.Count("health-potion") != 2 || p.Bag.Count("mana-potion") != 2 || p.Bag.Count("aether-shard") < shards {

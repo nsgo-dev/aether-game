@@ -17,22 +17,27 @@ const (
 
 // BattlePetDef describes one collectible companion Battle Pet with leveling aura & duel stats.
 type BattlePetDef struct {
-	ID         uint8  // 1..6
-	Name       string
-	Element    string
-	Rarity     string // rare, epic, legendary
-	PriceGold  int
-	ColorRGB   uint32
-	AccentRGB  uint32
-	BaseHP     int
-	BaseAtk    int
-	AuraDesc   string
-	AuraHP     float64
-	AuraPower  float64
-	AuraSpeed  float64
-	AuraCrit   float64
-	AuraCDR    float64
+	ID        uint8 // 1..6
+	Name      string
+	Element   string
+	Rarity    string // rare, epic, legendary
+	PriceGold int
+	ColorRGB  uint32
+	AccentRGB uint32
+	BaseHP    int
+	BaseAtk   int
+	AuraDesc  string
+	AuraHP    float64
+	AuraPower float64
+	AuraSpeed float64
+	AuraCrit  float64
+	AuraCDR   float64
+	// Sources lists every named in-game way to obtain the pet (see CollectibleSource).
+	Sources []CollectibleSource
 }
+
+// petVendor is the named Sanctuary Town vendor that sells Battle Pets for Gold (UnlockBattlePet).
+var petVendor = CollectibleSource{Kind: SourceVendor, Name: "圣殿宠物商人 · 灵契小屋", Ref: "vendor-pets"}
 
 // BattlePetCatalog lists all 6 collectible Battle Pets (IDs 1..6).
 var BattlePetCatalog = [6]BattlePetDef{
@@ -40,37 +45,43 @@ var BattlePetCatalog = [6]BattlePetDef{
 		ID: 1, Name: "星光幼狐", Element: "奥术", Rarity: "rare", PriceGold: 0,
 		ColorRGB: 0x93c5fd, AccentRGB: 0xfef08a, BaseHP: 110, BaseAtk: 24,
 		AuraDesc: "光环：+20 生命 · +4 攻击（随宠物等级成长）",
-		AuraHP: 20, AuraPower: 4,
+		AuraHP:   20, AuraPower: 4,
+		Sources: []CollectibleSource{{Kind: SourceStarter, Name: "圣殿新兵礼包", Ref: "starter"}},
 	},
 	{
 		ID: 2, Name: "苍风灵枭", Element: "风系", Rarity: "rare", PriceGold: 120,
 		ColorRGB: 0x6ee7b7, AccentRGB: 0xd1fae5, BaseHP: 100, BaseAtk: 26,
-		AuraDesc: "光环：+0.18 移速 · +2% 暴击（随宠物等级成长）",
+		AuraDesc:  "光环：+0.18 移速 · +2% 暴击（随宠物等级成长）",
 		AuraSpeed: 0.18, AuraCrit: 0.02,
+		Sources: []CollectibleSource{petVendor},
 	},
 	{
 		ID: 3, Name: "冰晶小熊", Element: "冰系", Rarity: "epic", PriceGold: 220,
 		ColorRGB: 0x38bdf8, AccentRGB: 0xe0f2fe, BaseHP: 138, BaseAtk: 22,
 		AuraDesc: "光环：+45 生命 · +6 攻击（对战击败冰原雪兔可免费收服）",
-		AuraHP: 45, AuraPower: 6,
+		AuraHP:   45, AuraPower: 6,
+		Sources: []CollectibleSource{petVendor, {Kind: SourceCapture, Name: "宠物对战 · 冰原雪兔", Ref: "duel-1"}},
 	},
 	{
 		ID: 4, Name: "炽焰雏龙", Element: "火系", Rarity: "epic", PriceGold: 320,
 		ColorRGB: 0xf97316, AccentRGB: 0xfde047, BaseHP: 122, BaseAtk: 31,
-		AuraDesc: "光环：+12 攻击 · +3% 暴击（随宠物等级成长）",
+		AuraDesc:  "光环：+12 攻击 · +3% 暴击（随宠物等级成长）",
 		AuraPower: 12, AuraCrit: 0.03,
+		Sources: []CollectibleSource{petVendor, {Kind: SourceCapture, Name: "宠物对战 · 炽焰幼龙影", Ref: "duel-3"}},
 	},
 	{
 		ID: 5, Name: "翡翠花灵", Element: "生命", Rarity: "epic", PriceGold: 260,
 		ColorRGB: 0x4ade80, AccentRGB: 0xf472b6, BaseHP: 128, BaseAtk: 25,
 		AuraDesc: "光环：+35 生命 · -3% 技能冷却（对战击败星穹魔偶可免费收服）",
-		AuraHP: 35, AuraCDR: 0.03,
+		AuraHP:   35, AuraCDR: 0.03,
+		Sources: []CollectibleSource{petVendor, {Kind: SourceCapture, Name: "宠物对战 · 星穹魔偶", Ref: "duel-2"}},
 	},
 	{
 		ID: 6, Name: "虚空星灵", Element: "星穹", Rarity: "legendary", PriceGold: 480,
 		ColorRGB: 0xa855f7, AccentRGB: 0x38bdf8, BaseHP: 145, BaseAtk: 35,
 		AuraDesc: "传说光环：+60 生命 · +16 攻击 · +4% 暴击",
-		AuraHP: 60, AuraPower: 16, AuraCrit: 0.04,
+		AuraHP:   60, AuraPower: 16, AuraCrit: 0.04,
+		Sources: []CollectibleSource{petVendor, {Kind: SourceDrop, Name: "【世界首领】琥珀古岩巨像", Ref: "worldboss-amber"}},
 	},
 }
 

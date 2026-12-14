@@ -3,6 +3,8 @@ version: 2
 # Boss tuning shared by every encounter. Each encounter's `boss:` block overrides scalar keys and rotation phases, and merges mechanics by id (an existing id overrides only the keys it sets, a new id adds a mechanic).
 # Mechanic kinds are reusable primitives: nova (avoid circle), interrupt (interruptible cast), stack (shared soak), tank-buster, donut (ring around the boss, safe inside innerRadius and beyond radius), orbs (explosive orbs to kill before they detonate) and adds (summoned helpers).
 # hardOnly mechanics are skipped on Normal 5-player runs (they run on raids and on Heroic or harder). Every encounter needs one signature mechanic of its own.
+# Role mechanics: a mechanic with `role` (interrupt: an interruptible cast; soak: a stack with minSoakers) is a must-handle check from Heroic up. When the party fails it on Heroic or harder, every alive player loses `failPct` of their max health (unavoidable), on top of the mechanic's own damage. Every 5-player final boss and every raid boss carries at least one, with failPct >= 0.25.
+# Wing routes: every 5-player encounter has a `wing:` block. Its `route` is the ordered run through the wing: `pack:<id>` stages are trash packs (all of the pack's adds must die; the next boss stays sealed and immune meanwhile) and `boss:<id>` stages are bosses (a mini-boss from `miniBosses`, and finally the encounter's own boss). Each wing needs at least 3 packs and 2 bosses and must end on its own boss. Packs and mini-bosses each name the loot table their kills roll.
 bossDefaults:
   moveSpeed: 4.2
   meleeRange: 3.0
@@ -68,12 +70,70 @@ encounters:
     bossName: Aether Sentinel
     bossMaxHP: 1800
     lootTable: boss-sentinel
+    trashLootTable: trash-aether-spire
     theme: meadow
     hasAdds: false
     partySize: 5
     enrageSec: 180
+    wing:
+      packs:
+        - id: spire-sentries
+          name: 尖塔哨兵
+          count: 3
+          hp: 120
+          damage: 8
+          level: 3
+          kind: 1
+          element: gale
+          xp: 30
+          gold: 16
+          lootTable: trash-aether-spire
+        - id: windborne-adepts
+          name: 风语学徒
+          count: 3
+          hp: 105
+          damage: 7
+          level: 3
+          kind: 2
+          element: gale
+          xp: 30
+          gold: 16
+          lootTable: trash-aether-spire
+        - id: spire-honor-guard
+          name: 尖塔荣誉卫士
+          count: 4
+          hp: 130
+          damage: 8
+          level: 4
+          kind: 2
+          element: gale
+          xp: 34
+          gold: 18
+          lootTable: trash-aether-spire
+      miniBosses:
+        - id: gale-warden
+          name: 疾风守望者·赛琳
+          maxHP: 1050
+          lootTable: miniboss-gale-warden
+          boss:
+            meleeDamage: 18
+            mechanics:
+              - id: whirling-gust
+                kind: nova
+                castName: Whirling Gust
+                castSec: 2.0
+                radius: 4.0
+                damage: 40
+            rotation:
+              phase1: [void-bolt, whirling-gust]
+              phase2: [void-bolt, whirling-gust, solar-nova]
+      route: [pack:spire-sentries, pack:windborne-adepts, boss:gale-warden, pack:spire-honor-guard, boss:aether-sentinel]
     boss:
       mechanics:
+        # Role check (Heroic+): an uninterrupted Void Bolt tears 30% of every player's max health away.
+        - id: void-bolt
+          role: interrupt
+          failPct: 0.30
         # Signature: a wind lance on the farthest player punishes ranged players who drift away from the group.
         - id: gale-lance
           kind: nova
@@ -92,6 +152,7 @@ encounters:
     bossName: Glacial Sovereign
     bossMaxHP: 2200
     lootTable: boss-glacial
+    trashLootTable: trash-frostspire
     theme: frost
     hasAdds: true
     addName: Frost Crystal
@@ -99,14 +160,71 @@ encounters:
     addCount: 2
     partySize: 5
     enrageSec: 180
+    wing:
+      packs:
+        - id: frost-slimes
+          name: 寒霜史莱姆
+          count: 3
+          hp: 150
+          damage: 9
+          level: 5
+          kind: 1
+          element: frost
+          xp: 40
+          gold: 22
+          lootTable: trash-frostspire
+        - id: rime-acolytes
+          name: 霜咒侍僧
+          count: 3
+          hp: 140
+          damage: 9
+          level: 5
+          kind: 2
+          element: frost
+          xp: 40
+          gold: 22
+          lootTable: trash-frostspire
+        - id: glacier-sentinels
+          name: 冰川哨卫
+          count: 4
+          hp: 160
+          damage: 9
+          level: 6
+          kind: 2
+          element: frost
+          xp: 44
+          gold: 24
+          lootTable: trash-frostspire
+      miniBosses:
+        - id: rime-weaver
+          name: 冰晶织缚者·薇拉
+          maxHP: 1300
+          lootTable: miniboss-rime-weaver
+          boss:
+            meleeDamage: 19
+            mechanics:
+              - id: rime-snare
+                kind: nova
+                castName: Rime Snare
+                castSec: 2.1
+                radius: 4.2
+                damage: 42
+                target: farthest
+            rotation:
+              phase1: [void-bolt, rime-snare]
+              phase2: [void-bolt, rime-snare, convergence]
+      route: [pack:frost-slimes, pack:rime-acolytes, boss:rime-weaver, pack:glacier-sentinels, boss:glacial-sovereign]
     boss:
       mechanics:
         - id: solar-nova
           castName: Glacial Ring
+        # Role check (Heroic+): an uninterrupted Frost Resonance tears 30% of every player's max health away.
         - id: void-bolt
-          castName: Cryo Resonance
+          castName: Frost Resonance
           damage: 28
           partyWide: true
+          role: interrupt
+          failPct: 0.30
         - id: convergence
           castName: Frost Convergence
         # Signature: a permafrost ring sweeps almost the whole arena, so the party must collapse under the boss.
@@ -147,6 +265,7 @@ encounters:
     bossName: Astral Arbiter
     bossMaxHP: 2600
     lootTable: boss-astral
+    trashLootTable: trash-astral-citadel
     theme: astral
     hasAdds: true
     addName: Astral Orb
@@ -154,14 +273,72 @@ encounters:
     addCount: 2
     partySize: 5
     enrageSec: 170
+    wing:
+      packs:
+        - id: star-guards
+          name: 星界守卫
+          count: 3
+          hp: 180
+          damage: 10
+          level: 7
+          kind: 2
+          element: storm
+          xp: 50
+          gold: 28
+          lootTable: trash-astral-citadel
+        - id: void-wisps
+          name: 虚空游魂
+          count: 3
+          hp: 160
+          damage: 9
+          level: 7
+          kind: 1
+          element: storm
+          xp: 50
+          gold: 28
+          lootTable: trash-astral-citadel
+        - id: citadel-templars
+          name: 星堡圣殿骑士
+          count: 4
+          hp: 190
+          damage: 10
+          level: 8
+          kind: 3
+          element: storm
+          xp: 56
+          gold: 30
+          lootTable: trash-astral-citadel
+      miniBosses:
+        - id: orbit-magistrate
+          name: 星轨执政官·奥伦
+          maxHP: 1550
+          lootTable: miniboss-orbit-magistrate
+          boss:
+            meleeDamage: 20
+            mechanics:
+              - id: orbit-collapse
+                kind: donut
+                castName: Orbit Collapse
+                castSec: 2.4
+                innerRadius: 4.2
+                radius: 11
+                damage: 44
+                knockback: 2.0
+            rotation:
+              phase1: [void-bolt, solar-nova, orbit-collapse]
+              phase2: [void-bolt, orbit-collapse, convergence]
+      route: [pack:star-guards, pack:void-wisps, boss:orbit-magistrate, pack:citadel-templars, boss:astral-arbiter]
     boss:
       mechanics:
         - id: solar-nova
           castName: Celestial Nova
+        # Role check (Heroic+): an uninterrupted Astral Judgment tears 30% of every player's max health away.
         - id: void-bolt
           castName: Astral Judgment
           damage: 28
           partyWide: true
+          role: interrupt
+          failPct: 0.30
         - id: convergence
           castName: Starlight Convergence
         # Signature: the Arbiter seeds star cores that blow up on the whole party unless DPS switch to them.
@@ -205,6 +382,7 @@ encounters:
     bossName: 深渊守门者·墨洛克
     bossMaxHP: 6800
     lootTable: boss-raid-warden
+    trashLootTable: trash-raid
     theme: meadow
     hasAdds: true
     addName: 深渊晶柱
@@ -246,6 +424,8 @@ encounters:
           damage: 240
           minSoakers: 3
           failDamage: 70
+          role: soak
+          failPct: 0.30
       rotation:
         phase1: [tank-buster, void-bolt, solar-nova, abyssal-thralls, chain-lash]
         phase2: [abyssal-rupture, void-bolt, solar-nova, tank-buster, abyssal-thralls, chain-lash, convergence]
@@ -255,6 +435,7 @@ encounters:
     bossName: 霜焰双子·艾拉与索尔
     bossMaxHP: 8200
     lootTable: boss-raid-twins
+    trashLootTable: trash-raid
     theme: frost
     hasAdds: true
     addName: 霜焰共鸣晶柱
@@ -269,7 +450,7 @@ encounters:
         - id: solar-nova
           castName: Glacial Ring
         - id: void-bolt
-          castName: Cryo Resonance
+          castName: Frost Resonance
           damage: 28
           partyWide: true
         - id: convergence
@@ -283,6 +464,8 @@ encounters:
           damage: 300
           minSoakers: 4
           failDamage: 90
+          role: soak
+          failPct: 0.30
           signature: true
         # Phase 2: frostfire embers detonate on the raid unless DPS switch to them.
         - id: frostfire-embers
@@ -312,6 +495,7 @@ encounters:
     bossName: 蚀星主宰·阿斯特拉
     bossMaxHP: 9800
     lootTable: boss-raid-eclipse
+    trashLootTable: trash-raid
     theme: astral
     hasAdds: true
     addName: 蚀星虚空珠
@@ -340,6 +524,8 @@ encounters:
           damage: 70
           partyWide: true
           curse: true
+          role: interrupt
+          failPct: 0.35
           signature: true
         # Phase 2: eclipse heralds join the fight and must be tanked and cleaved down.
         - id: eclipse-heralds

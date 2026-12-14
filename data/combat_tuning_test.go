@@ -21,9 +21,9 @@ func TestCombatTuningPinsLegacyNumbers(t *testing.T) {
 		}
 	}
 	wantPower := map[string]float64{
-		"shield-slam": 22, "disrupt-bash": 18, "radiant-bolt": 24, "arcane-bolt": 34, "solar-burn": 10,
+		"shield-slam": 22, "disrupt-bash": 18, "radiant-bolt": 36, "arcane-bolt": 34, "solar-burn": 10,
 		"frost-interrupt": 16, "starfall-burst": 76, "gale-shatter": 42, "celestial-bastion": 110,
-		"radiant-bloom": 38, "astral-benediction": 48, "storm-nova": 54, "celestial-cataclysm": 148,
+		"radiant-bloom": 57, "astral-benediction": 72, "storm-nova": 54, "celestial-cataclysm": 148,
 	}
 	for id, want := range wantPower {
 		if got := skills[id].Power; got != want {

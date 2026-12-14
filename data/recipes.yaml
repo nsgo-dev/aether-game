@@ -33,7 +33,7 @@ recipes:
 
   - id: craft-glacier-blade
     name: Temper Glacier Blade
-    description: Forge an epic cryo-infused blade for Frostspire expeditions.
+    description: Forge an epic frost-infused blade for Frostspire expeditions.
     inputs:
       - item: aether-shard
         count: 15
@@ -44,7 +44,7 @@ recipes:
   # The shards spent (12 Gold each at the merchant) are worth more than twice the crafted item's sell price, so crafting to sell never beats selling the shards.
   - id: craft-windstrider-boots
     name: Stitch Windstrider Boots
-    description: Bind Anemo-charged shards into epic boots favored by Windrise scouts.
+    description: Bind gale-charged shards into epic boots favored by Windrise scouts.
     inputs:
       - item: aether-shard
         count: 16

@@ -1,0 +1,333 @@
+package client
+
+import (
+	"math"
+	"math/rand/v2"
+	"sort"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+)
+
+// lagLink is a deterministic simulated network between one client and one server: every packet is delayed by base plus a uniform jitter in [-jitter, +jitter], so unreliable packets may also arrive out of order. Time only moves when the test advances now.
+type lagLink struct {
+	now      time.Time
+	rng      *rand.Rand
+	base     time.Duration
+	jitter   time.Duration
+	toServer []lagPacket
+	toClient []lagPacket
+}
+
+type lagPacket struct {
+	at      time.Time
+	ch      netplay.Channel
+	payload []byte
+}
+
+func (l *lagLink) delay() time.Duration {
+	if l.jitter <= 0 {
+		return l.base
+	}
+	return l.base + time.Duration(l.rng.Int64N(int64(2*l.jitter)+1)) - l.jitter
+}
+
+type lagEnd struct {
+	l      *lagLink
+	client bool
+}
+
+func (e *lagEnd) Send(_ netplay.PeerID, ch netplay.Channel, payload []byte) error {
+	p := lagPacket{at: e.l.now.Add(e.l.delay()), ch: ch, payload: append([]byte(nil), payload...)}
+	if e.client {
+		e.l.toServer = append(e.l.toServer, p)
+	} else {
+		e.l.toClient = append(e.l.toClient, p)
+	}
+	return nil
+}
+
+func (e *lagEnd) Recv() (netplay.Packet, bool) {
+	q := &e.l.toClient
+	from := netplay.PeerID(1)
+	if !e.client {
+		q, from = &e.l.toServer, 2
+	}
+	best := -1
+	for i, p := range *q {
+		if !p.at.After(e.l.now) && (best < 0 || p.at.Before((*q)[best].at)) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return netplay.Packet{}, false
+	}
+	p := (*q)[best]
+	*q = append((*q)[:best], (*q)[best+1:]...)
+	return netplay.Packet{From: from, Channel: p.ch, Payload: p.payload}, true
+}
+
+func (e *lagEnd) LocalID() netplay.PeerID {
+	if e.client {
+		return 2
+	}
+	return 1
+}
+func (e *lagEnd) Peers() []netplay.PeerID { return nil }
+func (e *lagEnd) Close() error            { return nil }
+
+// predictionRun drives a real hub World and a Session over a lagLink for the scripted walk and returns, per client input, how far the predicted position was from the position the server actually gave the player once it applied that input, plus how far behind the newest received snapshot was.
+type predictionRun struct {
+	predErr   []float64 // |prediction after sending input n - server position after applying n|
+	staleErr  []float64 // |newest received authoritative position - server position after applying n|
+	firstMove float32   // predicted displacement one input after the first move key, before any snapshot could reflect it
+	firstAuth float32   // authoritative displacement at that moment
+	settled   float64   // |displayed - authoritative| after the player stopped and every input was acknowledged
+}
+
+func runPrediction(t *testing.T, base, jitter time.Duration, seed uint64) predictionRun {
+	t.Helper()
+	w, err := sim.NewWorld(1, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetRole(sim.RoleHub)
+	if err := w.AddPlayer(2, "Wanderer", 0); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Unix(1_800_000_000, 0)
+	link := &lagLink{now: t0, rng: rand.New(rand.NewPCG(seed, seed^0x9e37)), base: base, jitter: jitter}
+	cli, srv := &lagEnd{l: link, client: true}, &lagEnd{l: link}
+	sess := NewSession(cli, 1, Options{Room: "lag", Name: "Wanderer"})
+	sess.clock = func() time.Time { return link.now }
+	sess.joinSent = true
+	_ = srv.Send(2, netplay.ChannelReliableOrdered, protocol.EncodeWelcome(protocol.Welcome{RoomID: 1, PeerID: 2, TickRate: sim.DefaultTickRate}))
+
+	tick := time.Second / sim.DefaultTickRate
+	truth := map[uint32][2]float32{}
+	type sent struct {
+		seq          uint32
+		px, pz       float32
+		authX, authZ float32
+	}
+	var log []sent
+	var run predictionRun
+	var snap protocol.Snapshot
+	var view protocol.Snapshot
+	var startZ float32
+	moveStart, turnAt, stopAt, end := 1*time.Second, 3*time.Second, 5*time.Second, 7*time.Second
+	nextClient, nextServer := time.Duration(0), 10*time.Millisecond
+	for elapsed := time.Duration(0); elapsed < end; elapsed += time.Millisecond {
+		link.now = t0.Add(elapsed)
+		if elapsed >= nextServer {
+			nextServer += tick
+			for {
+				pkt, ok := srv.Recv()
+				if !ok {
+					break
+				}
+				if len(pkt.Payload) > 0 && pkt.Payload[0] == protocol.MsgInput {
+					if in, err := protocol.DecodeInput(pkt.Payload); err == nil {
+						w.ApplyInput(2, in)
+					}
+				}
+			}
+			w.Step()
+			w.FillSnapshot(&snap)
+			if payload, ok := protocol.ExtGet(snap.Ext, protocol.ExtTagInputAck); ok {
+				if ack, ok := protocol.InputAckFor(payload, 2); ok {
+					for _, p := range snap.Players {
+						if p.PeerID == 2 {
+							truth[ack.Seq] = [2]float32{p.X, p.Z}
+						}
+					}
+				}
+			}
+			_ = srv.Send(2, netplay.ChannelUnreliable, protocol.EncodeSnapshot(snap))
+		}
+		if elapsed >= nextClient {
+			nextClient += tick
+			var in protocol.Input
+			switch {
+			case elapsed >= stopAt:
+			case elapsed >= turnAt:
+				in.MoveX = 1
+			case elapsed >= moveStart:
+				in.MoveZ = 1
+			}
+			if err := sess.Step(in); err != nil {
+				t.Fatal(err)
+			}
+			if !sess.hasSnapshot {
+				continue
+			}
+			sess.mu.Lock()
+			auth := sess.ring[sess.curIdx]
+			px, pz, active := sess.pred.predX, sess.pred.predZ, sess.pred.active
+			seq := sess.seq
+			sess.mu.Unlock()
+			var ax, az float32
+			for _, p := range auth.Players {
+				if p.PeerID == 2 {
+					ax, az = p.X, p.Z
+				}
+			}
+			if elapsed < moveStart {
+				startZ = az
+			}
+			if elapsed >= moveStart && elapsed < moveStart+tick {
+				if !active {
+					t.Fatal("prediction is not active after a second of acknowledged inputs")
+				}
+				run.firstMove = pz - startZ
+				run.firstAuth = az - startZ
+			}
+			if active && elapsed >= moveStart && elapsed < stopAt {
+				log = append(log, sent{seq: seq, px: px, pz: pz, authX: ax, authZ: az})
+			}
+		}
+	}
+	for _, s := range log {
+		tp, ok := truth[s.seq]
+		if !ok {
+			continue // merged into a later input on the server and never acknowledged by itself
+		}
+		run.predErr = append(run.predErr, math.Hypot(float64(s.px-tp[0]), float64(s.pz-tp[1])))
+		run.staleErr = append(run.staleErr, math.Hypot(float64(s.authX-tp[0]), float64(s.authZ-tp[1])))
+	}
+	if !sess.InterpolatedSnapshotInto(&view, link.now) {
+		t.Fatal("no snapshot at the end of the run")
+	}
+	sess.mu.Lock()
+	auth := sess.ring[sess.curIdx]
+	sess.mu.Unlock()
+	for i, p := range view.Players {
+		if p.PeerID == 2 {
+			a := auth.Players[i]
+			run.settled = math.Hypot(float64(p.X-a.X), float64(p.Z-a.Z))
+		}
+	}
+	return run
+}
+
+func percentile(v []float64, q float64) float64 {
+	s := append([]float64(nil), v...)
+	sort.Float64s(s)
+	return s[min(len(s)-1, int(q*float64(len(s))))]
+}
+
+// TestPredictionTracksServerUnder150msRTT walks the local player through a turn against a real hub World over a simulated 150 ms round trip (75 ms each way) with and without ±20 ms jitter. The predicted position must react on the very input that starts the move, stay within a few centimeters of where the server actually puts the player (versus about a meter of lag for the newest snapshot), and converge to the authoritative position once the player stops.
+func TestPredictionTracksServerUnder150msRTT(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		jitter time.Duration
+		p95    float64
+	}{
+		{"steady", 0, 0.05},
+		// ±20 ms jitter on a 33 ms tick makes two inputs land in one server tick now and then; the server applies the newer one only, so the prediction is a step or two ahead until the next acknowledgement corrects it smoothly.
+		{"jitter", 20 * time.Millisecond, 0.8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runPrediction(t, 75*time.Millisecond, tc.jitter, 7)
+			if run.firstMove < 0.1 || run.firstAuth != 0 {
+				t.Fatalf("first move input: predicted %.3f m, authoritative %.3f m; want an immediate predicted step while the server has not seen it", run.firstMove, run.firstAuth)
+			}
+			if len(run.predErr) < 60 {
+				t.Fatalf("only %d acknowledged inputs compared", len(run.predErr))
+			}
+			pe, se := percentile(run.predErr, 0.95), percentile(run.staleErr, 0.5)
+			t.Logf("prediction error p50 %.3f p95 %.3f m; newest snapshot lag p50 %.3f m; settled %.4f m", percentile(run.predErr, 0.5), pe, se, run.settled)
+			if pe > tc.p95 {
+				t.Fatalf("prediction error p95 %.3f m, want <= %.2f", pe, tc.p95)
+			}
+			if se < 0.6 {
+				t.Fatalf("newest snapshot lag %.3f m: the simulated latency is not exercising prediction", se)
+			}
+			if run.settled > 0.01 {
+				t.Fatalf("displayed position %.4f m from the authoritative one after stopping", run.settled)
+			}
+		})
+	}
+}
+
+// TestPredictionReconcileBlendsCorrections checks that a server correction is blended over correctionTau rather than snapped, and that a teleport-sized correction snaps.
+func TestPredictionReconcileBlendsCorrections(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	dt := float32(1.0 / 30)
+	var p predictor
+	p.reconcile(protocol.InputAck{Seq: 0, Speed: 6}, 0, 0, t0)
+	for i := uint32(1); i <= 5; i++ {
+		p.push(i, 0, 1, dt, t0)
+	}
+	if _, z := p.display(t0.Add(time.Second)); math.Abs(float64(z)-1.0) > 1e-4 {
+		t.Fatalf("five inputs at 6 m/s predicted z=%.4f, want 1.0", z)
+	}
+	// The server only moved the player half as far (say it was slowed): the drawn position must not jump.
+	now := t0.Add(time.Second)
+	_, bz := p.display(now)
+	p.reconcile(protocol.InputAck{Seq: 2, Speed: 6}, 0, 0.2, now)
+	_, az := p.display(now)
+	if math.Abs(float64(az-bz)) > 1e-4 {
+		t.Fatalf("correction snapped the player from z=%.4f to %.4f", bz, az)
+	}
+	_, later := p.display(now.Add(time.Second))
+	if math.Abs(float64(later)-0.8) > 1e-3 {
+		t.Fatalf("corrected position z=%.4f after the blend, want 0.8 (0.2 + 3 pending inputs)", later)
+	}
+	// A teleport snaps.
+	p.reconcile(protocol.InputAck{Seq: 5, Speed: 6}, 100, 100, now)
+	if x, z := p.display(now); x != 100 || z != 100 {
+		t.Fatalf("teleport drawn at (%.2f, %.2f), want (100, 100)", x, z)
+	}
+	// Sequence numbers wrap.
+	p.reset()
+	p.reconcile(protocol.InputAck{Seq: math.MaxUint32 - 1, Speed: 6}, 0, 0, now)
+	p.push(math.MaxUint32, 0, 1, dt, now)
+	p.push(0, 0, 1, dt, now)
+	p.push(1, 0, 1, dt, now)
+	p.reconcile(protocol.InputAck{Seq: 0, Speed: 6}, 0, 0.4, now.Add(time.Second))
+	if p.n != 1 || p.moves[p.head].seq != 1 {
+		t.Fatalf("after acknowledging seq 0 across the wrap, %d pending (head seq %d), want only seq 1", p.n, p.moves[p.head].seq)
+	}
+}
+
+// TestInterpolationRendersBehindServerTime feeds snapshots with jittered arrival and checks that remote entities are drawn at InterpolationDelay behind the newest server time, blended between the buffered snapshots, without freezing when one snapshot is lost.
+func TestInterpolationRendersBehindServerTime(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	tick := time.Second / 30
+	var b interpBuffer
+	jitter := []time.Duration{0, 12, -8, 15, 3, -10, 7, 0, 14, -5}
+	for i := range 10 {
+		if i == 6 {
+			continue // lost snapshot
+		}
+		tk := uint64(100 + i)
+		recv := t0.Add(time.Duration(i)*tick + 60*time.Millisecond + jitter[i]*time.Millisecond)
+		b.record(&protocol.Snapshot{Tick: tk, Players: []protocol.PlayerSnapshot{{PeerID: 9, X: float32(tk)}}}, recv, tick)
+	}
+	// The fastest delivery was snapshot 5 (60 - 10 ms); at its tick + 100 ms the render time is exactly its server time.
+	fastest := t0.Add(5*tick + 50*time.Millisecond)
+	for _, c := range []struct {
+		at   time.Duration
+		want float32
+	}{
+		{0, 105},
+		{tick / 2, 105.5},
+		{tick + tick/2, 106.5}, // tick 106 was lost: blended between 105 and 107
+		{3 * tick, 108},
+		{time.Hour, 109}, // never extrapolates past the newest snapshot
+	} {
+		a, bb, alpha, ok := b.bracket(fastest.Add(InterpolationDelay+c.at), tick)
+		if !ok {
+			t.Fatal("no frames")
+		}
+		got, _ := blend(a.players, bb.players, 9, alpha)
+		// The clock estimate drifts by under a millisecond toward the later deliveries after the fastest one.
+		if math.Abs(float64(got.x-c.want)) > 0.05 {
+			t.Fatalf("at +%v drew x=%.3f, want %.1f", c.at, got.x, c.want)
+		}
+	}
+}

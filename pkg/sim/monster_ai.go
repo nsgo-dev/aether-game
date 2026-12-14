@@ -9,16 +9,49 @@ import (
 )
 
 const (
-	mobCastNone       uint8 = 0
-	mobCastSlimeLeap  uint8 = 1
+	mobCastNone        uint8 = 0
+	mobCastSlimeLeap   uint8 = 1
 	mobCastHeavyCleave uint8 = 2
-	mobCastElemBolt   uint8 = 3
-	mobCastArcaneNova uint8 = 4
+	mobCastElemBolt    uint8 = 3
+	mobCastArcaneNova  uint8 = 4
 	mobCastSeismicSlam uint8 = 5
 	mobCastElemBarrage uint8 = 6
+	mobCastFrostBreath uint8 = 7
+	mobCastBlizzard    uint8 = 8
+	mobCastMagmaBurst  uint8 = 9
+	mobCastVenomSting  uint8 = 10
+	mobCastPounce      uint8 = 11
+	mobCastTidalPulse  uint8 = 12
 
 	mobCallForHelpRadius = 9.0
 )
+
+// wildAbilities maps each camp ID to the signature ability of its enemy type (world.EnemyTypes). World Bosses have no enemy type and keep the elite kit of their Kind.
+var wildAbilities = func() map[string]string {
+	out := make(map[string]string, len(world.MonsterCamps))
+	for _, c := range world.MonsterCamps {
+		if t, ok := world.EnemyTypeOfCamp(c); ok {
+			out[c.ID] = t.Ability
+		}
+	}
+	return out
+}()
+
+// ability returns m's signature special attack: its enemy type's, or for a camp without one the classic kit of its Kind.
+func (m *wildMobState) ability() string {
+	if a, ok := wildAbilities[m.camp.ID]; ok {
+		return a
+	}
+	switch m.camp.Kind {
+	case 1:
+		return world.AbilitySlimeLeap
+	case 2:
+		return world.AbilityShieldCleave
+	case 3:
+		return world.AbilityArcaneNova
+	}
+	return world.AbilitySeismicSlam
+}
 
 func (m *wildMobState) aggroRange() float64 {
 	switch m.camp.Kind {
@@ -108,6 +141,9 @@ func (w *World) onWildMobDamaged(m *wildMobState, attacker *playerState, dmg flo
 		mult = 1.0
 	}
 	m.threat[attacker.peerID] += math.Max(10, dmg) * mult
+	if m.contrib != nil && dmg > 0 {
+		m.contrib[attacker.peerID] += dmg
+	}
 
 	if m.aiState == protocol.MobAIPatrol {
 		m.aiState = protocol.MobAIAlert
@@ -214,34 +250,24 @@ func (w *World) pickWildMobTarget(m *wildMobState, peerIDs []netplay.PeerID) *pl
 	// 1. Respect active Tank taunt fixate.
 	if m.fixateTicks > 0 && m.fixatePeer != 0 {
 		if p, ok := w.players[m.fixatePeer]; ok && validPlayer(p) {
+			m.aggroPeer = p.peerID
 			return p
 		}
 	}
 
-	// 2. Highest threat player in combat table (within generous pursuit range).
+	// 2. Highest threat player in combat table (within generous pursuit range), with the 110% melee / 130% ranged pull threshold against the current target.
 	if len(m.threat) > 0 {
 		leashPlus := float32(m.leashRange() + 4.0)
 		leashPlusSq := leashPlus * leashPlus
-		var bestThreat *playerState
-		bestVal := 0.0
-		for peer, th := range m.threat {
-			if th <= 0 {
-				continue
-			}
-			p, ok := w.players[peer]
-			if !ok || !validPlayer(p) {
-				continue
+		inReach := func(p *playerState) bool {
+			if !validPlayer(p) {
+				return false
 			}
 			dx, dz := p.x-m.camp.X, p.z-m.camp.Z
-			if dx*dx+dz*dz > leashPlusSq {
-				continue
-			}
-			if th > bestVal {
-				bestVal = th
-				bestThreat = p
-			}
+			return dx*dx+dz*dz <= leashPlusSq
 		}
-		if bestThreat != nil {
+		if bestThreat := w.pickThreatTarget(m.threat, m.aggroPeer, m.x, m.z, inReach); bestThreat != nil {
+			m.aggroPeer = bestThreat.peerID
 			return bestThreat
 		}
 	}
@@ -268,8 +294,113 @@ func (w *World) beginWildMobEvade(m *wildMobState) {
 	m.castTotal = 0
 	m.fixatePeer = 0
 	m.fixateTicks = 0
+	m.aggroPeer = 0
 	m.enraged = false
 	clear(m.threat)
+	// An evading World Boss heals back to full, so the fight starts over for everyone.
+	m.resetWorldBossContribution()
+}
+
+// Wild monster special-attack telegraph rules: every windup lasts at least wildMinWindupSec after enrage and frostbite scaling, and its area or target is locked when the windup starts, so the snapshot telegraph (ExtTagTelegraphs) shows exactly where the hit lands. heavyCleaveRadius and elemBoltRange are how far from the monster its locked target may be and still be hit.
+const (
+	wildMinWindupSec   = 1.0
+	slimeLeapRadius    = 3.6
+	heavyCleaveRadius  = 4.4
+	elemBoltRange      = 13.5
+	arcaneNovaRadius   = 4.2
+	seismicSlamRadius  = 5.8
+	elemBarrageRadius  = 3.2
+	elemBarrageMaxDist = 16.0
+	// frostBreathReach is how far in front of the monster the frost breath cone (telegraphed as a circle) is centered.
+	frostBreathReach  = 2.6
+	frostBreathRadius = 2.8
+	blizzardRadius    = 4.8
+	venomStingRadius  = 4.0
+	pounceMinDist     = 4.0
+	pounceMaxDist     = 12.0
+	pounceRadius      = 2.2
+	tidalPulseRadius  = 5.0
+)
+
+// beginWildMobCast starts special cast kind against target with windupSec (at least wildMinWindupSec) and locks its telegraph. A silenced monster (enemyCastBlocked) starts nothing; its caller still spends the cooldown, so the silence costs it that cast.
+func (w *World) beginWildMobCast(m *wildMobState, kind uint8, windupSec float64, target *playerState) {
+	if w.enemyCastBlocked(m.sheet) {
+		return
+	}
+	m.aiState = protocol.MobAICast
+	m.castKind = kind
+	m.castTicks = 0
+	m.castTotal = max(w.secToTicks(windupSec), w.secToTicks(wildMinWindupSec))
+	m.castTargetPeer = 0
+	m.castShape = protocol.TelegraphAvoid
+	switch kind {
+	case mobCastSlimeLeap, mobCastMagmaBurst:
+		// The landing spot is chosen now: up to 3.2 m toward the target, never inside the town safe zone.
+		m.castX, m.castZ = m.x, m.z
+		dx, dz := target.x-m.x, target.z-m.z
+		if dist := float32(math.Hypot(float64(dx), float64(dz))); dist > 1.0 {
+			leap := min(dist-0.8, float32(3.2))
+			nx, nz := m.x+(dx/dist)*leap, m.z+(dz/dist)*leap
+			if math.Hypot(float64(nx), float64(nz)) >= float64(world.TownSafeRadius) {
+				m.castX, m.castZ = nx, nz
+			}
+		}
+		m.castRadius = slimeLeapRadius
+	case mobCastHeavyCleave:
+		// Locked onto the target alone (no splash), who is hit if still within heavyCleaveRadius of the monster when it lands.
+		m.castX, m.castZ, m.castRadius = m.x, m.z, 0
+		m.castTargetPeer = target.peerID
+		m.castShape = protocol.TelegraphTankBuster
+	case mobCastElemBolt:
+		m.castX, m.castZ, m.castRadius = m.x, m.z, 0
+		m.castTargetPeer = target.peerID
+		m.castShape = protocol.TelegraphTargeted
+	case mobCastArcaneNova:
+		m.castX, m.castZ, m.castRadius = target.x, target.z, arcaneNovaRadius
+	case mobCastSeismicSlam:
+		m.castX, m.castZ, m.castRadius = m.x, m.z, seismicSlamRadius
+	case mobCastElemBarrage:
+		m.castX, m.castZ, m.castRadius = target.x, target.z, elemBarrageRadius
+	case mobCastFrostBreath:
+		// The breath fills the space in front of the monster, toward where the target stood when it inhaled.
+		m.castX, m.castZ = m.x, m.z
+		if dx, dz := target.x-m.x, target.z-m.z; dx != 0 || dz != 0 {
+			d := float32(math.Hypot(float64(dx), float64(dz)))
+			m.castX, m.castZ = m.x+dx/d*frostBreathReach, m.z+dz/d*frostBreathReach
+		}
+		m.castRadius = frostBreathRadius
+	case mobCastBlizzard:
+		m.castX, m.castZ, m.castRadius = target.x, target.z, blizzardRadius
+	case mobCastVenomSting:
+		m.castX, m.castZ, m.castRadius = m.x, m.z, 0
+		m.castTargetPeer = target.peerID
+		m.castShape = protocol.TelegraphTargeted
+	case mobCastPounce:
+		// The monster lands where the target stood when it crouched; the target dodges by leaving that circle. The town safe zone is never entered.
+		m.castX, m.castZ, m.castRadius = target.x, target.z, pounceRadius
+		if math.Hypot(float64(target.x), float64(target.z)) < float64(world.TownSafeRadius) {
+			m.castX, m.castZ = m.x, m.z
+		}
+	case mobCastTidalPulse:
+		m.castX, m.castZ, m.castRadius = m.x, m.z, tidalPulseRadius
+	}
+}
+
+// wildCastTelegraph returns the telegraph of m's active special cast.
+func (w *World) wildCastTelegraph(m *wildMobState) (protocol.Telegraph, bool) {
+	if m.aiState != protocol.MobAICast || m.castKind == mobCastNone || m.castTotal <= 0 || m.respawnTicks > 0 {
+		return protocol.Telegraph{}, false
+	}
+	return protocol.Telegraph{
+		EntityID:   m.entityID,
+		TargetPeer: uint32(m.castTargetPeer),
+		Shape:      m.castShape,
+		X:          m.castX,
+		Z:          m.castZ,
+		Radius:     m.castRadius,
+		ImpactTick: protocol.TelegraphImpactTick(w.tick + uint64(m.castTotal-m.castTicks)),
+		TotalSec:   float32(m.castTotal) / float32(max(1, w.tickRate)),
+	}, true
 }
 
 func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt float32) {
@@ -280,6 +411,17 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 		m.fixateTicks--
 		if m.fixateTicks == 0 {
 			m.fixatePeer = 0
+		}
+	}
+
+	if m.aiState != protocol.MobAIEvade {
+		// Crowd control (combat_rules.yaml): stunned mobs skip their turn, rooted ones cannot move.
+		stop, restore := w.enemyCC(m.sheet, &m.x, &m.z)
+		if stop {
+			return
+		}
+		if restore != nil {
+			defer restore()
 		}
 	}
 
@@ -330,6 +472,10 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 	}
 
 	target := w.pickWildMobTarget(m, peerIDs)
+	m.targetPeer = 0
+	if target != nil {
+		m.targetPeer = target.peerID
+	}
 
 	// Check leash break or lost target.
 	leash := float32(m.leashRange())
@@ -339,6 +485,9 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 		} else {
 			m.aiState = protocol.MobAIPatrol
 			m.patrolYawIdx = -1
+			m.castKind = mobCastNone
+			m.castTicks = 0
+			m.castTotal = 0
 			clear(m.threat)
 		}
 		return
@@ -425,7 +574,17 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 		})
 	}
 
-	// State: Cast — winding up interruptible archetype special attack.
+	// State: Cast — winding up interruptible archetype special attack. A silence landing mid-windup cancels the cast.
+	if m.aiState == protocol.MobAICast && w.enemyCastBlocked(m.sheet) {
+		m.castKind = mobCastNone
+		m.castTicks = 0
+		m.castTotal = 0
+		if m.enraged {
+			m.aiState = protocol.MobAIEnrage
+		} else {
+			m.aiState = protocol.MobAIChase
+		}
+	}
 	if m.aiState == protocol.MobAICast {
 		m.castTicks++
 		if m.castTicks >= m.castTotal {
@@ -454,7 +613,7 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 	}
 
 	switch m.camp.Kind {
-	case 3: // Abyss Mage — Ranged Caster + Kiting AI!
+	case 3: // Void Caster — Ranged Caster + Kiting AI!
 		const kiteMin = float32(4.8)
 		const castMax = float32(10.5)
 		spd := m.chaseSpeed()
@@ -480,16 +639,25 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 		}
 		if dist <= castMax+1.2 {
 			if m.specialCD == 0 {
-				m.aiState = protocol.MobAICast
-				m.castKind = mobCastArcaneNova
-				m.castTicks = 0
-				m.castTotal = w.secToTicks(1.35 * cdScale)
-				m.specialCD = w.secToTicks(6.5 * cdScale)
+				switch m.ability() {
+				case world.AbilityBlizzard:
+					w.beginWildMobCast(m, mobCastBlizzard, 1.8*cdScale, target)
+					m.specialCD = w.secToTicks(8.0 * cdScale)
+				case world.AbilityTidalPulse:
+					// The pulse rings the caster itself: it fires when its target closed in, and otherwise keeps bolting.
+					if dist > tidalPulseRadius {
+						w.beginWildMobCast(m, mobCastElemBolt, 0.90*cdScale, target)
+						m.specialCD = w.secToTicks(2.2 * cdScale)
+						break
+					}
+					w.beginWildMobCast(m, mobCastTidalPulse, 1.2*cdScale, target)
+					m.specialCD = w.secToTicks(7.0 * cdScale)
+				default:
+					w.beginWildMobCast(m, mobCastArcaneNova, 1.35*cdScale, target)
+					m.specialCD = w.secToTicks(6.5 * cdScale)
+				}
 			} else if m.attackCD == 0 {
-				m.aiState = protocol.MobAICast
-				m.castKind = mobCastElemBolt
-				m.castTicks = 0
-				m.castTotal = w.secToTicks(0.90 * cdScale)
+				w.beginWildMobCast(m, mobCastElemBolt, 0.90*cdScale, target)
 				m.attackCD = w.secToTicks(2.2 * cdScale)
 			}
 		}
@@ -497,38 +665,48 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 	default: // Melee / Bruiser / World Boss archetypes (Kind 1, 2, 4)
 		// Check archetype special casts first.
 		if m.specialCD == 0 {
-			switch m.camp.Kind {
-			case 1: // Slime Elemental Leap Slam
+			switch m.ability() {
+			case world.AbilitySlimeLeap, world.AbilityMagmaBurst: // Elemental leap slam; the magma slime's landing burns
 				if dist <= 5.5 {
-					m.aiState = protocol.MobAICast
-					m.castKind = mobCastSlimeLeap
-					m.castTicks = 0
-					m.castTotal = w.secToTicks(1.0 * cdScale)
+					kind := mobCastSlimeLeap
+					if m.ability() == world.AbilityMagmaBurst {
+						kind = mobCastMagmaBurst
+					}
+					w.beginWildMobCast(m, kind, 1.0*cdScale, target)
 					m.specialCD = w.secToTicks(6.2 * cdScale)
 					return
 				}
-			case 2: // Ruin Stalker Heavy Shield Cleave (Sunder Armor)
+			case world.AbilityShieldCleave: // Heavy shield cleave (sunder armor)
 				if dist <= 3.8 {
-					m.aiState = protocol.MobAICast
-					m.castKind = mobCastHeavyCleave
-					m.castTicks = 0
-					m.castTotal = w.secToTicks(1.15 * cdScale)
+					w.beginWildMobCast(m, mobCastHeavyCleave, 1.15*cdScale, target)
 					m.specialCD = w.secToTicks(6.8 * cdScale)
 					return
 				}
-			case 4: // World Elite / World Boss: Seismic Slam (close) or Elemental Barrage (mid-range)
+			case world.AbilityFrostBreath:
+				if dist <= frostBreathReach+frostBreathRadius {
+					w.beginWildMobCast(m, mobCastFrostBreath, 1.2*cdScale, target)
+					m.specialCD = w.secToTicks(7.0 * cdScale)
+					return
+				}
+			case world.AbilityVenomSting:
+				if dist <= venomStingRadius-0.4 {
+					w.beginWildMobCast(m, mobCastVenomSting, 1.1*cdScale, target)
+					m.specialCD = w.secToTicks(7.5 * cdScale)
+					return
+				}
+			case world.AbilityPounce:
+				if dist >= pounceMinDist && dist <= pounceMaxDist {
+					w.beginWildMobCast(m, mobCastPounce, 1.0*cdScale, target)
+					m.specialCD = w.secToTicks(6.5 * cdScale)
+					return
+				}
+			case world.AbilitySeismicSlam: // Field elite / World Boss: Seismic Slam (close) or Elemental Barrage (mid-range)
 				if dist <= 5.2 {
-					m.aiState = protocol.MobAICast
-					m.castKind = mobCastSeismicSlam
-					m.castTicks = 0
-					m.castTotal = w.secToTicks(1.30 * cdScale)
+					w.beginWildMobCast(m, mobCastSeismicSlam, 1.30*cdScale, target)
 					m.specialCD = w.secToTicks(6.0 * cdScale)
 					return
 				} else if dist <= 13.0 {
-					m.aiState = protocol.MobAICast
-					m.castKind = mobCastElemBarrage
-					m.castTicks = 0
-					m.castTotal = w.secToTicks(1.10 * cdScale)
+					w.beginWildMobCast(m, mobCastElemBarrage, 1.10*cdScale, target)
 					m.specialCD = w.secToTicks(5.8 * cdScale)
 					return
 				}
@@ -546,7 +724,7 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 			}
 		} else if m.attackCD == 0 {
 			m.attackCD = w.secToTicks(1.8 * cdScale)
-			w.damagePlayerFrom(target, m.camp.Damage*dmgScale, m.x, m.z, m.camp.Name)
+			w.wildHighLevelHit(m, target, m.camp.Damage*dmgScale, m.camp.Name)
 		}
 	}
 }
@@ -560,86 +738,137 @@ func (w *World) resolveWildMobSpecial(m *wildMobState, target *playerState, peer
 		dmgScale = 1.30
 	}
 	switch m.castKind {
-	case mobCastSlimeLeap:
-		// Hop toward target and splash AoE damage within 3.6m.
-		dx := target.x - m.x
-		dz := target.z - m.z
-		dist := float32(math.Hypot(float64(dx), float64(dz)))
-		if dist > 1.0 {
-			leap := min(dist-0.8, float32(3.2))
-			nx := m.x + (dx/dist)*leap
-			nz := m.z + (dz/dist)*leap
-			if math.Hypot(float64(nx), float64(nz)) >= float64(world.TownSafeRadius) {
-				m.x, m.z = nx, nz
-				m.y = world.GroundHeight(w.terrain, m.x, m.z)
+	case mobCastSlimeLeap, mobCastMagmaBurst:
+		// Land on the spot locked at cast start and splash everyone inside its telegraph; the magma slime's landing also burns.
+		if m.castX != m.x || m.castZ != m.z {
+			m.x, m.z = m.castX, m.castZ
+			m.y = world.GroundHeight(w.terrain, m.x, m.z)
+		}
+		label := "元素猛扑"
+		if m.castKind == mobCastMagmaBurst {
+			label = "熔岩爆裂"
+		}
+		for _, p := range w.playersInWildCircle(peerIDs, m.castX, m.castZ, m.castRadius) {
+			w.wildHighLevelHit(m, p, m.camp.Damage*1.45*dmgScale, label)
+			if m.castKind == mobCastMagmaBurst {
+				w.applyNamedBuff(p, "mob:burn", "solar-burn")
 			}
 		}
-		for _, id := range peerIDs {
-			p := w.players[id]
-			if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
-				continue
-			}
-			ddx, ddz := p.x-m.x, p.z-m.z
-			if ddx*ddx+ddz*ddz <= 3.6*3.6 {
-				w.damagePlayerFrom(p, m.camp.Damage*1.45*dmgScale, m.x, m.z, "元素猛扑")
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: label})
+
+	case mobCastFrostBreath:
+		for _, p := range w.playersInWildCircle(peerIDs, m.castX, m.castZ, m.castRadius) {
+			w.wildHighLevelHit(m, p, m.camp.Damage*1.5*dmgScale, "霜龙吐息")
+			w.applyNamedBuff(p, "mob:frost", "frostbite")
+		}
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.castX, ToZ: m.castZ, Label: "霜龙吐息"})
+
+	case mobCastBlizzard:
+		for _, p := range w.playersInWildCircle(peerIDs, m.castX, m.castZ, m.castRadius) {
+			w.wildHighLevelHit(m, p, m.camp.Damage*1.4*dmgScale, "冰穹暴雪")
+			w.applyNamedBuff(p, "mob:frost", "frostbite")
+		}
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.castX, ToZ: m.castZ, Label: "冰穹暴雪"})
+
+	case mobCastVenomSting:
+		if victim := w.lockedWildCastVictim(m); victim != nil {
+			ddx, ddz := victim.x-m.x, victim.z-m.z
+			if ddx*ddx+ddz*ddz <= venomStingRadius*venomStingRadius {
+				w.wildHighLevelHit(m, victim, m.camp.Damage*1.35*dmgScale, "麻痹毒刺")
+				w.applyNamedBuff(victim, "mob:venom", "cc-stun")
 			}
 		}
-		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: "元素猛扑"})
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: "麻痹毒刺"})
+
+	case mobCastPounce:
+		if m.castX != m.x || m.castZ != m.z {
+			m.x, m.z = m.castX, m.castZ
+			m.y = world.GroundHeight(w.terrain, m.x, m.z)
+		}
+		for _, p := range w.playersInWildCircle(peerIDs, m.castX, m.castZ, m.castRadius) {
+			w.wildHighLevelHit(m, p, m.camp.Damage*1.6*dmgScale, "苇荡扑杀")
+		}
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: "苇荡扑杀"})
+
+	case mobCastTidalPulse:
+		for _, p := range w.playersInWildCircle(peerIDs, m.castX, m.castZ, m.castRadius) {
+			w.wildHighLevelHit(m, p, m.camp.Damage*1.3*dmgScale, "潮音涌动")
+			w.applyNamedBuff(p, "mob:tide", "cc-root")
+		}
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.castX, ToZ: m.castZ, Label: "潮音涌动"})
 
 	case mobCastHeavyCleave:
-		ddx, ddz := target.x-m.x, target.z-m.z
-		if ddx*ddx+ddz*ddz <= 4.4*4.4 {
-			w.damagePlayerFrom(target, m.camp.Damage*1.65*dmgScale, m.x, m.z, "重盾顺劈")
-			w.applyNamedBuff(target, "mob:sunder", "sunder-armor")
+		if victim := w.lockedWildCastVictim(m); victim != nil {
+			ddx, ddz := victim.x-m.x, victim.z-m.z
+			if ddx*ddx+ddz*ddz <= heavyCleaveRadius*heavyCleaveRadius {
+				w.wildHighLevelHit(m, victim, m.camp.Damage*1.65*dmgScale, "重盾顺劈")
+				w.applyNamedBuff(victim, "mob:sunder", "sunder-armor")
+			}
 		}
 		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: "重盾顺劈"})
 
 	case mobCastElemBolt:
-		ddx, ddz := target.x-m.x, target.z-m.z
-		if ddx*ddx+ddz*ddz <= 13.5*13.5 {
-			w.damagePlayerFrom(target, m.camp.Damage*1.15*dmgScale, m.x, m.z, "深渊元素箭")
+		if victim := w.lockedWildCastVictim(m); victim != nil {
+			ddx, ddz := victim.x-m.x, victim.z-m.z
+			if ddx*ddx+ddz*ddz <= elemBoltRange*elemBoltRange {
+				w.wildHighLevelHit(m, victim, m.camp.Damage*1.15*dmgScale, "深渊元素箭")
+			}
 		}
 
 	case mobCastArcaneNova:
-		for _, id := range peerIDs {
-			p := w.players[id]
-			if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
-				continue
+		for _, p := range w.playersInWildCircle(peerIDs, m.castX, m.castZ, m.castRadius) {
+			w.wildHighLevelHit(m, p, m.camp.Damage*1.55*dmgScale, "奥术星环")
+			if m.camp.Element == protocol.ElementFrost {
+				w.applyNamedBuff(p, "mob:frost", "frostbite")
+			} else {
+				w.applyNamedBuff(p, "mob:burn", "solar-burn")
 			}
-			ddx, ddz := p.x-target.x, p.z-target.z
-			if ddx*ddx+ddz*ddz <= 4.2*4.2 {
-				w.damagePlayerFrom(p, m.camp.Damage*1.55*dmgScale, m.x, m.z, "奥术星环")
-				if m.camp.Element == protocol.ElementCryo {
+		}
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.castX, ToZ: m.castZ, Label: "奥术星环"})
+
+	case mobCastSeismicSlam:
+		for _, p := range w.playersInWildCircle(peerIDs, m.castX, m.castZ, m.castRadius) {
+			w.wildHighLevelHit(m, p, m.camp.Damage*1.85*dmgScale, "震地重击")
+			w.applyNamedBuff(p, "mob:sunder", "sunder-armor")
+		}
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.castX, ToZ: m.castZ, Label: "震地重击"})
+
+	case mobCastElemBarrage:
+		// The barrage lands on the ground circle locked under its target when the windup started; stepping out of the telegraph dodges it.
+		ddx, ddz := m.castX-m.x, m.castZ-m.z
+		if ddx*ddx+ddz*ddz <= elemBarrageMaxDist*elemBarrageMaxDist {
+			for _, p := range w.playersInWildCircle(peerIDs, m.castX, m.castZ, m.castRadius) {
+				w.wildHighLevelHit(m, p, m.camp.Damage*1.55*dmgScale, "首领元素齐射")
+				if m.camp.Element == protocol.ElementFrost {
 					w.applyNamedBuff(p, "mob:frost", "frostbite")
-				} else {
-					w.applyNamedBuff(p, "mob:burn", "solar-burn")
 				}
 			}
 		}
-		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: target.x, ToZ: target.z, Label: "奥术星环"})
-
-	case mobCastSeismicSlam:
-		for _, id := range peerIDs {
-			p := w.players[id]
-			if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
-				continue
-			}
-			ddx, ddz := p.x-m.x, p.z-m.z
-			if ddx*ddx+ddz*ddz <= 5.8*5.8 {
-				w.damagePlayerFrom(p, m.camp.Damage*1.85*dmgScale, m.x, m.z, "震地重击")
-				w.applyNamedBuff(p, "mob:sunder", "sunder-armor")
-			}
-		}
-		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: "震地重击"})
-
-	case mobCastElemBarrage:
-		ddx, ddz := target.x-m.x, target.z-m.z
-		if ddx*ddx+ddz*ddz <= 16.0*16.0 {
-			w.damagePlayerFrom(target, m.camp.Damage*1.55*dmgScale, m.x, m.z, "首领元素齐射")
-			if m.camp.Element == protocol.ElementCryo {
-				w.applyNamedBuff(target, "mob:frost", "frostbite")
-			}
-		}
-		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: target.x, ToZ: target.z, Label: "首领元素齐射"})
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.castX, ToZ: m.castZ, Label: "首领元素齐射"})
 	}
+}
+
+// playersInWildCircle returns the alive human players among peerIDs inside the circle at (x, z) with radius r.
+func (w *World) playersInWildCircle(peerIDs []netplay.PeerID, x, z, r float32) []*playerState {
+	var out []*playerState
+	for _, id := range peerIDs {
+		p := w.players[id]
+		if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
+			continue
+		}
+		dx, dz := p.x-x, p.z-z
+		if dx*dx+dz*dz <= r*r {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// lockedWildCastVictim returns the alive player m's targeted special cast was locked onto, or nil.
+func (w *World) lockedWildCastVictim(m *wildMobState) *playerState {
+	p, ok := w.players[m.castTargetPeer]
+	if !ok || p.sheet.Value("health") <= 0 {
+		return nil
+	}
+	return p
 }

@@ -1,0 +1,24 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 900 -color-texture 256
+# Sun-dial obelisk: a weathered sandstone needle with a pyramidal tip on a two-step plinth, a carved band of sun-ray grooves and a bronze ring near the top, its east foot half buried in drifted sand, about 2.4 x 5.6 x 2.4 m.
+version: 1
+name: world_amber_obelisk
+resolution: 96
+smoothness: 0.02
+mirror: x
+color: '#d9a46c'
+roughness: 0.85
+materials:
+  - {name: sandstone, color: '#d9a46c'}
+  - {name: sandstone_dark, color: '#a8703f'}
+  - {name: bronze, color: '#b07a3a', roughness: 0.4, metallic: 0.6}
+  - {name: sand, color: '#e6c38a', roughness: 0.95}
+primitives:
+  - {name: plinth, shape: box, pos: [0, 0.25, 0], size: [2.3, 0.5, 2.3], round: 0.06, mirror: false, material: sandstone_dark, sharp: true, k: 0}
+  - {name: plinth_step, shape: box, pos: [0, 0.65, 0], size: [1.6, 0.3, 1.6], round: 0.05, mirror: false, material: sandstone, sharp: true, k: 0}
+  - {name: needle, shape: tube, from: [0, 0.8, 0], to: [0, 4.6, 0], radius: [[0, 0.55], [1, 0.38]], section: ellipse, mirror: false, material: sandstone, k: 0.01}
+  - {name: tip, shape: tube, section: ellipse, from: [0, 4.55, 0], to: [0, 5.6, 0], radius: [[0, 0.4], [1, 0.0]], mirror: false, material: sandstone_dark, k: 0.01}
+  - {name: ring, shape: torus, pos: [0, 4.35, 0], radius: 0.42, tubeRadius: 0.07, mirror: false, material: bronze, k: 0.01}
+  - {name: ray_a, shape: box, pos: [0.0, 2.6, 0.5], size: [0.08, 1.4, 0.12], op: subtract, material: sandstone_dark, k: 0}
+  - {name: ray_b, shape: box, pos: [0.3, 2.6, 0.42], size: [0.08, 1.1, 0.12], rot: [0, 0.6, 0], op: subtract, material: sandstone_dark, k: 0}
+  - {name: sun_disc, shape: torus, pos: [0, 3.5, 0.42], radius: 0.2, tubeRadius: 0.08, rot: [1.57, 0, 0], mirror: false, op: paint, material: bronze}
+  - {name: drift, shape: ellipsoid, pos: [1.1, 0.2, 0.3], radii: [0.9, 0.5, 1.1], mirror: false, material: sand, k: 0.15}

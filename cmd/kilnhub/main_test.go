@@ -26,7 +26,7 @@ func previewFixture(t *testing.T) (string, func(string) []byte) {
 		}
 		return b
 	}
-	for _, name := range []string{"scenes/hub.scene.yaml", "assets/landscape/ground.jpg", "assets/landscape/leaf.png", "assets/art/floor_plaza.jpg"} {
+	for _, name := range []string{"scenes/hub.scene.yaml", "resources/zones/landscape/ground.jpg", "resources/zones/landscape/leaf.png", "assets/art/floor_plaza.jpg"} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)

@@ -20,6 +20,8 @@ type Options struct {
 	Gender     uint8
 	Appearance *protocol.Appearance
 	AuthToken  string
+	// Locale is the display locale ("zh-CN" or "en") announced on Join so server texts sent at login arrive in it; empty leaves the server default.
+	Locale string
 }
 
 // Session drives Join handshake, per-tick Input transmission, Snapshot reception,
@@ -37,14 +39,10 @@ type Session struct {
 	moving      bool                  // a room switch is in progress: waiting for the destination room's Welcome
 	reject      protocol.JoinReject
 	hasReject   bool
-	ring        [3]protocol.Snapshot
+	ring        [2]protocol.Snapshot // the newest snapshot and the decode buffer for the next one
 	curIdx      int
-	prevIdx     int
 	freeIdx     int
-	hasPrev     bool
 	hasSnapshot bool
-	prevTime    time.Time
-	currTime    time.Time
 	profile     protocol.ProfileUpdate
 	hasProfile  bool
 	notices     []string
@@ -55,6 +53,115 @@ type Session struct {
 	lastRecv    time.Time
 	lastErr     error
 	sendErrs    int
+	// Snapshot delta bases: the MsgSnapshot encodings of the latest snapshots of the current room, by tick (see protocol.MsgSnapshotDelta).
+	raws     [rawKeep]rawSnapshot
+	rawNext  int
+	deltaDec protocol.DeltaDecoder
+	// pred predicts the local player's position from the inputs the server has not acknowledged yet; interp buffers snapshot positions to draw everything else InterpolationDelay behind the server.
+	pred   predictor
+	interp interpBuffer
+	// clock is the session's time source; tests replace it to simulate network latency deterministically.
+	clock func() time.Time
+	// serverOffset is the server clock minus the local clock, measured when the last Welcome carrying protocol.ExtTagServerTime arrived (hasServerTime).
+	serverOffset  time.Duration
+	hasServerTime bool
+	// worldClock is the latest time of day and weather the server announced (Welcome or snapshot, protocol.ExtTagWorldClock), received at worldClockAt on the local clock (worldclock.go).
+	worldClock    protocol.WorldClockView
+	worldClockAt  time.Time
+	hasWorldClock bool
+	// explored and objectives are the world map state the server sends only when it changes (worldstate.go); every profile the session hands out carries the latest of both.
+	explored      [protocol.ExploredMaskBytes]byte
+	hasExplored   bool
+	objectives    []byte
+	hasObjectives bool
+}
+
+// ServerOffset returns the server clock minus the local clock, measured from the last Welcome's protocol.ExtTagServerTime; ok is false before such a Welcome (an older server), when the offset is 0.
+func (s *Session) ServerOffset() (offset time.Duration, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.serverOffset, s.hasServerTime
+}
+
+// ServerNow is the local clock shifted by ServerOffset: the server's UTC clock as best known, which reset and expiry timers count against. Before a Welcome with the server time it is the local clock in UTC.
+func (s *Session) ServerNow() time.Time {
+	off, _ := s.ServerOffset()
+	return s.now().Add(off).UTC()
+}
+
+func (s *Session) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
+
+// tickDur is the room's simulation tick length; the caller holds s.mu.
+func (s *Session) tickDur() time.Duration {
+	if s.welcome.TickRate > 0 {
+		return time.Second / time.Duration(s.welcome.TickRate)
+	}
+	return time.Second / 30
+}
+
+// reconcileOwn rebases the local player's prediction on snap, the newest snapshot, using the server's acknowledgement of this session's inputs. Without one (a server predating acknowledgements, or more players than one snapshot acknowledges) the player is drawn at its authoritative position. The caller holds s.mu.
+func (s *Session) reconcileOwn(snap *protocol.Snapshot, now time.Time) {
+	own := s.welcome.PeerID
+	payload, ok := protocol.ExtGet(snap.Ext, protocol.ExtTagInputAck)
+	if !ok {
+		s.pred.active = false
+		return
+	}
+	ack, ok := protocol.InputAckFor(payload, uint32(own))
+	if !ok {
+		s.pred.active = false
+		return
+	}
+	for i := range snap.Players {
+		if snap.Players[i].PeerID == own {
+			s.pred.reconcile(ack, snap.Players[i].X, snap.Players[i].Z, now)
+			return
+		}
+	}
+	s.pred.active = false
+}
+
+// rawKeep is how many snapshot encodings the session keeps as delta bases; it is twice the server's window, so a base the server may still use is always held.
+const rawKeep = 16
+
+type rawSnapshot struct {
+	tick uint64
+	buf  []byte
+}
+
+// keepRaw stores the encoding of the snapshot of tick as a delta base; the caller holds s.mu.
+func (s *Session) keepRaw(tick uint64, raw []byte) {
+	r := &s.raws[s.rawNext]
+	r.tick = tick
+	r.buf = append(r.buf[:0], raw...)
+	s.rawNext = (s.rawNext + 1) % rawKeep
+}
+
+// rawBase returns the stored encoding a delta payload refers to, or nil; the caller holds s.mu.
+func (s *Session) rawBase(delta []byte) []byte {
+	tick, err := protocol.DeltaBaseTick(delta)
+	if err != nil || tick == 0 {
+		return nil
+	}
+	for i := range s.raws {
+		if s.raws[i].tick == tick && len(s.raws[i].buf) > 0 {
+			return s.raws[i].buf
+		}
+	}
+	return nil
+}
+
+// clearRaws forgets every delta base (the room changed, so its ticks no longer apply); the caller holds s.mu.
+func (s *Session) clearRaws() {
+	for i := range s.raws {
+		s.raws[i].tick = 0
+		s.raws[i].buf = s.raws[i].buf[:0]
+	}
 }
 
 // NewSession binds a client session to tr targeting serverPeer.
@@ -64,14 +171,13 @@ func NewSession(tr netplay.Transport, serverPeer netplay.PeerID, opts Options) *
 		serverPeer: serverPeer,
 		opts:       opts,
 		curIdx:     0,
-		prevIdx:    1,
-		freeIdx:    2,
+		freeIdx:    1,
 	}
 }
 
 // Poll drains inbound packets from the transport and updates welcome/snapshot state.
 func (s *Session) Poll() {
-	now := time.Now()
+	now := s.now()
 	for {
 		pkt, ok := s.tr.Recv()
 		if !ok {
@@ -88,10 +194,21 @@ func (s *Session) Poll() {
 		case protocol.MsgWelcome:
 			if w, err := protocol.DecodeWelcome(pkt.Payload); err == nil {
 				s.mu.Lock()
+				if w.RoomID != s.welcome.RoomID {
+					s.clearRaws()
+					s.interp.reset()
+				}
+				// A new seat starts a new input stream for the server: nothing sent before it will be acknowledged.
+				s.pred.reset()
 				s.welcome = w
 				s.hasWelcome = true
 				s.hasReject = false
 				s.moving = false
+				if ms, ok := protocol.WelcomeServerTime(w); ok {
+					s.serverOffset = time.UnixMilli(ms).Sub(now)
+					s.hasServerTime = true
+				}
+				s.noteWorldClock(w.Ext, now)
 				s.mu.Unlock()
 			}
 		case protocol.MsgZoneTransfer:
@@ -106,7 +223,9 @@ func (s *Session) Poll() {
 				s.moving = true
 				s.hasWelcome = false
 				s.hasSnapshot = false
-				s.hasPrev = false
+				s.clearRaws()
+				s.pred.reset()
+				s.interp.reset()
 				s.mu.Unlock()
 			}
 		case protocol.MsgJoinReject:
@@ -121,40 +240,63 @@ func (s *Session) Poll() {
 				}
 				s.mu.Unlock()
 			}
-		case protocol.MsgSnapshot:
+		case protocol.MsgSnapshot, protocol.MsgSnapshotDelta:
 			s.mu.Lock()
 			if s.moving {
 				// In-flight snapshots of the room we just left.
 				s.mu.Unlock()
 				continue
 			}
+			payload := pkt.Payload
+			if payload[0] == protocol.MsgSnapshotDelta {
+				// A delta against a snapshot we acknowledged; one whose base we no longer hold is skipped, and the server falls back to a full snapshot once that base leaves its own window.
+				base := s.rawBase(payload)
+				if base == nil {
+					s.mu.Unlock()
+					continue
+				}
+				raw, err := s.deltaDec.Decode(payload, base)
+				if err != nil {
+					s.mu.Unlock()
+					continue
+				}
+				payload = raw
+			}
+			var ackTick uint64
 			dst := &s.ring[s.freeIdx]
-			if err := protocol.DecodeSnapshotInto(pkt.Payload, dst); err == nil {
+			if err := protocol.DecodeSnapshotInto(payload, dst); err == nil {
 				// A late snapshot of a previous room is dropped: its tick numbering is unrelated to the current room's.
 				staleRoom := s.hasWelcome && s.welcome.RoomID != 0 && dst.RoomID != s.welcome.RoomID
+				if !staleRoom {
+					s.keepRaw(dst.Tick, payload)
+					ackTick = dst.Tick
+				}
+				fresh := !staleRoom && (!s.hasSnapshot || dst.Tick > s.ring[s.curIdx].Tick)
+				if fresh {
+					s.interp.record(dst, now, s.tickDur())
+					s.reconcileOwn(dst, now)
+					s.noteWorldClock(dst.Ext, now)
+				}
 				switch {
 				case staleRoom:
 				case !s.hasSnapshot:
 					s.curIdx, s.freeIdx = s.freeIdx, s.curIdx
-					s.currTime = now
 					s.hasSnapshot = true
-				case dst.Tick > s.ring[s.curIdx].Tick:
-					oldPrev := s.prevIdx
-					s.prevIdx = s.curIdx
-					s.curIdx = s.freeIdx
-					s.freeIdx = oldPrev
-					s.prevTime = s.currTime
-					s.currTime = now
-					s.hasPrev = true
-				case dst.Tick == s.ring[s.curIdx].Tick:
+				case dst.Tick >= s.ring[s.curIdx].Tick:
+					// Older snapshots are dropped; positions for interpolation live in s.interp.
 					s.curIdx, s.freeIdx = s.freeIdx, s.curIdx
-					s.currTime = now
 				}
 			}
 			s.mu.Unlock()
+			if ackTick != 0 {
+				// The acknowledgement lets the server send the following snapshots as deltas against this one; servers that predate deltas ignore it.
+				_ = s.tr.Send(s.serverPeer, netplay.ChannelUnreliable, protocol.EncodeSnapshotAck(ackTick))
+			}
 		case protocol.MsgProfile:
 			if prof, err := protocol.DecodeProfile(pkt.Payload); err == nil {
+				mergeQuestExt(&prof)
 				s.mu.Lock()
+				s.mergeWorldMapState(&prof)
 				if prof.LastNotice != "" {
 					s.notices = append(s.notices, prof.LastNotice)
 					if len(s.notices) > 32 {
@@ -204,6 +346,8 @@ func (s *Session) Step(in protocol.Input) error {
 			Gender:     s.opts.Gender % 2,
 			Appearance: ap,
 			AuthToken:  s.opts.AuthToken,
+			// The protocol version handshake (and the locale) ride the Join's extension block.
+			Ext: protocol.ClientJoinExt(s.opts.Locale),
 		})
 		s.mu.Unlock()
 		err := s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, joinPayload)
@@ -216,6 +360,9 @@ func (s *Session) Step(in protocol.Input) error {
 	}
 	s.seq++
 	in.Seq = s.seq
+	if s.hasSnapshot && !s.moving {
+		s.pred.push(in.Seq, in.MoveX, in.MoveZ, float32(s.tickDur().Seconds()), s.now())
+	}
 	s.mu.Unlock()
 
 	payload := protocol.EncodeInput(in)
@@ -427,18 +574,16 @@ func (s *Session) ChatLog() []protocol.ChatMessage {
 	return out
 }
 
-// InterpolatedSnapshot returns a copy of the latest snapshot with Boss and
-// Player positions/rotations smoothly blended between the previous and current
-// authoritative snapshots for jitter-free high-refresh rendering.
+// InterpolatedSnapshot returns a copy of the latest snapshot for rendering at now: the boss, other players and monsters are blended between the buffered snapshots around InterpolationDelay behind the estimated server time, and the local player is drawn at its predicted position (see InterpolatedSnapshotInto).
 func (s *Session) InterpolatedSnapshot(now time.Time) (protocol.Snapshot, bool) {
 	var out protocol.Snapshot
 	ok := s.InterpolatedSnapshotInto(&out, now)
 	return out, ok
 }
 
-// InterpolatedSnapshotInto fills dst with an interpolated copy of the latest
-// snapshot, reusing dst's slice backing arrays for zero steady-state allocations
-// on 60Hz render frames.
+// InterpolatedSnapshotInto fills dst with a render copy of the latest snapshot, reusing dst's slice backing arrays for zero steady-state allocations on 60 Hz render frames.
+//
+// Entities other than the local player are drawn InterpolationDelay behind the server: each snapshot's tick is mapped to local time through the fastest delivery seen, and positions are blended between the two buffered snapshots around that render time, so jitter and an occasional lost snapshot do not make them stutter. The local player is drawn at its predicted position: the authoritative position at the newest input the server acknowledged, plus every input sent since, with reconciliation errors blended away over about 100 ms. Against a server that does not acknowledge inputs it is interpolated like everyone else.
 func (s *Session) InterpolatedSnapshotInto(dst *protocol.Snapshot, now time.Time) bool {
 	if dst == nil {
 		return false
@@ -448,62 +593,44 @@ func (s *Session) InterpolatedSnapshotInto(dst *protocol.Snapshot, now time.Time
 	if !s.hasSnapshot {
 		return false
 	}
-	cur := &s.ring[s.curIdx]
-	protocol.CloneSnapshotInto(dst, cur)
-	if !s.hasPrev {
-		return true
-	}
-	prev := &s.ring[s.prevIdx]
-
-	tickDur := time.Second / 30
-	if s.welcome.TickRate > 0 {
-		tickDur = time.Second / time.Duration(s.welcome.TickRate)
-	}
-	span := s.currTime.Sub(s.prevTime)
-	if span <= 0 || span > 250*time.Millisecond {
-		span = tickDur
-	}
-	alpha := float32(now.Sub(s.currTime).Seconds() / span.Seconds())
-	if alpha < 0 {
-		alpha = 0
-	}
-	if alpha > 1 {
-		alpha = 1
-	}
-
-	dst.Boss.X = lerpF32(prev.Boss.X, cur.Boss.X, alpha)
-	dst.Boss.Y = lerpF32(prev.Boss.Y, cur.Boss.Y, alpha)
-	dst.Boss.Z = lerpF32(prev.Boss.Z, cur.Boss.Z, alpha)
-	dst.Boss.Yaw = lerpAngle(prev.Boss.Yaw, cur.Boss.Yaw, alpha)
-
-	// Players are sorted by ascending PeerID; use an O(N) two-pointer scan with
-	// linear fallback if an unsorted snapshot ever arrives.
-	players := dst.Players
-	prevPlayers := prev.Players
-	pj := 0
-	for i := range players {
-		pid := players[i].PeerID
-		for pj < len(prevPlayers) && prevPlayers[pj].PeerID < pid {
-			pj++
+	protocol.CloneSnapshotInto(dst, &s.ring[s.curIdx])
+	own := s.welcome.PeerID
+	predicting := s.pred.active
+	if a, b, alpha, ok := s.interp.bracket(now, s.tickDur()); ok {
+		if a.boss.id == dst.Boss.EntityID && b.boss.id == dst.Boss.EntityID {
+			dst.Boss.X = lerpF32(a.boss.x, b.boss.x, alpha)
+			dst.Boss.Y = lerpF32(a.boss.y, b.boss.y, alpha)
+			dst.Boss.Z = lerpF32(a.boss.z, b.boss.z, alpha)
+			dst.Boss.Yaw = lerpAngle(a.boss.yaw, b.boss.yaw, alpha)
 		}
-		if pj < len(prevPlayers) && prevPlayers[pj].PeerID == pid {
-			pp := &prevPlayers[pj]
-			players[i].X = lerpF32(pp.X, players[i].X, alpha)
-			players[i].Y = lerpF32(pp.Y, players[i].Y, alpha)
-			players[i].Z = lerpF32(pp.Z, players[i].Z, alpha)
-			players[i].Yaw = lerpAngle(pp.Yaw, players[i].Yaw, alpha)
-			pj++
-			continue
-		}
-		for j := range prevPlayers {
-			if prevPlayers[j].PeerID == pid {
-				pp := &prevPlayers[j]
-				players[i].X = lerpF32(pp.X, players[i].X, alpha)
-				players[i].Y = lerpF32(pp.Y, players[i].Y, alpha)
-				players[i].Z = lerpF32(pp.Z, players[i].Z, alpha)
-				players[i].Yaw = lerpAngle(pp.Yaw, players[i].Yaw, alpha)
-				break
+		for i := range dst.Players {
+			pl := &dst.Players[i]
+			if predicting && pl.PeerID == own {
+				continue
 			}
+			if p, ok := blend(a.players, b.players, uint32(pl.PeerID), alpha); ok {
+				pl.X, pl.Y, pl.Z, pl.Yaw = p.x, p.y, p.z, p.yaw
+			}
+		}
+		for i := range dst.Adds {
+			ad := &dst.Adds[i]
+			if p, ok := blend(a.adds, b.adds, ad.EntityID, alpha); ok {
+				ad.X, ad.Y, ad.Z, ad.Yaw = p.x, p.y, p.z, p.yaw
+			}
+		}
+	}
+	if predicting {
+		// The local player is drawn where its own inputs put it now, not where the newest snapshot (one round trip old) or the interpolation buffer (older still) has it; its height stays authoritative.
+		for i := range dst.Players {
+			pl := &dst.Players[i]
+			if pl.PeerID != own {
+				continue
+			}
+			pl.X, pl.Z = s.pred.display(now)
+			if yaw, ok := s.pred.yaw(); ok {
+				pl.Yaw = yaw
+			}
+			break
 		}
 	}
 	return true

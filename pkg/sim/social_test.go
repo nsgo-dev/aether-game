@@ -1,11 +1,14 @@
 package sim
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -22,7 +25,7 @@ func chatsTo(w *World, peer netplay.PeerID) []string {
 	var out []string
 	for _, c := range w.DrainDirectChats() {
 		if c.Peer == peer {
-			out = append(out, c.Msg.Text)
+			out = append(out, rendered(c.Msg.Text))
 		}
 	}
 	return out
@@ -115,10 +118,18 @@ func TestSharedGuildLifecycleAcrossRooms(t *testing.T) {
 		t.Fatal("accepted invite must join the guild")
 	}
 
-	// The leader leaving hands leadership over; the last member leaving disbands the guild.
+	// The leader cannot leave without handing leadership over (this used to hand it over silently); after /guild leader it may leave, and the last member disbands the guild.
 	w1.ApplyCommand(1, protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActLeave})
+	if _, rank, ok := social.GuildOf("Leader"); !ok || rank != progression.GuildRankLeader {
+		t.Fatalf("a leader leaving without a transfer must be refused: ok=%v rank=%d", ok, rank)
+	}
+	w1.HandleChat(1, protocol.ChatMessage{Text: "/guild leader Member"})
 	if _, rank, ok := social.GuildOf("Member"); !ok || rank != progression.GuildRankLeader {
-		t.Fatalf("leadership must pass to the remaining member: ok=%v rank=%d", ok, rank)
+		t.Fatalf("leadership must pass to the named member: ok=%v rank=%d", ok, rank)
+	}
+	w1.ApplyCommand(1, protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActLeave})
+	if _, _, ok := social.GuildOf("Leader"); ok {
+		t.Fatal("the former leader must be able to leave after the transfer")
 	}
 	w2.ApplyCommand(2, protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActLeave})
 	if len(social.GuildDirectory()) != 0 {
@@ -272,7 +283,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	if buyer.profile.Gold != 5000-int(potionBuyout) {
 		t.Fatalf("buyer gold = %d, want %d", buyer.profile.Gold, 5000-int(potionBuyout))
 	}
-	if m, ok := buyer.profile.MailAt(0); !ok || m.ItemID != "health-potion" {
+	if m, ok := buyer.profile.MailAt(0); !ok || mailItemCount(m, "health-potion") == 0 {
 		t.Fatalf("buyer did not receive the item: %+v", m)
 	}
 	w1.Step()
@@ -317,7 +328,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	}
 	got := false
 	for _, m := range buyer.profile.Economy.Mails {
-		if m.ItemID == "mana-potion" {
+		if mailItemCount(m, "mana-potion") > 0 {
 			got = true
 		}
 	}
@@ -344,7 +355,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	}
 	returned := false
 	for _, m := range snap.Economy.Mails {
-		if m.ItemID == "elixir-fury" {
+		if mailItemCount(m, "elixir-fury") > 0 {
 			returned = true
 		}
 	}
@@ -653,6 +664,9 @@ func TestDuelIsConsentedNonLethalAndFoughtWithRealHits(t *testing.T) {
 		t.Fatalf("AddPlayer: %v", err)
 	}
 	a, b := w.players[1], w.players[2]
+	// Duels are never fought inside Sanctuary Town; meet on the open road north of it.
+	w.teleportPlayer(a, 0, -30, "test")
+	w.teleportPlayer(b, 2, -30, "test")
 
 	// A challenge alone starts nothing; hits without a fight do nothing.
 	w.HandleChat(1, protocol.ChatMessage{Text: "/duel Rival"})
@@ -816,4 +830,834 @@ func TestLFGGroupsRealPlayersAcrossRooms(t *testing.T) {
 	if _, l := social.LFGGroup("Healer"); l != "" {
 		t.Fatal("leader leaving must dissolve the group")
 	}
+}
+
+// ---- friends and presence ----
+
+func TestFriendRequestNeedsAcceptanceAndDeclineDropsIt(t *testing.T) {
+	store := progression.NewMemoryStore()
+	s := newTestSocialHub(t, store)
+	online(s, "Aster", "Bram", "Corin")
+	if _, accepted, err := s.RequestFriend("Aster", "Bram", "一起下本"); err != nil || accepted {
+		t.Fatalf("request = accepted %v, %v", accepted, err)
+	}
+	if friends, _, _ := s.FriendState("Aster"); len(friends) != 0 {
+		t.Fatalf("a request is not a friendship yet, got %v", friends)
+	}
+	_, _, reqs := s.FriendState("Bram")
+	if len(reqs) != 1 || reqs[0].Name != "Aster" || reqs[0].Message != "一起下本" {
+		t.Fatalf("Bram's requests = %+v", reqs)
+	}
+	if err := s.RespondFriendRequest("Bram", "Aster", true); err != nil {
+		t.Fatal(err)
+	}
+	if a, _, _ := s.FriendState("Aster"); len(a) != 1 || a[0] != "Bram" {
+		t.Fatalf("Aster's friends after accept = %v", a)
+	}
+	if b, _, _ := s.FriendState("Bram"); len(b) != 1 || b[0] != "Aster" {
+		t.Fatalf("Bram's friends after accept = %v", b)
+	}
+	// Decline drops the request without a friendship.
+	if _, _, err := s.RequestFriend("Corin", "Aster", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RespondFriendRequest("Aster", "Corin", false); err != nil {
+		t.Fatal(err)
+	}
+	if a, _, reqs := s.FriendState("Aster"); len(a) != 1 || len(reqs) != 0 {
+		t.Fatalf("after decline Aster has friends %v and requests %+v", a, reqs)
+	}
+	if err := s.RespondFriendRequest("Aster", "Corin", true); err == nil {
+		t.Fatal("a declined request cannot be accepted later")
+	}
+	// The friend list persists.
+	s.Flush()
+	r := newTestSocialHub(t, store)
+	if a, _, _ := r.FriendState("Aster"); len(a) != 1 || a[0] != "Bram" {
+		t.Fatalf("friends after restart = %v", a)
+	}
+}
+
+func TestFriendListHoldsOneHundredFriends(t *testing.T) {
+	s := newTestSocialHub(t, nil)
+	online(s, "Popular")
+	for i := range progression.MaxFriends {
+		name := fmt.Sprintf("Fan%03d", i)
+		online(s, name)
+		if _, _, err := s.RequestFriend(name, "Popular", ""); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		if err := s.RespondFriendRequest("Popular", name, true); err != nil {
+			t.Fatalf("accept %d: %v", i, err)
+		}
+	}
+	if friends, _, _ := s.FriendState("Popular"); len(friends) != 100 {
+		t.Fatalf("friend count = %d, want 100", len(friends))
+	}
+	online(s, "OneTooMany")
+	if _, _, err := s.RequestFriend("Popular", "OneTooMany", ""); err == nil {
+		t.Fatal("the 101st friend must be refused")
+	}
+}
+
+// Friends see each other's online state, zone and level from any room; the client gets the full 100-friend list in pages.
+func TestFriendPresenceAcrossRoomsAndPages(t *testing.T) {
+	store := progression.NewMemoryStore()
+	hub := NewLiveOpsHub()
+	w1 := newSharedWorld(t, 811, store, hub)
+	w2 := newSharedWorld(t, 812, store, hub)
+	w1.SetRoomTag("room-1")
+	w2.SetRoomTag("room-2")
+	if err := w1.AddPlayer(1, "Aster", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w2.AddPlayer(2, "Bram", 1); err != nil {
+		t.Fatal(err)
+	}
+	social := hub.Social()
+	if _, _, err := social.RequestFriend("Aster", "Bram", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := social.RespondFriendRequest("Bram", "Aster", true); err != nil {
+		t.Fatal(err)
+	}
+	w2.players[2].profile.Level = 23
+	stepSecond(w1)
+	stepSecond(w2)
+	pres := social.PresenceOf("Bram")
+	if !pres.Online || pres.Level != 23 || pres.Zone == "" || pres.Zone == "离线" || pres.RoomTag != "room-2" {
+		t.Fatalf("Bram's presence seen from room 1 = %+v", pres)
+	}
+	page := w1.friendPageView(w1.players[1])
+	if page.Total != 1 || len(page.Rows) != 1 || !page.Rows[0].Online || page.Rows[0].Level != 23 || page.Rows[0].Zone != pres.Zone {
+		t.Fatalf("friend page = %+v", page)
+	}
+	w2.RemovePlayer(2)
+	stepSecond(w1)
+	if pres := social.PresenceOf("Bram"); pres.Online || pres.Zone != "离线" || pres.Level != 23 {
+		t.Fatalf("offline presence = %+v, want offline with the last level", pres)
+	}
+	if page := w1.friendPageView(w1.players[1]); page.Rows[0].Online {
+		t.Fatal("the friend page must show the friend offline")
+	}
+
+	// 100 friends come in pages of protocol.MaxFriendPageRows.
+	prof := w1.players[1].profile
+	for i := len(prof.Friends); i < progression.MaxFriends; i++ {
+		prof.Friends = append(prof.Friends, progression.FriendRecord{Name: fmt.Sprintf("Pal%03d", i)})
+	}
+	w1.players[1].soc.friendPage = 3
+	page = w1.friendPageView(w1.players[1])
+	if page.Page != 3 || page.Total != 100 || len(page.Rows) != protocol.MaxFriendPageRows || page.Rows[0].Name != prof.Friends[75].Name {
+		t.Fatalf("last friend page = page %d total %d rows %d first %q", page.Page, page.Total, len(page.Rows), page.Rows[0].Name)
+	}
+	if raw := protocol.AppendFriendPage(nil, page); len(raw) > protocol.MaxExtBytes/2 {
+		t.Fatalf("a friend page takes %d bytes, too much of the shared extension block", len(raw))
+	}
+}
+
+// ---- blocking ----
+
+func newBlockTestWorld(t *testing.T) (*World, *playerState, *playerState) {
+	t.Helper()
+	w := newSharedWorld(t, 821, progression.NewMemoryStore(), NewLiveOpsHub())
+	w.SetFillBots(false)
+	if err := w.AddPlayer(1, "Aster", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AddPlayer(2, "Bram", 1); err != nil {
+		t.Fatal(err)
+	}
+	stepSecond(w)
+	_ = w.DrainDirectChats()
+	return w, w.players[1], w.players[2]
+}
+
+func TestBlockStopsWhispersInvitesTradesDuelsAndMail(t *testing.T) {
+	w, amber, bennett := newBlockTestWorld(t)
+	social := w.social()
+	amber.profile.Gold = 1000
+	bennett.profile.Gold = 1000
+	if reply, _ := w.handleSocialChat(amber, "/block Bram", "/block bennett"); !strings.Contains(reply, "已屏蔽") {
+		t.Fatalf("/block reply = %q", reply)
+	}
+	if !social.IsBlocked("Aster", "Bram") || !social.Blocked("Bram", "Aster") {
+		t.Fatal("the block must be recorded")
+	}
+	stepSecond(w)
+	// Whispers, both ways, both syntaxes.
+	for _, c := range []struct {
+		from netplay.PeerID
+		line string
+	}{{2, "/w Aster hi"}, {2, "@Aster hi"}, {1, "/w Bram hi"}} {
+		out, _ := w.HandleChat(c.from, protocol.ChatMessage{Text: c.line})
+		replies := chatsTo(w, c.from)
+		if out.Channel == protocol.ChatChannelWhisper && !out.System {
+			t.Fatalf("%q was routed despite the block: %+v", c.line, out)
+		}
+		if !strings.Contains(out.Text, "屏蔽") && !containsText(replies, "屏蔽") {
+			t.Fatalf("%q must be refused with the block reason, got %+v / %v", c.line, out, replies)
+		}
+		stepSecond(w)
+	}
+	// Party invites.
+	if _, err := social.InviteToParty("Bram", "Aster"); !errors.Is(err, errBlocked) {
+		t.Fatalf("party invite = %v, want errBlocked", err)
+	}
+	// Guild invites.
+	bennett.profile.Gold = progression.GuildCreateGoldCost
+	if _, err := social.RegisterGuild("Bram", "风起旅团", "FQ", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := social.InviteToGuild("Bram", "Aster"); !errors.Is(err, errBlocked) {
+		t.Fatalf("guild invite = %v, want errBlocked", err)
+	}
+	// Friend requests.
+	if _, _, err := social.RequestFriend("Bram", "Aster", ""); !errors.Is(err, errBlocked) {
+		t.Fatalf("friend request = %v, want errBlocked", err)
+	}
+	// Trades, by command and by chat.
+	w.ApplyCommand(2, protocol.Command{Kind: protocol.CmdTradeAction, Arg: protocol.TradeActOpenPartnerBase + uint8(len(CrossRealmTraders))})
+	if bennett.trade != nil && bennett.trade.active || amber.trade != nil && amber.trade.active {
+		t.Fatal("a trade must not open between blocked players")
+	}
+	if out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/trade Aster"}); !hasReason(out.Text, protocol.ReasonDomainTrade, protocol.TradeFailBlocked) {
+		t.Fatalf("/trade = %+v, want the block refusal", out)
+	}
+	stepSecond(w)
+	// Duels, by chat and by the PvP panel.
+	if out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/duel Aster"}); !strings.Contains(out.Text, "屏蔽") {
+		t.Fatalf("/duel = %+v, want the block refusal", out)
+	}
+	if amber.soc.duelFrom != 0 {
+		t.Fatal("no duel challenge may reach a blocker")
+	}
+	stepSecond(w)
+	// Mail.
+	if out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/mail Aster 5"}); !strings.Contains(out.Text, "屏蔽") {
+		t.Fatalf("/mail = %+v, want the block refusal", out)
+	}
+	if bennett.profile.Gold != 1000-progression.GuildCreateGoldCost+progression.GuildCreateGoldCost && bennett.profile.Gold != progression.GuildCreateGoldCost {
+		t.Fatalf("a refused letter must not cost postage, gold = %d", bennett.profile.Gold)
+	}
+	// Unblocking restores whispers.
+	stepSecond(w)
+	if reply, _ := w.handleSocialChat(amber, "/unblock Bram", "/unblock bennett"); !strings.Contains(reply, "取消屏蔽") {
+		t.Fatalf("/unblock reply = %q", reply)
+	}
+	if out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/w Aster hello again"}); out.System || out.Target != "Aster" {
+		t.Fatalf("whisper after unblock = %+v", out)
+	}
+}
+
+func TestBlockListPersistsAndSyncsFriendFlags(t *testing.T) {
+	store := progression.NewMemoryStore()
+	s := newTestSocialHub(t, store)
+	online(s, "Aster", "Bram", "Corin")
+	if _, _, err := s.RequestFriend("Aster", "Bram", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RespondFriendRequest("Bram", "Aster", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Block("Aster", "Bram"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Block("Aster", "Corin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Block("Aster", "Aster"); err == nil {
+		t.Fatal("blocking yourself must fail")
+	}
+	s.Flush()
+	r := newTestSocialHub(t, store)
+	if got := r.BlockList("Aster"); len(got) != 2 {
+		t.Fatalf("block list after restart = %v", got)
+	}
+	if !r.IsBlocked("Aster", "Bram") || r.IsBlocked("Bram", "Aster") {
+		t.Fatal("the block direction must survive the restart")
+	}
+	// A blocked friend stays listed, flagged as blocked.
+	prof := &progression.Profile{Friends: []progression.FriendRecord{{Name: "Bram", GiftPending: true}}}
+	if !prof.SyncFriendBlocks(func(n string) bool { return r.IsBlocked("Aster", n) }) || !prof.Friends[0].Blocked || prof.Friends[0].GiftPending {
+		t.Fatalf("friend flags = %+v", prof.Friends[0])
+	}
+}
+
+// ---- parties ----
+
+func TestPartyInviteAcceptDeclineKickAndLeaderTransfer(t *testing.T) {
+	s := newTestSocialHub(t, nil)
+	online(s, "Lead", "Mate", "Shy", "Late")
+	if _, err := s.InviteToParty("Lead", "Shy"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RespondPartyInvite("Shy", 0, 10, false); err != nil {
+		t.Fatal(err)
+	}
+	if s.PartyLeaderName("Shy") != "" {
+		t.Fatal("a declined invite must not join the party")
+	}
+	if _, err := s.InviteToParty("Lead", "Mate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RespondPartyInvite("Mate", 1, 10, true); err != nil {
+		t.Fatal(err)
+	}
+	if s.PartyLeaderName("Mate") != "Lead" || s.PartyLeaderName("Lead") != "Lead" {
+		t.Fatal("accepting must join the leader's party")
+	}
+	if _, err := s.InviteToParty("Mate", "Late"); err == nil {
+		t.Fatal("only the leader may invite")
+	}
+	if err := s.TransferPartyLeader("Mate", "Lead"); err == nil {
+		t.Fatal("only the leader may hand leadership over")
+	}
+	if err := s.TransferPartyLeader("Lead", "Mate"); err != nil {
+		t.Fatal(err)
+	}
+	if s.PartyLeaderName("Lead") != "Mate" || s.PartyLeaderName("Mate") != "Mate" {
+		t.Fatalf("leaders after transfer: Lead->%q Mate->%q", s.PartyLeaderName("Lead"), s.PartyLeaderName("Mate"))
+	}
+	if mates := s.PartyMates("Mate"); len(mates) != 1 || mates[0].Name != "Lead" {
+		t.Fatalf("new leader's mates = %+v", mates)
+	}
+	s.KickFromParty("Lead", "Mate") // the old leader can no longer kick
+	if s.PartyLeaderName("Mate") != "Mate" {
+		t.Fatal("a non-leader kick must do nothing")
+	}
+	s.KickFromParty("Mate", "Lead")
+	if s.PartyLeaderName("Lead") != "" {
+		t.Fatal("the leader's kick must remove the member")
+	}
+}
+
+func TestPartyAndRaidCaps(t *testing.T) {
+	s := newTestSocialHub(t, nil)
+	online(s, "Lead")
+	join := func(name string) error {
+		online(s, name)
+		if _, err := s.InviteToParty("Lead", name); err != nil {
+			return err
+		}
+		_, err := s.RespondPartyInvite(name, 2, 10, true)
+		return err
+	}
+	for i := range 4 {
+		if err := join(fmt.Sprintf("P%d", i)); err != nil {
+			t.Fatalf("member %d: %v", i, err)
+		}
+	}
+	if err := join("Sixth"); err == nil {
+		t.Fatal("a 5-player party must refuse a sixth player")
+	}
+	if err := s.SetPartyRaid("P0", true); err == nil {
+		t.Fatal("only the leader may convert to a raid group")
+	}
+	if err := s.SetPartyRaid("Lead", true); err != nil {
+		t.Fatal(err)
+	}
+	for i := 4; i < 9; i++ {
+		if err := join(fmt.Sprintf("P%d", i)); err != nil {
+			t.Fatalf("raid member %d: %v", i, err)
+		}
+	}
+	if err := join("Eleventh"); err == nil {
+		t.Fatal("a 10-player raid group must refuse an eleventh player")
+	}
+	if d, ok := s.PartyDetail("P3"); !ok || !d.Raid || d.Cap != 10 || len(d.Members) != 10 || d.Members[0].Name != "Lead" {
+		t.Fatalf("raid detail = %+v", d)
+	}
+	if err := s.SetPartyRaid("Lead", false); err == nil {
+		t.Fatal("a 10-player group cannot turn back into a 5-player party")
+	}
+}
+
+func TestPartyReadyCheckCollectsAnswersAndTimesOut(t *testing.T) {
+	s := newTestSocialHub(t, nil)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	s.SetClock(func() time.Time { return now })
+	online(s, "Lead", "A", "B")
+	for _, n := range []string{"A", "B"} {
+		if _, err := s.InviteToParty("Lead", n); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RespondPartyInvite(n, 0, 10, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = s.TakeChats("A")
+	if _, err := s.StartPartyReadyCheck("A"); err == nil {
+		t.Fatal("only the leader may start a ready check")
+	}
+	waiting, err := s.StartPartyReadyCheck("Lead")
+	if err != nil || waiting != 2 {
+		t.Fatalf("ready check = %d, %v", waiting, err)
+	}
+	if !containsMsg(s.TakeChats("A"), "就位确认") {
+		t.Fatal("members must be asked to answer")
+	}
+	for _, m := range s.PartyMates("A") {
+		if m.Name == "B" && m.Ready || m.Name == "Lead" && !m.Ready {
+			t.Fatalf("the mirror must show the leader ready and unanswered members not ready, got %+v", m)
+		}
+	}
+	if err := s.AnswerPartyReadyCheck("A", true); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.PartyDetail("Lead")
+	if d.ReadyLeft != 30 || d.Members[0].Ready != protocol.ReadyYes || d.Members[1].Ready != protocol.ReadyYes || d.Members[2].Ready != protocol.ReadyUnknown {
+		t.Fatalf("detail during the check = %+v", d)
+	}
+	now = now.Add(31 * time.Second)
+	s.StepParties()
+	if d, _ := s.PartyDetail("Lead"); d.ReadyLeft != 0 {
+		t.Fatal("the check must end after 30 s")
+	}
+	if !containsMsg(s.TakeChats("Lead"), "未响应 B") {
+		t.Fatal("the result must name the member who never answered")
+	}
+	// Everyone answering ends the check at once.
+	if _, err := s.StartPartyReadyCheck("Lead"); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.AnswerPartyReadyCheck("A", true)
+	_ = s.AnswerPartyReadyCheck("B", true)
+	if d, _ := s.PartyDetail("Lead"); d.ReadyLeft != 0 {
+		t.Fatal("a fully answered check must end")
+	}
+	if !containsMsg(s.TakeChats("B"), "全员就位") {
+		t.Fatal("the all-ready result must be announced")
+	}
+}
+
+func containsMsg(msgs []protocol.ChatMessage, sub string) bool {
+	for _, m := range msgs {
+		if strings.Contains(m.Text, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestReadyCheckAndRollThroughChat(t *testing.T) {
+	w, amber, _ := newBlockTestWorld(t)
+	social := w.social()
+	if _, err := social.InviteToParty("Aster", "Bram"); err != nil {
+		t.Fatal(err)
+	}
+	w.HandleChat(2, protocol.ChatMessage{Text: "/accept"})
+	stepSecond(w)
+	if out, _ := w.HandleChat(1, protocol.ChatMessage{Text: "/readycheck"}); !strings.Contains(rendered(out.Text), "等待 1 名") {
+		t.Fatalf("/readycheck = %+v", out)
+	}
+	if out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/ready"}); !isPrivateTo(out, "Bram") {
+		t.Fatalf("/ready answer = %+v, want a private confirmation", out)
+	}
+	if d, _ := social.PartyDetail("Aster"); d.ReadyLeft != 0 {
+		t.Fatal("the last answer must end the check")
+	}
+	out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/roll 50"})
+	if out.Channel != protocol.ChatChannelParty || !strings.Contains(rendered(out.Text), "掷出") || !strings.Contains(rendered(out.Text), "（1-50）") {
+		t.Fatalf("/roll = %+v", out)
+	}
+	_ = amber
+}
+
+func TestPartySurvivesRoomTransferAndShortDisconnects(t *testing.T) {
+	s := newTestSocialHub(t, nil)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	s.SetClock(func() time.Time { return now })
+	w1, w2 := &World{}, &World{}
+	s.SetOnline(w1, 1, Presence{Name: "Lead"}, progression.LeaderboardScores{})
+	s.SetOnline(w1, 2, Presence{Name: "Mate"}, progression.LeaderboardScores{})
+	s.SetOnline(w1, 3, Presence{Name: "Third"}, progression.LeaderboardScores{})
+	s.SetOnline(w1, 4, Presence{Name: "Fourth"}, progression.LeaderboardScores{})
+	for _, n := range []string{"Mate", "Third", "Fourth"} {
+		if _, err := s.InviteToParty("Lead", n); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.RespondPartyInvite(n, 0, 10, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A room transfer registers the new room first; the old room's leave changes nothing.
+	s.SetOnline(w2, 2, Presence{Name: "Mate"}, progression.LeaderboardScores{})
+	s.SetOffline(w1, "Mate")
+	now = now.Add(10 * time.Minute)
+	s.StepParties()
+	if s.PartyLeaderName("Mate") != "Lead" {
+		t.Fatal("a room transfer must keep the member in the party")
+	}
+	// A reconnect within 5 minutes keeps the slot.
+	s.SetOffline(w2, "Mate")
+	now = now.Add(4 * time.Minute)
+	s.StepParties()
+	s.SetOnline(w1, 2, Presence{Name: "Mate"}, progression.LeaderboardScores{})
+	now = now.Add(2 * time.Minute)
+	s.StepParties()
+	if s.PartyLeaderName("Mate") != "Lead" {
+		t.Fatal("reconnecting within 5 minutes must keep the party slot")
+	}
+	// Staying away longer than 5 minutes leaves the party.
+	s.SetOffline(w1, "Third")
+	now = now.Add(5*time.Minute + time.Second)
+	s.StepParties()
+	if s.PartyLeaderName("Third") != "" {
+		t.Fatal("a member offline for over 5 minutes must leave the party")
+	}
+	// A leader who stays away hands the party to an online member.
+	s.SetOffline(w1, "Lead")
+	now = now.Add(6 * time.Minute)
+	s.StepParties()
+	if l := s.PartyLeaderName("Mate"); l == "" || l == "Lead" || s.PartyLeaderName("Fourth") != l || s.PartyLeaderName("Lead") != "" {
+		t.Fatalf("leadership after the leader timed out: Mate->%q Fourth->%q Lead->%q", l, s.PartyLeaderName("Fourth"), s.PartyLeaderName("Lead"))
+	}
+}
+
+func TestPartyRegistryReloadGivesMembersTheReconnectGrace(t *testing.T) {
+	store := progression.NewMemoryStore()
+	s := newTestSocialHub(t, store)
+	online(s, "Lead", "Mate")
+	if _, err := s.InviteToParty("Lead", "Mate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RespondPartyInvite("Mate", 0, 10, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPartyRaid("Lead", true); err != nil {
+		t.Fatal(err)
+	}
+	s.Flush()
+	now := time.Now()
+	r := newSocialHub()
+	r.SetClock(func() time.Time { return now })
+	if err := r.Attach(store); err != nil {
+		t.Fatal(err)
+	}
+	if r.PartyLeaderName("Mate") != "Lead" || !r.PartyIsRaid("Lead") {
+		t.Fatal("the party and its raid mode must survive a restart")
+	}
+	r.SetOnline(nil, 1, Presence{Name: "Lead"}, progression.LeaderboardScores{})
+	now = now.Add(5*time.Minute + time.Second)
+	r.StepParties()
+	if r.PartyLeaderName("Mate") != "" || r.PartyLeaderName("Lead") != "" {
+		t.Fatal("a member who never came back after the restart must leave (and the then empty party disband)")
+	}
+}
+
+// ---- guilds through the hub ----
+
+func guildHub(t *testing.T) *SocialHub {
+	t.Helper()
+	s := newTestSocialHub(t, progression.NewMemoryStore())
+	online(s, "Leader", "Officer", "Elite", "Member", "Initiate", "Recruit")
+	if _, err := s.RegisterGuild("Leader", "星辰旅团", "STAR", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"Officer", "Elite", "Member", "Initiate"} {
+		if _, err := s.JoinGuildByName(n, "星辰旅团"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.mu.Lock()
+	g := s.guilds[progression.CanonicalName("星辰旅团")]
+	for i := range g.Members {
+		switch g.Members[i].Name {
+		case "Officer":
+			g.Members[i].Rank = progression.GuildRankOfficer
+		case "Elite":
+			g.Members[i].Rank = progression.GuildRankElite
+		case "Member":
+			g.Members[i].Rank = progression.GuildRankMember
+		}
+	}
+	s.mu.Unlock()
+	return s
+}
+
+func guildIndex(s *SocialHub, name string) int {
+	g, _, _ := s.GuildOf("Leader")
+	return g.Member(progression.CanonicalName(name))
+}
+
+func TestGuildPermissionChecksThroughTheHub(t *testing.T) {
+	s := guildHub(t)
+	// Invite: Elite and up by default.
+	if _, err := s.InviteToGuild("Member", "Recruit"); err == nil {
+		t.Fatal("a Member must not invite")
+	}
+	if _, err := s.InviteToGuild("Elite", "Recruit"); err != nil {
+		t.Fatalf("an Elite may invite: %v", err)
+	}
+	// MOTD: Officer and up.
+	if err := s.SetGuildNotice("Elite", "hi"); err == nil {
+		t.Fatal("an Elite must not edit the MOTD")
+	}
+	if err := s.SetGuildNotice("Officer", "周五团本 傻逼勿扰"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _, _ := s.GuildOf("Leader"); g.Notice != "周五团本 **勿扰" {
+		t.Fatalf("MOTD = %q, want it set and masked", g.Notice)
+	}
+	// Promote: Officer and up, only below the actor's rank.
+	if _, _, err := s.SetGuildMemberRank("Elite", guildIndex(s, "Initiate"), true); err == nil {
+		t.Fatal("an Elite must not promote")
+	}
+	if _, rank, err := s.SetGuildMemberRank("Officer", guildIndex(s, "Initiate"), true); err != nil || rank != progression.GuildRankMember {
+		t.Fatalf("officer promote = %d, %v", rank, err)
+	}
+	if _, _, err := s.SetGuildMemberRank("Officer", guildIndex(s, "Elite"), true); err == nil {
+		t.Fatal("an Officer must not raise someone to its own rank")
+	}
+	// Kick: Officer and up, only lower ranks.
+	if _, err := s.KickGuildMember("Elite", guildIndex(s, "Initiate")); err == nil {
+		t.Fatal("an Elite must not kick")
+	}
+	if _, err := s.KickGuildMember("Officer", guildIndex(s, "Leader")); err == nil {
+		t.Fatal("an Officer must not kick the leader")
+	}
+	if _, err := s.KickGuildMember("Officer", guildIndex(s, "Initiate")); err != nil {
+		t.Fatal(err)
+	}
+	// Configured permissions apply: give Members the invite right, take the Officers' kick right.
+	if err := s.SetGuildRankPerm("Officer", progression.GuildRankMember, progression.GuildRankPerm{Flags: progression.GuildPermInvite}); err == nil {
+		t.Fatal("only the leader configures ranks")
+	}
+	if err := s.SetGuildRankPerm("Leader", progression.GuildRankMember, progression.GuildRankPerm{Flags: progression.GuildPermInvite}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGuildRankPerm("Leader", progression.GuildRankOfficer, progression.GuildRankPerm{Flags: progression.GuildPermInvite | progression.GuildPermPromote | progression.GuildPermEditMOTD}); err != nil {
+		t.Fatal(err)
+	}
+	online(s, "Recruit2")
+	if _, err := s.InviteToGuild("Member", "Recruit2"); err != nil {
+		t.Fatalf("a Member with the invite right may invite: %v", err)
+	}
+	if _, err := s.KickGuildMember("Officer", guildIndex(s, "Member")); err == nil {
+		t.Fatal("an Officer without the kick right must not kick")
+	}
+}
+
+func TestGuildBankThroughTheHubEnforcesTheDailyLimit(t *testing.T) {
+	s := guildHub(t)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	s.SetClock(func() time.Time { return now })
+	wallet := map[string]int{"Leader": 5000, "Member": 0}
+	pay := func(name string, amount uint32) func() error {
+		return func() error {
+			if wallet[name] < int(amount) {
+				return fmt.Errorf("金币不足")
+			}
+			wallet[name] -= int(amount)
+			return nil
+		}
+	}
+	credit := func(name string, amount uint32) func() error {
+		return func() error { wallet[name] += int(amount); return nil }
+	}
+	if err := s.GuildBankDepositGold("Leader", 2000, pay("Leader", 2000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GuildBankDepositGold("Member", 10, pay("Member", 10)); err == nil {
+		t.Fatal("a deposit the member cannot pay must fail")
+	}
+	if err := s.GuildBankWithdrawGold("Member", 50, credit("Member", 50)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GuildBankWithdrawGold("Member", 1, credit("Member", 1)); !errors.Is(err, progression.ErrGuildWithdrawLimit) {
+		t.Fatalf("over the limit = %v", err)
+	}
+	if err := s.GuildBankWithdrawGold("Initiate", 1, credit("Initiate", 1)); !errors.Is(err, progression.ErrGuildPermission) {
+		t.Fatalf("initiate = %v", err)
+	}
+	// A failing credit leaves the bank untouched.
+	if err := s.GuildBankWithdrawGold("Leader", 100, func() error { return fmt.Errorf("携带金币已达上限") }); err == nil {
+		t.Fatal("a refused credit must fail the withdrawal")
+	}
+	g, _, _ := s.GuildOf("Leader")
+	if g.BankGold != 1950 || wallet["Member"] != 50 || wallet["Leader"] != 3000 {
+		t.Fatalf("bank %d, member %d, leader %d", g.BankGold, wallet["Member"], wallet["Leader"])
+	}
+	now = now.Add(24 * time.Hour)
+	if err := s.GuildBankWithdrawGold("Member", 50, credit("Member", 50)); err != nil {
+		t.Fatalf("the limit must reset the next day: %v", err)
+	}
+	if g, _, _ := s.GuildOf("Leader"); len(g.BankLog) != 3 {
+		t.Fatalf("bank log = %+v, want 3 entries", g.BankLog)
+	}
+	// Disband needs an empty bank; transfer, then the old leader may leave.
+	if _, err := s.DisbandGuild("Leader"); err == nil {
+		t.Fatal("disbanding with gold in the bank must fail")
+	}
+	if _, err := s.LeaveGuild("Leader"); !errors.Is(err, errLeaderMustTransfer) {
+		t.Fatalf("leader leave = %v", err)
+	}
+	if _, err := s.TransferGuildLeader("Officer", "Member"); err == nil {
+		t.Fatal("only the leader may transfer leadership")
+	}
+	if _, err := s.TransferGuildLeader("Leader", "Officer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, rank, _ := s.GuildOf("Officer"); rank != progression.GuildRankLeader {
+		t.Fatal("the named member must lead")
+	}
+	if _, err := s.LeaveGuild("Leader"); err != nil {
+		t.Fatalf("the former leader may leave: %v", err)
+	}
+}
+
+func TestGuildBankAndRanksPersist(t *testing.T) {
+	store := progression.NewMemoryStore()
+	s := newTestSocialHub(t, store)
+	online(s, "Leader")
+	if _, err := s.RegisterGuild("Leader", "Night Watch", "NW", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GuildBankDepositGold("Leader", 700, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetGuildRankPerm("Leader", progression.GuildRankMember, progression.GuildRankPerm{Flags: progression.GuildPermBankWithdraw, GoldPerDay: 77}); err != nil {
+		t.Fatal(err)
+	}
+	s.Flush()
+	r := newTestSocialHub(t, store)
+	g, rank, ok := r.GuildOf("Leader")
+	if !ok || rank != progression.GuildRankLeader || g.BankGold != 700 || len(g.BankLog) != 1 || g.RankPerm(progression.GuildRankMember).GoldPerDay != 77 {
+		t.Fatalf("guild after restart = %+v rank %d ok %v", g, rank, ok)
+	}
+}
+
+func TestGuildNamesAreFilteredAndUnique(t *testing.T) {
+	s := newTestSocialHub(t, nil)
+	online(s, "A1x", "B2x", "C3x", "D4x")
+	if _, err := s.RegisterGuild("A1x", "Night Watch", "NW", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RegisterGuild("B2x", "NIGHT WATCH", "NW2", nil); err == nil {
+		t.Fatal("a name differing only by case must be refused")
+	}
+	if _, err := s.RegisterGuild("B2x", "Nlght Watch", "NW2", nil); err == nil {
+		t.Fatal("a name differing only by look-alike characters must be refused")
+	}
+	if _, err := s.RegisterGuild("C3x", "Fuck Squad", "FS", nil); err == nil {
+		t.Fatal("a profane guild name must be refused")
+	}
+	if _, err := s.RegisterGuild("D4x", "GM Team", "GMT", nil); err == nil {
+		t.Fatal("a reserved guild name must be refused")
+	}
+	charged := false
+	if _, err := s.RegisterGuild("B2x", "Dawn Patrol", "DP", func() error { charged = true; return nil }); err != nil || !charged {
+		t.Fatalf("a valid guild must be founded for its gold cost: %v charged=%v", err, charged)
+	}
+}
+
+// ---- leaderboards ----
+
+func TestLeaderboardsOrderTiesPagesAndPersist(t *testing.T) {
+	store := progression.NewMemoryStore()
+	save := func(name string, level int, rating uint16, mythicSec float32) {
+		snap := progression.ProfileSnapshot{Name: name, Level: level}
+		snap.Realm.ArenaRating = rating
+		if mythicSec > 0 {
+			snap.DungeonBestSec = map[string]float32{fmt.Sprintf("spire:%d", data.DiffAscent): mythicSec}
+		}
+		if err := store.Save(snap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("Alpha", 30, 1500, 600)
+	save("Bravo", 30, 1700, 540)
+	save("Charlie", 25, 1700, 0)
+	save("Delta", 40, 1400, 720)
+	for i := range 120 {
+		save(fmt.Sprintf("Filler%03d", i), 5, 1000, 0)
+	}
+	save("Founder", 1, 0, 0)
+	s := newTestSocialHub(t, store)
+	s.SetDungeons([]string{"spire", "frost", "astral"}, []string{"Spire", "Frost", "Astral"})
+	online(s, "Founder")
+	if _, err := s.RegisterGuild("Founder", "Dawn Patrol", "DP", nil); err != nil {
+		t.Fatal(err)
+	}
+	s.RefreshLeaderboardsNow()
+
+	lv := s.LeaderboardPage("Charlie", progression.BoardLevel, 0)
+	if lv.Total != 125 || len(lv.Rows) != protocol.MaxBoardPageRows {
+		t.Fatalf("level board total %d rows %d", lv.Total, len(lv.Rows))
+	}
+	if lv.Rows[0].Name != "Delta" || lv.Rows[0].Rank != 1 {
+		t.Fatalf("level #1 = %+v", lv.Rows[0])
+	}
+	// Ties share a rank (competition ranking: 1, 2, 2, 4) and are ordered by name.
+	if lv.Rows[1].Name != "Alpha" || lv.Rows[1].Rank != 2 || lv.Rows[2].Name != "Bravo" || lv.Rows[2].Rank != 2 || lv.Rows[3].Name != "Charlie" || lv.Rows[3].Rank != 4 {
+		t.Fatalf("tie ranks = %+v", lv.Rows[:4])
+	}
+	if lv.OwnRank != 4 || lv.OwnScore != 25 {
+		t.Fatalf("own rank %d score %d, want 4 and 25", lv.OwnRank, lv.OwnScore)
+	}
+	// Only the top 100 are ranked; page 3 ends the board.
+	last := s.LeaderboardPage("Filler119", progression.BoardLevel, 3)
+	if len(last.Rows) != 25 || last.Rows[24].Rank > 100 {
+		t.Fatalf("last page = %d rows, last rank %d", len(last.Rows), last.Rows[len(last.Rows)-1].Rank)
+	}
+	if beyond := s.LeaderboardPage("Filler119", progression.BoardLevel, 4); len(beyond.Rows) != 0 && beyond.Page != 3 {
+		t.Fatalf("pages past the top 100 must be empty or clamp, got page %d with %d rows", beyond.Page, len(beyond.Rows))
+	}
+	pvp := s.LeaderboardPage("Alpha", progression.BoardPvPRating, 0)
+	if pvp.Rows[0].Rank != 1 || pvp.Rows[1].Rank != 1 || pvp.Rows[0].Name != "Bravo" || pvp.Rows[1].Name != "Charlie" || pvp.Rows[2].Rank != 3 {
+		t.Fatalf("pvp board = %+v", pvp.Rows[:3])
+	}
+	// Mythic Ascent best time: faster is better, players without a clear are not ranked.
+	mt := s.LeaderboardPage("Delta", progression.BoardMythicTime0, 0)
+	if mt.Total != 3 || mt.Rows[0].Name != "Bravo" || mt.Rows[0].Score != 540 || mt.Rows[2].Name != "Delta" || mt.OwnRank != 3 || mt.OwnScore != 720 {
+		t.Fatalf("mythic time board = %+v", mt)
+	}
+	// Guild level board.
+	gb := s.LeaderboardPage("Founder", progression.BoardGuildLevel, 0)
+	if gb.Total != 1 || gb.Rows[0].Name != "Dawn Patrol" || gb.Rows[0].Score != 1 || gb.OwnRank != 1 {
+		t.Fatalf("guild board = %+v", gb)
+	}
+
+	// The boards persist across a restart: a new hub on the same store ranks the same way.
+	s.Flush()
+	r := newTestSocialHub(t, store)
+	r.SetDungeons([]string{"spire", "frost", "astral"}, []string{"Spire", "Frost", "Astral"})
+	r.RefreshLeaderboardsNow()
+	again := r.LeaderboardPage("Charlie", progression.BoardLevel, 0)
+	if again.OwnRank != lv.OwnRank || again.Rows[0].Name != "Delta" || again.Total != lv.Total {
+		t.Fatalf("level board after restart = %+v", again)
+	}
+	if gb := r.LeaderboardPage("Founder", progression.BoardGuildLevel, 0); gb.OwnRank != 1 {
+		t.Fatalf("guild board after restart = %+v", gb)
+	}
+}
+
+// A live score change shows up on the next refresh, at most leaderboardRefreshInterval (60 s) later.
+func TestLeaderboardsRefreshWithinSixtySeconds(t *testing.T) {
+	if leaderboardRefreshInterval > 60*time.Second {
+		t.Fatalf("refresh interval %v is over 60 s", leaderboardRefreshInterval)
+	}
+	s := newTestSocialHub(t, progression.NewMemoryStore())
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	s.SetClock(func() time.Time { return now })
+	s.SetOnline(nil, 1, Presence{Name: "Climber", Level: 10}, progression.LeaderboardScores{Level: 10})
+	s.SetOnline(nil, 2, Presence{Name: "Rival", Level: 20}, progression.LeaderboardScores{Level: 20})
+	s.RefreshLeaderboardsNow()
+	if p := s.LeaderboardPage("Climber", progression.BoardLevel, 0); p.OwnRank != 2 {
+		t.Fatalf("initial rank %d", p.OwnRank)
+	}
+	s.SetOnline(nil, 1, Presence{Name: "Climber", Level: 30}, progression.LeaderboardScores{Level: 30})
+	now = now.Add(30 * time.Second)
+	s.MaybeRefreshLeaderboards()
+	now = now.Add(31 * time.Second)
+	s.MaybeRefreshLeaderboards()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if p := s.LeaderboardPage("Climber", progression.BoardLevel, 0); p.OwnRank == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the new level must be ranked within 60 s")
 }

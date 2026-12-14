@@ -37,15 +37,15 @@ abilities:
   - id: gale-shatter
     name: Gale Shatter
     cooldown: 7s
-    tags: [ability.aoe, ability.anemo, ability.tank]
-    cues: [cue.hit.anemo]
+    tags: [ability.aoe, ability.gale, ability.tank]
+    cues: [cue.hit.gale]
     effects:
       - effect: gale-shatter-dmg
         to: target
   - id: celestial-bastion
     name: Celestial Bastion
     cooldown: 14s
-    tags: [ability.burst, ability.pyro, ability.tank]
+    tags: [ability.burst, ability.ember, ability.tank]
     cues: [cue.burst.bastion]
     effects:
       - effect: celestial-bastion-dmg
@@ -91,7 +91,7 @@ abilities:
   - id: radiant-bloom
     name: Radiant Bloom
     cooldown: 7s
-    tags: [ability.aoe, ability.cryo, ability.heal]
+    tags: [ability.aoe, ability.frost, ability.heal]
     cues: [cue.heal.bloom]
     effects:
       - effect: radiant-bloom-heal
@@ -99,7 +99,7 @@ abilities:
   - id: astral-benediction
     name: Astral Benediction
     cooldown: 15s
-    tags: [ability.burst, ability.anemo, ability.heal]
+    tags: [ability.burst, ability.gale, ability.heal]
     cues: [cue.burst.benediction]
     effects:
       - effect: astral-benediction-heal
@@ -145,15 +145,15 @@ abilities:
   - id: storm-nova
     name: Storm Nova
     cooldown: 6500ms
-    tags: [ability.aoe, ability.electro, ability.spell]
-    cues: [cue.hit.electro]
+    tags: [ability.aoe, ability.storm, ability.spell]
+    cues: [cue.hit.storm]
     effects:
       - effect: storm-nova-dmg
         to: target
   - id: celestial-cataclysm
     name: Celestial Cataclysm
     cooldown: 14s
-    tags: [ability.burst, ability.pyro, ability.spell]
+    tags: [ability.burst, ability.ember, ability.spell]
     cues: [cue.burst.cataclysm]
     effects:
       - effect: celestial-cataclysm-dmg

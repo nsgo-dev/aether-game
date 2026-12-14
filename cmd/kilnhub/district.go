@@ -63,7 +63,7 @@ func districtScene(doc *sceneformat.SceneDoc, hm *world3d.Heightmap, id, root, f
 			}
 		}
 	}
-	leaves, err := os.ReadFile(filepath.Join(root, "assets", "landscape", "leaf.png"))
+	leaves, err := os.ReadFile(filepath.Join(root, "resources", "zones", "landscape", "leaf.png"))
 	if err != nil {
 		return err
 	}

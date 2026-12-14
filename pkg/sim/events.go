@@ -3,7 +3,6 @@ package sim
 import (
 	"fmt"
 	"math"
-	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -200,7 +199,7 @@ func (w *World) handleEventAction(p *playerState, arg uint8) {
 
 	switch {
 	case arg == protocol.EventActFestCheckIn:
-		dayDef, err := p.profile.ClaimFestivalCheckIn(time.Now())
+		dayDef, err := p.profile.ClaimFestivalCheckIn(w.now())
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
@@ -216,8 +215,11 @@ func (w *World) handleEventAction(p *playerState, arg uint8) {
 		})
 
 	case arg == protocol.EventActFestBless:
+		if err := p.profile.MarkFestivalBlessed(w.now()); err != nil {
+			w.markProfileDirty(p.peerID, err.Error())
+			return
+		}
 		w.applyNamedBuff(p, "event:festival-blessing", "festival-blessing")
-		p.profile.MarkFestivalBlessed()
 		fDef := progression.FestivalCatalog[p.profile.Events.FestivalID]
 		notice = fmt.Sprintf("获得【%s】10 分钟（+10%% 伤害/治疗/移速 · +4%% 暴击）", fDef.Blessing)
 		w.emitEvent(protocol.CombatEvent{
@@ -231,7 +233,7 @@ func (w *World) handleEventAction(p *playerState, arg uint8) {
 
 	case arg >= protocol.EventActFestQuestClaimBase && arg < protocol.EventActFestQuestClaimBase+4:
 		qIdx := arg - protocol.EventActFestQuestClaimBase
-		def, err := p.profile.ClaimFestivalQuest(qIdx)
+		def, err := p.profile.ClaimFestivalQuest(w.now(), qIdx)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
@@ -240,7 +242,7 @@ func (w *World) handleEventAction(p *playerState, arg uint8) {
 
 	case arg >= protocol.EventActFestShopBase && arg < protocol.EventActFestShopBase+4:
 		sIdx := arg - protocol.EventActFestShopBase
-		def, err := p.profile.BuyFestivalShopItem(sIdx)
+		def, err := p.profile.BuyFestivalShopItem(w.now(), sIdx)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
@@ -249,12 +251,12 @@ func (w *World) handleEventAction(p *playerState, arg uint8) {
 
 	case arg >= protocol.EventActSwitchFestivalBase && arg < protocol.EventActSwitchFestivalBase+3:
 		fID := arg - protocol.EventActSwitchFestivalBase
-		def, err := p.profile.SwitchFestivalTheme(fID)
+		def, err := p.profile.SwitchFestivalTheme(w.now(), fID)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		notice = fmt.Sprintf("已切换庆典主题为【%s】", def.Name)
+		notice = fmt.Sprintf("【%s】正在进行中", def.Name)
 
 	case arg >= protocol.EventActWETriggerBase && arg < protocol.EventActWETriggerBase+3:
 		idx := arg - protocol.EventActWETriggerBase

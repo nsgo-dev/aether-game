@@ -15,7 +15,7 @@ materials:
     roughness: 0.12
     metallic: 0.18
 parts:
-  # === STYLE 4 (sakura-bow): Genshin-style oversized side ribbon bow perched on upper-right hair ===
+  # === STYLE 4 (sakura-bow): anime-style oversized side ribbon bow perched on upper-right hair ===
   # Center knot at (-0.088, 1.608, +0.050), balancing the left-side ponytail on +X.
   - name: headbow_knot
     material: trim_gold

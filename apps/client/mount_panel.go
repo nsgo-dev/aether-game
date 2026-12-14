@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -15,6 +16,40 @@ func (a *clientApp) sendMountAction(arg uint8) {
 		return
 	}
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdMountAction, Arg: arg})
+}
+
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"collect.kind.1":    "初始赠予",
+		"collect.kind.2":    "商人购买",
+		"collect.kind.3":    "首领掉落",
+		"collect.kind.4":    "成就奖励",
+		"collect.kind.5":    "任务奖励",
+		"collect.kind.6":    "宠物对战收服",
+		"collect.sources":   "获取途径：%s",
+		"collect.drop-only": "仅限掉落",
+		"collect.not-sold":  "不出售 · %s",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"collect.kind.1":    "Starter",
+		"collect.kind.2":    "Vendor",
+		"collect.kind.3":    "Boss drop",
+		"collect.kind.4":    "Achievement",
+		"collect.kind.5":    "Quest reward",
+		"collect.kind.6":    "Pet battle capture",
+		"collect.sources":   "Source: %s",
+		"collect.drop-only": "Drop only",
+		"collect.not-sold":  "Not sold · %s",
+	})
+}
+
+// collectibleSourcesText lists every named way to obtain a mount, battle pet or appearance, e.g. "获取途径：商人购买 · 圣殿马厩 · 坐骑商人；首领掉落 · 【世界首领】龙脊霜龙守卫".
+func (a *clientApp) collectibleSourcesText(sources []progression.CollectibleSource) string {
+	parts := make([]string, 0, len(sources))
+	for _, s := range sources {
+		parts = append(parts, a.tr(fmt.Sprintf("collect.kind.%d", s.Kind))+" · "+s.Name)
+	}
+	return a.tr("collect.sources", strings.Join(parts, "；"))
 }
 
 func (a *clientApp) toggleMount() {
@@ -56,28 +91,30 @@ type mountThemeMeta struct {
 func mountThemeFor(id uint8) mountThemeMeta {
 	switch id {
 	case 1:
-		return mountThemeMeta{icon: lucide.Wind, accent: core.RGB(0x0284c7), tintBg: core.RGBA(0x0284c7, 0.12), tag: "陆行骏骑"}
+		return mountThemeMeta{icon: lucide.Wind, accent: aeSky600, tintBg: aeSky600.Faded(0.12), tag: "陆行骏骑"}
 	case 2:
-		return mountThemeMeta{icon: lucide.Snowflake, accent: core.RGB(0x0891b2), tintBg: core.RGBA(0x0891b2, 0.12), tag: "霜原战狼"}
+		return mountThemeMeta{icon: lucide.Snowflake, accent: aeCyan600, tintBg: aeCyan600.Faded(0.12), tag: "霜原战狼"}
 	case 3:
-		return mountThemeMeta{icon: lucide.Sparkles, accent: core.RGB(0x7c3aed), tintBg: core.RGBA(0x7c3aed, 0.12), tag: "浮空魔具"}
+		return mountThemeMeta{icon: lucide.Sparkles, accent: aeViolet600, tintBg: aeViolet600.Faded(0.12), tag: "浮空魔具"}
 	case 4:
-		return mountThemeMeta{icon: lucide.Sword, accent: core.RGB(0x2563eb), tintBg: core.RGBA(0x2563eb, 0.12), tag: "御剑踏空"}
+		return mountThemeMeta{icon: lucide.Sword, accent: aeBlue600, tintBg: aeBlue600.Faded(0.12), tag: "御剑踏空"}
 	case 5:
-		return mountThemeMeta{icon: lucide.Flame, accent: core.RGB(0xd97706), tintBg: core.RGBA(0xd97706, 0.14), tag: "天穹神兽"}
+		return mountThemeMeta{icon: lucide.Flame, accent: aeAmber600, tintBg: aeAmber600.Faded(0.14), tag: "天穹神兽"}
+	case 6:
+		return mountThemeMeta{icon: lucide.Fish, accent: aeSky500, tintBg: aeSky500.Faded(0.13), tag: "冰穹灵鳐"}
 	default:
-		return mountThemeMeta{icon: lucide.Compass, accent: aeGoldDarkText, tintBg: core.RGBA(0xd4a94d, 0.12), tag: "坐骑"}
+		return mountThemeMeta{icon: lucide.Compass, accent: aeGoldDarkText, tintBg: aeGoldLeaf.Faded(0.12), tag: "坐骑"}
 	}
 }
 
 func mountRarityMeta(rarity string) (label string, text, bg, border core.Color) {
 	switch rarity {
 	case "legendary", "传说":
-		return "传说", core.RGB(0x9a5b00), core.RGBA(0xf59e0b, 0.18), core.RGB(0xd97706)
+		return "传说", aeOchre, aeAmber500.Faded(0.18), aeAmber600
 	case "epic", "史诗":
-		return "史诗", core.RGB(0x6d28d9), core.RGBA(0x8b5cf6, 0.16), core.RGB(0x7c3aed)
+		return "史诗", aeViolet700, aeViolet500.Faded(0.16), aeViolet600
 	default:
-		return "精良", core.RGB(0x1d4ed8), core.RGBA(0x3b82f6, 0.15), core.RGB(0x2563eb)
+		return "精良", aeBlue700, aeBlue500.Faded(0.15), aeBlue600
 	}
 }
 
@@ -138,7 +175,7 @@ func (a *clientApp) mountModal() core.Node {
 				bdr := aeCreamBorder
 				bw := core.Points(1)
 				if selected {
-					bg = core.RGB(0xfff7e2)
+					bg = aeCreamSun
 					bdr = aeGold
 					bw = 1.8
 				} else if riding {
@@ -213,13 +250,13 @@ func (a *clientApp) mountModal() core.Node {
 						unlocked := isMountUnlockedMask(a.mountUnlockedMask(), def.ID)
 						riding := a.hud.Get().mountedID == def.ID
 						isDef := a.mountSelectedDefaultID() == def.ID
-						bg := core.RGBA(0x64748b, 0.14)
+						bg := aeSlate500.Faded(0.14)
 						if riding {
-							bg = core.RGBA(0x16a34a, 0.16)
+							bg = aeGreen600.Faded(0.16)
 						} else if isDef && unlocked {
-							bg = core.RGBA(0xd4a94d, 0.22)
+							bg = aeGoldLeaf.Faded(0.22)
 						} else if unlocked {
-							bg = core.RGBA(0x0284c7, 0.12)
+							bg = aeSky600.Faded(0.12)
 						}
 						return core.Style{
 							Background:   bg,
@@ -234,6 +271,9 @@ func (a *clientApp) mountModal() core.Node {
 									return "骑乘中"
 								}
 								if !isMountUnlockedMask(a.mountUnlockedMask(), def.ID) {
+									if !def.Purchasable() {
+										return a.tr("collect.drop-only")
+									}
 									return fmt.Sprintf("%d 金", def.PriceGold)
 								}
 								if a.mountSelectedDefaultID() == def.ID {
@@ -244,13 +284,13 @@ func (a *clientApp) mountModal() core.Node {
 							StyleFunc: func() core.Style {
 								col := aeTextMutedOnCr
 								if a.hud.Get().mountedID == def.ID {
-									col = core.RGB(0x15803d)
+									col = aeGreen700
 								} else if !isMountUnlockedMask(a.mountUnlockedMask(), def.ID) {
 									col = aeGoldDarkText
 								} else if a.mountSelectedDefaultID() == def.ID {
 									col = aeGoldDarkText
 								} else {
-									col = core.RGB(0x0369a1)
+									col = aeSky700
 								}
 								return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 							},
@@ -267,7 +307,7 @@ func (a *clientApp) mountModal() core.Node {
 	}
 
 	leftCol := core.View{
-		Style: core.Style{Width: core.Pt(328), Gap: 8},
+		Style:    core.Style{Width: core.Pt(328), Gap: 8},
 		Children: listNodes,
 	}
 
@@ -425,8 +465,15 @@ func (a *clientApp) mountModal() core.Node {
 								Style:       core.Style{Color: aeNavy, FontSize: 12.5},
 							},
 							core.Text{
-								Content: "野外与主城可按 Z 一键召唤/收起；施放技能、滑翔或进入秘境时自动收起坐骑。",
-								Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+								TestID:      "mount-detail-sources",
+								ContentFunc: func() string { return a.collectibleSourcesText(currentDef().Sources) },
+								Style:       core.Style{Color: aeGoldDarkText, FontSize: 11, FontWeight: core.FontWeightSemibold},
+							},
+							core.Text{
+								ContentFunc: func() string {
+									return "野外与主城可按 " + a.inputHint("mount") + " 一键召唤/收起；施放技能、滑翔或进入秘境时自动收起坐骑。"
+								},
+								Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11},
 							},
 						},
 					},
@@ -468,63 +515,41 @@ func (a *clientApp) mountModal() core.Node {
 							return !isMountUnlockedMask(a.mountUnlockedMask(), currentDef().ID)
 						},
 						Then: func(*core.Scope) core.Node {
-							return base.Button{
-								TestID: "mount-unlock-btn",
-								OnPress: func(core.PressEvent) {
-									a.unlockMountCmd(currentDef().ID)
-								},
-								StyleFunc: func() core.Style {
-									d := currentDef()
-									gold := uint32(0)
-									if prof := a.profileSig.Get(); prof != nil {
-										gold = prof.Gold
-									}
-									canBuy := int(gold) >= d.PriceGold
-									bg := aeGold
-									bdr := aeGoldDarkText
-									if !canBuy {
-										bg = aeCreamAlt
-										bdr = aeCreamBorder
-									}
-									return core.Style{
-										Direction:      core.Row,
-										JustifyContent: core.JustifyCenter,
-										AlignItems:     core.AlignCenter,
-										Gap:            8,
-										Background:     bg,
-										BorderWidth:    1.4,
-										BorderColor:    bdr,
-										CornerRadius:   999,
-										Padding:        core.Symmetric(11, 16),
-									}
-								},
-								Children: []core.Node{
-									core.Icon{
-										SVG: lucide.Lock(),
-										StyleFunc: func() core.Style {
-											d := currentDef()
-											gold := uint32(0)
-											if prof := a.profileSig.Get(); prof != nil {
-												gold = prof.Gold
-											}
-											col := aeGoldBtnText
-											if int(gold) < d.PriceGold {
-												col = aeTextMutedOnCr
-											}
-											return core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: col}
+							// Drop-only mounts cannot be bought; name where they drop instead of offering a purchase the server refuses.
+							return core.Show{
+								When: func() bool { return !currentDef().Purchasable() },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID: "mount-drop-only",
+										Style: core.Style{
+											Background:     aeCreamAlt,
+											BorderWidth:    1.2,
+											BorderColor:    aeCreamBorder,
+											CornerRadius:   999,
+											Padding:        core.Symmetric(11, 16),
+											AlignItems:     core.AlignCenter,
+											JustifyContent: core.JustifyCenter,
 										},
-									},
-									core.Text{
-										ContentFunc: func() string {
-											d := currentDef()
-											gold := uint32(0)
-											if prof := a.profileSig.Get(); prof != nil {
-												gold = prof.Gold
-											}
-											if int(gold) < d.PriceGold {
-												return fmt.Sprintf("金币不足（需要 %d 金币解锁）", d.PriceGold)
-											}
-											return fmt.Sprintf("消耗 %d 金币解锁坐骑", d.PriceGold)
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													d := currentDef()
+													where := ""
+													if len(d.Sources) > 0 {
+														where = d.Sources[0].Name
+													}
+													return a.tr("collect.not-sold", where)
+												},
+												Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13, FontWeight: core.FontWeightBold},
+											},
+										},
+									}
+								},
+								Else: func(*core.Scope) core.Node {
+									return base.Button{
+										TestID: "mount-unlock-btn",
+										OnPress: func(core.PressEvent) {
+											a.unlockMountCmd(currentDef().ID)
 										},
 										StyleFunc: func() core.Style {
 											d := currentDef()
@@ -532,13 +557,68 @@ func (a *clientApp) mountModal() core.Node {
 											if prof := a.profileSig.Get(); prof != nil {
 												gold = prof.Gold
 											}
-											col := aeGoldBtnText
-											if int(gold) < d.PriceGold {
-												col = aeTextMutedOnCr
+											canBuy := int(gold) >= d.PriceGold
+											bg := aeGold
+											bdr := aeGoldDarkText
+											if !canBuy {
+												bg = aeCreamAlt
+												bdr = aeCreamBorder
 											}
-											return core.Style{Color: col, FontSize: 13, FontWeight: core.FontWeightBold}
+											return core.Style{
+												Direction:      core.Row,
+												JustifyContent: core.JustifyCenter,
+												AlignItems:     core.AlignCenter,
+												Gap:            8,
+												Background:     bg,
+												BorderWidth:    1.4,
+												BorderColor:    bdr,
+												CornerRadius:   999,
+												Padding:        core.Symmetric(11, 16),
+											}
 										},
-									},
+										Children: []core.Node{
+											core.Icon{
+												SVG: lucide.Lock(),
+												StyleFunc: func() core.Style {
+													d := currentDef()
+													gold := uint32(0)
+													if prof := a.profileSig.Get(); prof != nil {
+														gold = prof.Gold
+													}
+													col := aeGoldBtnText
+													if int(gold) < d.PriceGold {
+														col = aeTextMutedOnCr
+													}
+													return core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: col}
+												},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													d := currentDef()
+													gold := uint32(0)
+													if prof := a.profileSig.Get(); prof != nil {
+														gold = prof.Gold
+													}
+													if int(gold) < d.PriceGold {
+														return fmt.Sprintf("金币不足（需要 %d 金币解锁）", d.PriceGold)
+													}
+													return fmt.Sprintf("消耗 %d 金币解锁坐骑", d.PriceGold)
+												},
+												StyleFunc: func() core.Style {
+													d := currentDef()
+													gold := uint32(0)
+													if prof := a.profileSig.Get(); prof != nil {
+														gold = prof.Gold
+													}
+													col := aeGoldBtnText
+													if int(gold) < d.PriceGold {
+														col = aeTextMutedOnCr
+													}
+													return core.Style{Color: col, FontSize: 13, FontWeight: core.FontWeightBold}
+												},
+											},
+										},
+									}
 								},
 							}
 						},
@@ -630,9 +710,9 @@ func (a *clientApp) mountModal() core.Node {
 											core.Text{
 												ContentFunc: func() string {
 													if a.mountSelectedDefaultID() == currentDef().ID {
-														return "已为默认 (Z)"
+														return "已为默认 (" + a.inputHint("mount") + ")"
 													}
-													return "设为默认 (Z)"
+													return "设为默认 (" + a.inputHint("mount") + ")"
 												},
 												StyleFunc: func() core.Style {
 													col := aeNavyIvory
@@ -666,9 +746,9 @@ func (a *clientApp) mountModal() core.Node {
 		"坐骑图鉴 · 驯兽厩",
 		func() string {
 			if m, ok := progression.MountByID(a.hud.Get().mountedID); ok {
-				return fmt.Sprintf("正在骑乘「%s」（移速 +%d%%）· 按 Z 快速上/下坐骑", m.Name, m.SpeedPct)
+				return fmt.Sprintf("正在骑乘「%s」（移速 +%d%%）· 按 %s 快速上/下坐骑", m.Name, m.SpeedPct, a.inputHint("mount"))
 			}
-			return "收集艾洛利亚珍稀坐骑，按 Z 瞬召疾驰或御剑凌空"
+			return "收集艾洛利亚珍稀坐骑，按 " + a.inputHint("mount") + " 瞬召疾驰或御剑凌空"
 		},
 		nil,
 		784, 492, core.Point{},

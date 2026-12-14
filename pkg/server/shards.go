@@ -29,10 +29,71 @@ const (
 	hubAOIMinPlayers = 12
 )
 
-// transferJob is a room move queued by a match goroutine and carried out on the Host goroutine.
+// transferJob is a room move queued by a match goroutine and carried out on the Host goroutine. A rehome job moves every member of a room whose tick panicked (and which has ended) into a fresh hub shard.
 type transferJob struct {
-	from uint64
-	t    sim.ShardTransfer
+	from   uint64
+	t      sim.ShardTransfer
+	rehome bool
+}
+
+func roomKindName(kind uint8) string {
+	switch kind {
+	case roomHub:
+		return "hub"
+	case roomInstance:
+		return "instance"
+	default:
+		return "standalone"
+	}
+}
+
+// evacuate secures peer's character out of a world whose tick panicked: its profile goes to the save queue first, then the world removes it normally (final save, mail and social presence). If the damaged world panics again while removing it, the save already queued stands and the mail ownership the world held is given up, so the next world can load the character.
+func (s *Server) evacuate(world *sim.World, peer netplay.PeerID) {
+	name := ""
+	func() {
+		defer func() { _ = recover() }()
+		world.EndSessionActions(peer)
+		if c, ok := world.CaptureCarry(peer); ok {
+			name = c.Name
+		}
+		world.QueueProfileSave(peer)
+	}()
+	defer func() {
+		if v := recover(); v != nil {
+			s.cfg.Logf("server: removing peer %d from a failed room panicked again: %v", peer, v)
+			if name != "" {
+				func() {
+					defer func() { _ = recover() }()
+					world.AbandonProfileLoad(name)
+				}()
+			}
+		}
+	}()
+	world.RemovePlayer(peer)
+}
+
+// queueRehome asks the Host goroutine to move every peer of roomID, whose tick panicked, into a fresh hub shard.
+func (s *Server) queueRehome(roomID uint64, peers []netplay.PeerID) {
+	s.mu.Lock()
+	s.transferJobs = append(s.transferJobs, transferJob{from: roomID, rehome: true, t: sim.ShardTransfer{Kind: protocol.ZoneTransferToHub, Peers: peers}})
+	s.hasTransfers.Store(true)
+	s.mu.Unlock()
+}
+
+// freshHubLocked returns the hub shard players rescued from failed room src go to: a newly created shard when the room caps allow one, else any other live hub shard with room for need players; the caller holds s.mu.
+func (s *Server) freshHubLocked(src uint64, need int) (*gameserver.Room, error) {
+	if err := s.checkRoomCapsLocked(0, nil); err == nil {
+		return s.newRoomLocked(roomHub, s.cfg.HubCapacity, false)
+	}
+	for _, info := range s.Rooms.List() {
+		if info.ID == src || s.roomKind[info.ID] != roomHub || info.State == gameserver.RoomEnded || info.Members+need > info.Capacity {
+			continue
+		}
+		if room, ok := s.Rooms.Get(info.ID); ok {
+			return room, nil
+		}
+	}
+	return nil, ErrServerFull
 }
 
 // transferCancel tells the source world that the server could not move peers.
@@ -80,7 +141,7 @@ func (s *Server) takeArrival(peer netplay.PeerID, roomID uint64) (arrivalSpot, b
 
 // runTransfers carries out queued room moves. It runs on the Host goroutine between draining peer events and routing packets (see pumpTransport), so it is serialized with Host.leaveEveryRoom: a peer that disconnected is already out of every room, and one that disconnects later is removed from its new room too.
 func (s *Server) runTransfers() {
-	if !s.hasTransfers.Load() {
+	if !s.hasTransfers.Load() && !s.hasQueue.Load() {
 		return
 	}
 	s.mu.Lock()
@@ -92,7 +153,23 @@ func (s *Server) runTransfers() {
 		raw  []byte
 	}
 	var notes []note
+	var stranded []netplay.PeerID
+	// Parties already waiting for an instance room are served first, in arrival order, before any new request can take a freed slot.
+	for peer, raw := range s.serveInstanceQueueLocked(time.Now()) {
+		notes = append(notes, note{peer: peer, raw: raw})
+	}
 	for _, job := range jobs {
+		if job.rehome {
+			moved, failed := s.executeRehomeLocked(job)
+			for peer, raw := range moved {
+				notes = append(notes, note{peer: peer, raw: raw})
+			}
+			stranded = append(stranded, failed...)
+			continue
+		}
+		if s.queueInstanceLocked(job, time.Now()) {
+			continue
+		}
 		for peer, raw := range s.executeTransferLocked(job) {
 			notes = append(notes, note{peer: peer, raw: raw})
 		}
@@ -103,6 +180,58 @@ func (s *Server) runTransfers() {
 			s.bytesOut.Add(uint64(len(n.raw)))
 		}
 	}
+	for _, p := range stranded {
+		// No hub shard could take the player (server full): its character is saved, so disconnect it to reconnect later rather than leave it in a dead room.
+		const reason = "所在区域发生故障且暂无可用分线，角色已保存，请稍后重新连接"
+		s.sendRejectCode(p, protocol.JoinRejectServerFull, reason)
+		_ = s.Host.Transport.Kick(p, reason)
+	}
+}
+
+// executeRehomeLocked moves the members of a room whose tick panicked into a fresh hub shard and returns the MsgZoneTransfer for each moved peer and the peers no shard could take; the caller holds s.mu.
+func (s *Server) executeRehomeLocked(job transferJob) (map[netplay.PeerID][]byte, []netplay.PeerID) {
+	src, ok := s.Rooms.Get(job.from)
+	if !ok {
+		return nil, nil
+	}
+	var movers []netplay.PeerID
+	for _, p := range job.t.Peers {
+		if roomHasMember(src, p) {
+			movers = append(movers, p)
+		}
+	}
+	if len(movers) == 0 {
+		return nil, nil
+	}
+	dst, err := s.freshHubLocked(job.from, len(movers))
+	if err != nil {
+		for _, p := range movers {
+			s.Rooms.Leave(src.ID(), p)
+		}
+		return nil, movers
+	}
+	note := protocol.ZoneTransfer{Kind: protocol.ZoneTransferToHub, RoomID: dst.ID(), Tag: s.ensureRoomTagLocked(dst.ID())}
+	raw := protocol.EncodeZoneTransfer(note)
+	out := make(map[netplay.PeerID][]byte, len(movers))
+	var failed []netplay.PeerID
+	for _, p := range movers {
+		s.Rooms.Leave(src.ID(), p)
+		if _, err := s.Rooms.Join(dst.ID(), p); err != nil {
+			failed = append(failed, p)
+			continue
+		}
+		out[p] = raw
+	}
+	if len(out) > 0 {
+		if err := s.ensureRunningLocked(dst); err != nil {
+			for p := range out {
+				s.Rooms.Leave(dst.ID(), p)
+				failed = append(failed, p)
+			}
+			clear(out)
+		}
+	}
+	return out, failed
 }
 
 // executeTransferLocked moves job's peers and returns the MsgZoneTransfer to send to each moved peer; the caller holds s.mu.
@@ -159,6 +288,7 @@ func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byt
 			continue
 		}
 		out[p] = raw
+		s.movedOut[p] = src.ID()
 	}
 	if job.t.Kind == protocol.ZoneTransferToInstance {
 		// The instance waits only for the party members who actually moved: one who disconnected before the move or whose join was refused must not hold the run for the whole assembly timeout. newMatch reads this spec when ensureRunningLocked starts the room.
@@ -169,6 +299,7 @@ func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byt
 			for p := range out {
 				s.Rooms.Leave(dst.ID(), p)
 				_, _ = s.Rooms.Join(src.ID(), p)
+				delete(s.movedOut, p)
 				failed = append(failed, p)
 			}
 			clear(out)
@@ -293,9 +424,16 @@ type snapshotSender struct {
 	capper   nearestCapper
 	events   eventPicker
 	adds     addPicker
+	tele     protocol.TelegraphFilter
+	addTgts  protocol.AddTargetFilter
+	acks     protocol.InputAckFilter
+	emotes   protocol.EmoteFilter
 	buf      []byte
 	shared   []sharedSnapshot // encodings reused by observers with the same run settings, valid while gen matches
 	gen      uint64
+	deltas   map[netplay.PeerID]*peerDelta
+	denc     protocol.DeltaEncoder
+	dbuf     []byte
 }
 
 const (
@@ -318,7 +456,15 @@ type sharedSnapshot struct {
 const maxSharedSnapshots = 8
 
 func newSnapshotSender() *snapshotSender {
-	return &snapshotSender{aoi: sim.NewHubAOI(32.0, 2)}
+	return &snapshotSender{aoi: sim.NewHubAOI(32.0, 2), deltas: make(map[netplay.PeerID]*peerDelta)}
+}
+
+// hubSnapshotEvery is the snapshot cadence, in ticks, of a hub shard populated enough for AOI filtering (more than hubAOIMinPlayers observers): 10 Hz at the default 30 Hz tick. Clients interpolate between snapshots, combat events stay in the world for eventTTL ticks so none is skipped, and together with delta compression this keeps a full shard inside the downstream budget (docs/server-runtime.md). Instances and quiet shards keep a snapshot every tick.
+const hubSnapshotEvery = 3
+
+// snapshotDue reports whether a room of kind with observers seated players sends snapshots on world tick.
+func snapshotDue(kind uint8, observers int, tick uint64) bool {
+	return kind != roomHub || observers <= hubAOIMinPlayers || tick%hubSnapshotEvery == 0
 }
 
 // send delivers full to every target. Players are filtered by HubAOI in a populated open world and capped to the protocol.MaxPlayers nearest the observer (the observer always included); in a hub shard each observer also sees its own run settings from preview. Combat events are picked per observer (its own first, and in the open world only those near it), and open-world monsters are limited to those near the observer plus every world elite, so protocol.MaxEvents and protocol.MaxAdds apply per view. Observers that end up with identical content share one encoding.
@@ -348,21 +494,92 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 			}
 			if pickAdds && located {
 				peerSnap.Adds = ss.adds.pick(ox, oz, full.Adds)
+				// Only the telegraphs of monsters in this observer's view (and those aimed at it) are sent, and only those monsters' attack targets.
+				peerSnap.Ext = ss.tele.ForObserver(full.Ext, uint32(m), peerSnap.Adds)
+				peerSnap.Ext = ss.addTgts.ForObserver(peerSnap.Ext, peerSnap.Adds)
 			}
+			// Each client reconciles only its own inputs, so a per-observer snapshot carries only that observer's input acknowledgement.
+			peerSnap.Ext = ss.acks.ForObserver(peerSnap.Ext, uint32(m))
 			players := full.Players
 			if filter {
 				ss.filtered = ss.aoi.FilterPlayersInto(ss.filtered[:0], m, players)
 				players = ss.filtered
 			}
 			peerSnap.Players = ss.capper.capFor(m, players)
+			// An emote only reaches the observers that receive the emoting player.
+			peerSnap.Ext = ss.emotes.ForObserver(peerSnap.Ext, peerSnap.Players)
 			ss.buf = protocol.EncodeSnapshotAppend(ss.buf[:0], peerSnap)
 			raw = ss.buf
 		} else {
 			raw = ss.sharedEncoding(&peerSnap)
 		}
-		if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, raw); err == nil {
+		out := ss.packFor(m, full.Tick, raw)
+		if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, out); err == nil {
 			s.roomSent.Add(1)
-			s.bytesOut.Add(uint64(len(raw)))
+			s.snapBytes.Add(uint64(len(out)))
+			s.bytesOut.Add(uint64(len(out)))
+		}
+	}
+	ss.pruneDeltas(targets)
+}
+
+// deltaRing is how many recently sent snapshot encodings are kept per observer as delta bases; an acknowledgement older than the ring (a long stall or heavy loss) falls back to a full snapshot.
+const deltaRing = 8
+
+// peerDelta is one observer's delta compression state: the encodings recently sent to it by tick, and the newest tick it acknowledged (protocol.MsgSnapshotAck). capable is set by its first acknowledgement; until then it gets full snapshots only.
+type peerDelta struct {
+	ticks   [deltaRing]uint64
+	bufs    [deltaRing][]byte
+	next    int
+	acked   uint64
+	capable bool
+	seen    uint64
+}
+
+// ack records that peer decoded the snapshot of tick.
+func (ss *snapshotSender) ack(peer netplay.PeerID, tick uint64) {
+	pd := ss.deltas[peer]
+	if pd == nil {
+		pd = &peerDelta{}
+		ss.deltas[peer] = pd
+	}
+	pd.capable = true
+	pd.acked = max(pd.acked, tick)
+}
+
+// packFor returns what to send peer for the snapshot of tick whose full encoding is raw: a MsgSnapshotDelta against the newest acknowledged encoding still in the peer's ring when that is smaller, else raw. It records raw as a future base.
+func (ss *snapshotSender) packFor(peer netplay.PeerID, tick uint64, raw []byte) []byte {
+	pd := ss.deltas[peer]
+	if pd == nil {
+		return raw
+	}
+	pd.seen = ss.gen
+	out := raw
+	if pd.acked != 0 {
+		for i := range deltaRing {
+			if pd.ticks[i] == pd.acked && pd.bufs[i] != nil {
+				ss.dbuf = ss.denc.AppendDelta(ss.dbuf[:0], pd.acked, pd.bufs[i], raw)
+				if len(ss.dbuf) < len(raw) {
+					out = ss.dbuf
+				}
+				break
+			}
+		}
+	}
+	pd.ticks[pd.next] = tick
+	pd.bufs[pd.next] = append(pd.bufs[pd.next][:0], raw...)
+	pd.next = (pd.next + 1) % deltaRing
+	return out
+}
+
+// pruneDeltas drops the delta state of peers that are no longer observers of this room.
+func (ss *snapshotSender) pruneDeltas(targets []netplay.PeerID) {
+	if len(ss.deltas) <= len(targets) {
+		return
+	}
+	for peer, pd := range ss.deltas {
+		if pd.seen != ss.gen && !slices.Contains(targets, peer) {
+			delete(ss.deltas, peer)
 		}
 	}
 }
@@ -453,7 +670,12 @@ type eventPicker struct {
 	out  []protocol.CombatEvent
 }
 
-// pick returns the events of events for observer: the newest events the observer caused or received come first, then the newest other events. With nearOnly, another player's event only qualifies when its impact point (ToX, ToZ) lies within eventViewRadius of (ox, oz).
+// combatLogOnlyEvent reports whether kind only feeds the combat log and draws nothing in the world (a buff or debuff starting). In the open world such an event goes only to the player who caused or received it, so a crowded hub does not spend every bystander's downstream budget on other players' effect starts.
+func combatLogOnlyEvent(kind uint8) bool {
+	return kind == protocol.EventBuffApplied || kind == protocol.EventDebuffApplied
+}
+
+// pick returns the events of events for observer: the newest events the observer caused or received come first, then the newest other events. With nearOnly, another player's event only qualifies when its impact point (ToX, ToZ) lies within eventViewRadius of (ox, oz) and it is not a combatLogOnlyEvent.
 func (p *eventPicker) pick(observer netplay.PeerID, ox, oz float32, nearOnly bool, events []protocol.CombatEvent) []protocol.CombatEvent {
 	id := uint32(observer)
 	const r2 = eventViewRadius * eventViewRadius
@@ -479,7 +701,7 @@ func (p *eventPicker) pick(observer netplay.PeerID, ox, oz float32, nearOnly boo
 		if p.keep[i] {
 			continue
 		}
-		if nearOnly && !near(e) {
+		if nearOnly && (!near(e) || combatLogOnlyEvent(e.Kind)) {
 			continue
 		}
 		p.keep[i] = true

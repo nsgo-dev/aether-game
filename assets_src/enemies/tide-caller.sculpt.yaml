@@ -1,0 +1,46 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+version: 1
+name: tide-caller
+resolution: 50
+smoothness: 0.12
+mirror: x
+color: '#4f8fd1'
+roughness: 0.35
+primitives:
+  # Hovering body with no legs, tapering into a water tail
+  - shape: tube
+    k: 0.10
+    mirror: false
+    points:
+      - {pos: [0, 1.50, 0], radius: 0.34}
+      - {pos: [0, 1.00, -0.04], radius: 0.30}
+      - {pos: [0, 0.60, -0.20], radius: 0.18}
+      - {pos: [0, 0.34, -0.46], radius: 0.06}
+  # Conch-shell head
+  - shape: ellipsoid
+    pos: [0, 1.92, 0.02]
+    radii: [0.24, 0.28, 0.24]
+    k: 0.08
+    mirror: false
+  - shape: capsule
+    a: [0, 2.02, -0.10]
+    b: [0, 2.38, -0.34]
+    radius: 0.16
+    radiusB: 0.02
+    k: 0.06
+    mirror: false
+  # Tentacle sleeves curling outward
+  - shape: tube
+    k: 0.06
+    points:
+      - {pos: [0.28, 1.62, 0], radius: 0.10}
+      - {pos: [0.60, 1.44, 0.12], radius: 0.08}
+      - {pos: [0.80, 1.60, 0.30], radius: 0.05}
+      - {pos: [0.76, 1.80, 0.40], radius: 0.02}
+  # Floating water rings
+  - shape: torus
+    pos: [0, 1.10, 0]
+    radius: 0.52
+    tubeRadius: 0.07
+    k: 0.02
+    mirror: false

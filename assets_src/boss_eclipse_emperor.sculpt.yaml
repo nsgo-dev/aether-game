@@ -1,0 +1,44 @@
+# kiln-flags: -center -ground -smooth 2 -target-tris 2800 -color-texture 256
+# Eclipse Emperor, the final raid boss, facing +Z: a towering sovereign in an indigo robe that spreads into a heavy train, with broad gold-trimmed shoulders, a spiked crown, a black eclipse disc with a burning gold rim hovering behind the head and a long scepter in the right hand, about 3.6 x 5.0 x 2.4 m.
+# apps/client/kiln_bosses.go (kilnBossRigs) animates the head above 70% of the height, the eclipse halo behind the shoulders, the arms beyond 26% of the width and the robe train below 22% of the height.
+version: 1
+name: boss_eclipse_emperor
+resolution: 104
+smoothness: 0.09
+mirror: x
+color: '#2b2350'
+roughness: 0.5
+materials:
+  - {name: robe, color: '#2b2350'}
+  - {name: lining, color: '#5a2c74'}
+  - {name: gold, color: '#e0b44c', roughness: 0.3, metallic: 0.6}
+  - {name: void, color: '#120f1c', roughness: 0.8}
+  - {name: flare, color: '#ffd36a', roughness: 0.15}
+  - {name: skin, color: '#b9a6d8'}
+primitives:
+  # Robe and train
+  - {name: robe_hem, shape: tube, from: [0, 0.02, -0.05], to: [0, 2.1, 0], radius: [[0, 1.05], [0.45, 0.78], [1, 0.5]], section: ellipse, mirror: false, material: robe, k: 0.14}
+  - {name: train, shape: ellipsoid, pos: [0, 0.3, -0.75], radii: [0.95, 0.3, 0.9], mirror: false, material: lining, k: 0.2}
+  - {name: robe_trim, shape: torus, pos: [0, 0.42, -0.05], radius: 0.98, tubeRadius: 0.07, mirror: false, material: gold, k: 0.04}
+  # Chest, sash and shoulders
+  - {name: chest, shape: ellipsoid, pos: [0, 2.6, 0.02], radii: [0.82, 0.72, 0.52], mirror: false, material: robe, k: 0.18}
+  - {name: sash, shape: capsule, a: [-0.5, 3.05, 0.4], b: [0.5, 2.05, 0.42], radius: 0.09, mirror: false, material: gold, k: 0.03}
+  - {name: shoulder, shape: ellipsoid, pos: [0.88, 3.08, 0], radii: [0.46, 0.22, 0.42], rot: [0, 0, -0.3], material: gold, k: 0.1}
+  - {name: collar, shape: torus, pos: [0, 3.28, -0.02], radius: 0.36, tubeRadius: 0.1, rot: [-0.3, 0, 0], mirror: false, material: gold, k: 0.06}
+  # Arms; the right one holds the scepter
+  - {name: upper_arm, shape: capsule, a: [0.98, 2.95, 0.02], b: [1.18, 2.12, 0.22], radius: 0.2, radiusB: 0.17, material: robe, k: 0.08}
+  - {name: sleeve, shape: capsule, a: [1.18, 2.12, 0.22], b: [1.22, 1.6, 0.44], radius: 0.18, radiusB: 0.26, material: lining, k: 0.06}
+  - {name: hand, shape: sphere, pos: [1.22, 1.5, 0.5], radius: 0.14, material: skin, k: 0.04}
+  - {name: scepter, shape: capsule, a: [-1.24, 0.6, 0.6], b: [-1.2, 3.7, 0.46], radius: 0.07, mirror: false, material: gold, k: 0.03}
+  - {name: scepter_head, shape: torus, pos: [-1.2, 3.86, 0.46], radius: 0.22, tubeRadius: 0.08, rot: [1.5708, 0, 0], mirror: false, material: gold, k: 0.02}
+  - {name: scepter_gem, shape: sphere, pos: [-1.2, 3.86, 0.46], radius: 0.12, mirror: false, material: flare, k: 0.02}
+  # Head with the spiked crown
+  - {name: neck, shape: capsule, a: [0, 3.2, 0], b: [0, 3.5, 0.04], radius: 0.16, mirror: false, material: skin, k: 0.06}
+  - {name: head, shape: ellipsoid, pos: [0, 3.76, 0.06], radii: [0.3, 0.36, 0.32], mirror: false, material: skin, k: 0.06}
+  - {name: mask, shape: ellipsoid, pos: [0, 3.76, 0.24], radii: [0.26, 0.22, 0.14], mirror: false, material: void, k: 0.03}
+  - {name: crown_band, shape: torus, pos: [0, 4.02, 0.04], radius: 0.28, tubeRadius: 0.06, mirror: false, material: gold, k: 0.03}
+  - {name: crown_spike, shape: capsule, a: [0, 4.05, 0.3], b: [0, 4.5, 0.36], radius: 0.07, radiusB: 0.04, mirror: false, material: gold, k: 0.03, repeat: {count: 5, rot: [0, 6.2832, 0], pivot: [0, 4.05, 0.04]}}
+  # Eclipse halo behind the head
+  - {name: halo_strut, shape: capsule, a: [0, 3.3, -0.4], b: [0, 3.9, -0.62], radius: 0.1, mirror: false, material: gold, k: 0.05}
+  - {name: eclipse_disc, shape: ellipsoid, pos: [0, 4.05, -0.72], radii: [0.78, 0.78, 0.08], mirror: false, material: void, k: 0.04}
+  - {name: eclipse_rim, shape: torus, pos: [0, 4.05, -0.72], radius: 0.8, tubeRadius: 0.07, rot: [1.5708, 0, 0], mirror: false, material: flare, k: 0.03}

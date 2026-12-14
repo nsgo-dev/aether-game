@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
 var (
@@ -29,6 +30,30 @@ type mailCourier struct {
 	offline map[string]*offlineMailJob
 	// jobs counts running offline delivery jobs (see waitJobs).
 	jobs sync.WaitGroup
+	// paused counts PauseOfflineMail holds per character key; while one is held, offline letters for the character are parked instead of written into its save.
+	paused map[string]int
+	// parked holds the offline letters that arrived while their character was paused, delivered when the last pause ends.
+	parked map[string][]parkedLetter
+	// trash holds soft-deleted characters' saves (AttachCharacterTrash); a letter for a deleted but still restorable character is written into its deletion record so a restore brings it back. Nil when the store keeps no deleted characters.
+	trash progression.CharacterTrash
+}
+
+// AttachCharacterTrash lets background mail deliveries reach soft-deleted characters: a letter (auction proceeds, a returned item, a refund) for a character whose save sits in t is written into that deletion record instead of being dropped as addressed to nobody, so restoring the character restores the letter. The account service must pause offline mail (PauseOfflineMail) around moving a save into or out of t.
+func (h *LiveOpsHub) AttachCharacterTrash(t progression.CharacterTrash) {
+	c := h.mail
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.trash = t
+	c.mu.Unlock()
+}
+
+// parkedLetter is an offline letter waiting for its character's PauseOfflineMail to end.
+type parkedLetter struct {
+	name   string
+	letter offlineLetter
+	env    offlineMailEnv
 }
 
 // offlineMailJob is the queue of one offline character's background delivery; done closes when the job finished and queued the character's new snapshot.
@@ -43,6 +68,8 @@ type offlineMailJob struct {
 type offlineMailEnv struct {
 	saves  *progression.SaveQueue
 	bundle *data.Bundle
+	// clock is the server clock of the World that started the delivery (nil = wall clock); the offline profile stamps the letter's delivery and expiry on it.
+	clock func() time.Time
 }
 
 type offlineLetter struct {
@@ -84,6 +111,40 @@ func newMailCourier() *mailCourier {
 		owners:  make(map[string]*World),
 		pending: make(map[string][]pendingLetter),
 		offline: make(map[string]*offlineMailJob),
+		paused:  make(map[string]int),
+		parked:  make(map[string][]parkedLetter),
+	}
+}
+
+// PauseOfflineMail stops background mail deliveries from writing into offline character name's save until the returned resume runs: it waits for a delivery already writing to finish, and letters arriving meanwhile are parked and delivered (onto whatever save the character then has) by resume. Operator tools that rewrite an offline save (a backup restore) use it so a delivery cannot read the old save and queue it back over the rewrite. Pauses nest; resume is idempotent.
+func (h *LiveOpsHub) PauseOfflineMail(name string) (resume func()) {
+	c := h.mail
+	key := mailKey(name)
+	if c == nil || key == "" {
+		return func() {}
+	}
+	c.mu.Lock()
+	c.paused[key]++
+	job := c.offline[key]
+	c.mu.Unlock()
+	if job != nil {
+		<-job.done
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if c.paused[key]--; c.paused[key] > 0 {
+				return
+			}
+			delete(c.paused, key)
+			parked := c.parked[key]
+			delete(c.parked, key)
+			for _, p := range parked {
+				c.enqueueOfflineLocked(key, p.name, p.letter, p.env)
+			}
+		})
 	}
 }
 
@@ -263,7 +324,7 @@ func (w *World) deliverPendingMail() {
 			w.persistProfileSoon(d.p)
 		}
 		reportDelivered(delivered)
-		w.markProfileDirty(d.p.peerID, fmt.Sprintf("收到 %d 封新邮件", len(delivered)))
+		w.markProfileDirty(d.p.peerID, protocol.Noticef("收到 %d 封新邮件", len(delivered)))
 	}
 }
 
@@ -321,7 +382,7 @@ func (w *World) routeMail(recipient string, m progression.MailRecord, d mailDeli
 		} else {
 			w.persistProfileSoon(other)
 		}
-		w.markProfileDirty(other.peerID, "收到一封新邮件："+m.Subject)
+		w.markProfileDirty(other.peerID, protocol.Noticef("收到一封新邮件：%s", m.Subject))
 		return false, nil
 	}
 
@@ -364,6 +425,10 @@ func (w *World) pendingFor(m progression.MailRecord, d mailDelivery, recipient *
 
 // enqueueOfflineLocked adds letter to key's background delivery, starting the job when none runs. The caller holds c.mu.
 func (c *mailCourier) enqueueOfflineLocked(key, name string, letter offlineLetter, env offlineMailEnv) {
+	if c.paused[key] > 0 {
+		c.parked[key] = append(c.parked[key], parkedLetter{name: name, letter: letter, env: env})
+		return
+	}
 	job := c.offline[key]
 	if job == nil {
 		job = &offlineMailJob{name: name, done: make(chan struct{}), env: env}
@@ -401,14 +466,28 @@ func (c *mailCourier) deliverOffline(job *offlineMailJob, batch []offlineLetter)
 		}
 	}
 	var prof *progression.Profile
+	// deleted is the recipient's soft-deletion record when the letters go into it instead of a live save.
+	var deleted *progression.DeletedCharacter
+	c.mu.Lock()
+	trash := c.trash
+	c.mu.Unlock()
 	snap, ok, err := job.env.saves.Peek(job.name)
+	if err == nil && !ok && trash != nil {
+		var d progression.DeletedCharacter
+		d, ok, err = trash.TrashedCharacter(job.name)
+		// A character deleted before it ever reached the store has no save to carry the letter; it stays addressed to nobody.
+		ok = ok && d.HasSave
+		if ok {
+			snap, deleted = d.Snapshot, &d
+		}
+	}
 	switch {
 	case err != nil:
 		fail(fmt.Errorf("读取收件人存档失败：%w", err))
 	case !ok:
 		fail(errMailRecipientNotFound)
 	default:
-		prof, err = progression.NewProfile(job.env.bundle, snap.Name, snap.Class)
+		prof, err = progression.NewProfileWithClock(job.env.bundle, snap.Name, snap.Class, job.env.clock)
 		if err == nil {
 			err = prof.Restore(snap)
 		}
@@ -438,6 +517,28 @@ func (c *mailCourier) deliverOffline(job *offlineMailJob, batch []offlineLetter)
 	var recipientSnap progression.ProfileSnapshot
 	if delivered {
 		recipientSnap = prof.Snapshot()
+	}
+	if delivered && deleted != nil {
+		// The deletion record is not in the save queue, so it cannot be linked to a sender's held snapshot: it is written first and the senders are released after, which at worst keeps a sender's payment unwritten (never a letter without its payment) if the process dies in between.
+		deleted.Snapshot = recipientSnap
+		if err := trash.TrashCharacter(*deleted); err != nil {
+			for i := range results {
+				if results[i] == nil {
+					results[i] = fmt.Errorf("写入已删除角色存档失败：%w", err)
+				}
+			}
+		}
+		for _, l := range batch {
+			if l.sender != "" {
+				job.env.saves.Release(l.sender)
+			}
+		}
+		for i, l := range batch {
+			if l.done != nil {
+				l.done(results[i])
+			}
+		}
+		return
 	}
 	for i, l := range batch {
 		if l.sender == "" {
@@ -504,7 +605,7 @@ func (c *mailCourier) returnLetterTry(name string, m progression.MailRecord, env
 
 // mailEnv returns the environment background deliveries started by w use.
 func (w *World) mailEnv() offlineMailEnv {
-	return offlineMailEnv{saves: w.saves, bundle: w.bundle}
+	return offlineMailEnv{saves: w.saves, bundle: w.bundle, clock: w.clockFunc()}
 }
 
 // persistProfilesAtomic queues the snapshots of characters whose change moved value between them as one group, so the store writes all of them or none (progression.SaveQueue.EnqueueGroup).

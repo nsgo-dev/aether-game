@@ -274,11 +274,11 @@ func TestForgetCharacterRemovesSocialResidue(t *testing.T) {
 	store := progression.NewMemoryStore()
 	s := newTestSocialHub(t, store)
 	online(s, "Leader", "Officer", "Member", "Pal")
-	if _, err := s.RegisterGuild("Leader", "晨星", "MS", nil); err != nil {
+	if _, err := s.RegisterGuild("Leader", "晨星会", "MS", nil); err != nil {
 		t.Fatalf("RegisterGuild: %v", err)
 	}
 	for _, n := range []string{"Member", "Officer"} {
-		if _, err := s.JoinGuildByName(n, "晨星"); err != nil {
+		if _, err := s.JoinGuildByName(n, "晨星会"); err != nil {
 			t.Fatalf("join %s: %v", n, err)
 		}
 	}
@@ -399,7 +399,7 @@ func TestPendingInvitesInboxAndVendorStockSurviveRestart(t *testing.T) {
 	s := newTestSocialHub(t, store)
 	s.SetClock(clock)
 	online(s, "Boss", "Recruit", "Host", "Guest")
-	if _, err := s.RegisterGuild("Boss", "长夜", "CY", nil); err != nil {
+	if _, err := s.RegisterGuild("Boss", "长夜会", "CY", nil); err != nil {
 		t.Fatalf("RegisterGuild: %v", err)
 	}
 	if _, err := s.InviteToGuild("Boss", "Recruit"); err != nil {
@@ -428,7 +428,7 @@ func TestPendingInvitesInboxAndVendorStockSurviveRestart(t *testing.T) {
 	if err := r.Attach(store); err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	if inv := r.GuildInvites("Recruit"); len(inv) != 1 || inv[0] != "长夜" {
+	if inv := r.GuildInvites("Recruit"); len(inv) != 1 || inv[0] != "长夜会" {
 		t.Fatalf("guild invite must survive a restart, got %v", inv)
 	}
 	chats := r.TakeChats("Recruit")

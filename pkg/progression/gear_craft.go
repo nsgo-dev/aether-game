@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/bits"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/quest"
 )
@@ -42,12 +43,26 @@ func SlotCategoryLabel(slotIdx int) string {
 	}
 }
 
-// EnhanceCostForLevel returns the Gold and Aether Shard cost to upgrade from lvl -> lvl+1.
+// EnhanceCostForLevel returns the Gold and Aether Shard cost to upgrade from lvl -> lvl+1, from the data/enhance.yaml cost table.
 func EnhanceCostForLevel(lvl int) (goldCost, shardCost int) {
-	if lvl < 0 {
-		lvl = 0
+	return data.EnhanceCurve().Cost(lvl)
+}
+
+// EnhanceFlatBonus returns the flat max health and power a slot at enhancement level lvl adds (data/enhance.yaml perLevel gain times lvl).
+func EnhanceFlatBonus(lvl int) (health, power float64) {
+	if lvl <= 0 {
+		return 0, 0
 	}
-	return 40 + lvl*30, 2 + lvl
+	g := data.EnhanceCurve().PerLevel
+	return float64(lvl) * g.Health, float64(lvl) * g.Power
+}
+
+// EnhanceItemScale returns the multiplier a slot at enhancement level lvl applies to the stats of the item equipped in it (1 + lvl * perLevel.itemStatPct).
+func EnhanceItemScale(lvl int) float64 {
+	if lvl <= 0 {
+		return 1
+	}
+	return 1 + float64(lvl)*data.EnhanceCurve().PerLevel.ItemStatPct
 }
 
 // EnhanceMilestoneBonus returns the extra milestone bonus unlocked on one slot
@@ -330,15 +345,15 @@ func (b *StatBonuses) Add(other StatBonuses) {
 
 // EnchantDef defines one permanent slot enchantment applicable to a specific GearSlotCategory.
 type EnchantDef struct {
-	ID         uint8
-	Name       string
-	ShortTag   string
-	Category   GearSlotCategory
-	Desc       string
-	GoldCost   int
-	ShardCost  int
-	AccentRGB  uint32
-	Bonus      StatBonuses
+	ID        uint8
+	Name      string
+	ShortTag  string
+	Category  GearSlotCategory
+	Desc      string
+	GoldCost  int
+	ShardCost int
+	AccentRGB uint32
+	Bonus     StatBonuses
 }
 
 // EnchantCatalog lists all 8 slot-typed enchantments (IDs 1..8).

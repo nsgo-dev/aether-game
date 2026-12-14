@@ -1,0 +1,40 @@
+# kiln-flags: -center -ground -smooth 2 -target-tris 2400 -color-texture 256
+# Aether Sentinel, the Aether Spire boss, facing +Z: a hovering wind construct of pale jade stone spinning on a tapered spire, with a lantern head and a single teal eye slit, a three-blade crest, fan-bladed forearms and two vanes behind the shoulders, about 3.4 x 4.6 x 1.6 m.
+# apps/client/kiln_bosses.go (kilnBossRigs) animates the head above 72% of the height, the forearms beyond 26% of the width from the centre line, the back vanes behind the torso and the spire below 30% of the height.
+version: 1
+name: boss_aether_sentinel
+resolution: 96
+smoothness: 0.08
+mirror: x
+color: '#cfe0d4'
+roughness: 0.4
+materials:
+  - {name: stone, color: '#cfe0d4'}
+  - {name: jade, color: '#3d9f8a'}
+  - {name: gold, color: '#d8b75c', roughness: 0.3, metallic: 0.5}
+  - {name: glow, color: '#9af7e8', roughness: 0.2}
+primitives:
+  # Spinning spire the construct hovers on
+  - {name: spire, shape: capsule, a: [0, 0.05, 0], b: [0, 1.45, 0], radius: 0.05, radiusB: 0.5, mirror: false, material: jade, k: 0.05}
+  - {name: waist_ring, shape: torus, pos: [0, 1.5, 0], radius: 0.56, tubeRadius: 0.08, mirror: false, material: gold, k: 0.04}
+  # Torso and chest core
+  - {name: torso, shape: ellipsoid, pos: [0, 2.2, 0], radii: [0.68, 0.78, 0.48], mirror: false, material: stone, k: 0.2}
+  - {name: core, shape: sphere, pos: [0, 2.3, 0.42], radius: 0.2, mirror: false, material: glow, k: 0.06}
+  - {name: core_rim, shape: torus, pos: [0, 2.3, 0.44], radius: 0.24, tubeRadius: 0.04, rot: [1.5708, 0, 0], mirror: false, material: gold, k: 0.02}
+  # Shoulders, upper arms and fan-bladed forearms
+  - {name: shoulder, shape: sphere, pos: [0.82, 2.72, 0], radius: 0.3, material: jade, k: 0.12}
+  - {name: upper_arm, shape: capsule, a: [0.92, 2.6, 0], b: [1.26, 1.92, 0.16], radius: 0.21, radiusB: 0.17, material: stone, k: 0.08}
+  - {name: elbow, shape: sphere, pos: [1.26, 1.92, 0.16], radius: 0.2, material: jade, k: 0.06}
+  - {name: forearm, shape: capsule, a: [1.26, 1.92, 0.16], b: [1.4, 1.36, 0.34], radius: 0.17, radiusB: 0.14, material: stone, k: 0.06}
+  - {name: fan_blade, shape: ellipsoid, pos: [1.5, 1.1, 0.42], radii: [0.1, 0.62, 0.4], rot: [0.25, 0, 0.18], material: jade, k: 0.05}
+  - {name: fan_edge, shape: ellipsoid, pos: [1.56, 0.86, 0.5], radii: [0.06, 0.36, 0.24], rot: [0.25, 0, 0.18], material: glow, k: 0.03}
+  # Lantern head with the eye slit and a three-blade crest
+  - {name: neck, shape: capsule, a: [0, 2.85, 0], b: [0, 3.1, 0], radius: 0.16, mirror: false, material: gold, k: 0.06}
+  - {name: head, shape: box, pos: [0, 3.42, 0.02], size: [0.56, 0.66, 0.5], round: 0.14, mirror: false, material: stone, k: 0.06}
+  - {name: eye_slit, shape: box, pos: [0, 3.45, 0.27], size: [0.44, 0.13, 0.08], round: 0.03, mirror: false, material: glow, k: 0.01}
+  - {name: crest_mid, shape: capsule, a: [0, 3.72, -0.02], b: [0, 4.5, -0.2], radius: 0.09, radiusB: 0.04, mirror: false, material: gold, k: 0.05}
+  - {name: crest_side, shape: capsule, a: [0.18, 3.68, -0.02], b: [0.52, 4.22, -0.14], radius: 0.07, radiusB: 0.035, material: gold, k: 0.05}
+  # Vanes behind the shoulders
+  - {name: vane, shape: ellipsoid, pos: [1.0, 3.05, -0.5], radii: [0.72, 0.17, 0.32], rot: [0, 0.3, 0.55], material: jade, k: 0.06}
+  - {name: vane_tip, shape: sphere, pos: [1.56, 3.44, -0.64], radius: 0.13, material: glow, k: 0.04}
+  - {name: vane_mount, shape: capsule, a: [0.3, 2.6, -0.3], b: [0.7, 2.9, -0.45], radius: 0.1, material: gold, k: 0.08}

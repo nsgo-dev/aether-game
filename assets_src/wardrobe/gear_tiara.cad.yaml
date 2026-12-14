@@ -11,7 +11,7 @@ materials:
     roughness: 0.14
     metallic: 0.10
 parts:
-  # Regal Genshin-style winged brow tiara clearing aeloria_hero.glb's front bangs (maxZ=+0.127 at Y=1.56)
+  # Regal anime-style winged brow tiara clearing aeloria_hero.glb's front bangs (maxZ=+0.127 at Y=1.56)
   - name: circlet
     material: trim_gold
     primitive: sweep

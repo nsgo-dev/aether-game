@@ -1,0 +1,43 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 900 -unwrap-uv
+version: 1
+name: magma-slime
+resolution: 46
+smoothness: 0.11
+mirror: x
+color: '#e8642c'
+roughness: 0.45
+primitives:
+  # Molten lumpy body
+  - shape: ellipsoid
+    pos: [0, 0.48, 0]
+    radii: [0.76, 0.54, 0.74]
+    mirror: false
+  - shape: sphere
+    pos: [0.36, 0.78, -0.18]
+    radius: 0.30
+    k: 0.16
+  # Cooled basalt plates riding on top
+  - shape: box
+    pos: [0, 0.98, -0.06]
+    size: [0.50, 0.14, 0.42]
+    round: 0.05
+    k: 0.06
+    mirror: false
+  - shape: box
+    pos: [0.42, 0.86, 0.20]
+    size: [0.26, 0.12, 0.26]
+    round: 0.04
+    k: 0.05
+  # Bubbling crater
+  - shape: sphere
+    pos: [0, 1.06, 0.30]
+    radius: 0.16
+    op: subtract
+    k: 0.05
+    mirror: false
+  # Eye hollows facing +Z
+  - shape: sphere
+    pos: [0.22, 0.56, 0.70]
+    radius: 0.09
+    op: subtract
+    k: 0.03

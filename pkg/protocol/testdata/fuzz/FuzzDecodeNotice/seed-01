@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("@1x2y3z\x1f2\x1e@r.trade.27\x1f@r.trade.19")

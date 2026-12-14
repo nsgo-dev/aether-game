@@ -1,7 +1,6 @@
 package main
 
 import (
-	"embed"
 	"fmt"
 	"math"
 	"time"
@@ -14,9 +13,6 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
-
-//go:embed assets/models/mounts/*.glb
-var embeddedMountsFS embed.FS
 
 type mountSkinnedPart struct {
 	mesh *render3d.GPUSkinnedMesh
@@ -47,8 +43,8 @@ type mountVisualSpec struct {
 	brightBoost  float32
 }
 
-// mountVisualSpecs indexes per-mount 3D calibration by progression.MountID (1..5).
-var mountVisualSpecs = [6]mountVisualSpec{
+// mountVisualSpecs indexes per-mount 3D calibration by progression.MountID (1..6).
+var mountVisualSpecs = [len(progression.MountCatalog) + 1]mountVisualSpec{
 	{},
 	{ // 1: Royal Armored Charger (圣殿战驹)
 		fileName:     "mount_steed.glb",
@@ -111,6 +107,19 @@ var mountVisualSpecs = [6]mountVisualSpec{
 		auraKind:     3,
 		brightBoost:  1.12,
 	},
+	{ // 6: Frostwing Skyray (霜翼天鳐), Kiln sculpt assets_src/mounts/mount_skyray.sculpt.yaml; the saddle hump tops out at 0.43 m
+		fileName:     "mount_skyray.glb",
+		scale:        1.0,
+		hoverBaseY:   0.70,
+		hoverAmp:     0.08,
+		hoverFreq:    1.7,
+		seatY:        -0.08,
+		seatZ:        0.0,
+		pose:         toonchar.MountPoseStraddle,
+		shadowRadius: 1.42,
+		auraKind:     1,
+		brightBoost:  1.15,
+	},
 }
 
 func mountVisualSpecFor(mountID uint8) (mountVisualSpec, bool) {
@@ -131,13 +140,19 @@ func (r *toonRenderer) setupMountModels(
 	defaults *render3d.MaterialDefaults,
 	animeRampTex *render3d.GPUTexture,
 ) {
-	for id := uint8(1); id <= uint8(len(progression.MountCatalog)); id++ {
-		spec, ok := mountVisualSpecFor(id)
-		if !ok {
-			continue
+	r.loadMountModels = func() {
+		for id := uint8(1); id <= uint8(len(progression.MountCatalog)); id++ {
+			if r.mountModels[id] != nil {
+				continue
+			}
+			spec, ok := mountVisualSpecFor(id)
+			if !ok {
+				continue
+			}
+			r.mountModels[id] = loadMountSkinnedGPU(cx, dev, charPipe, defaults, animeRampTex, id, spec.fileName, spec.brightBoost)
 		}
-		r.mountModels[id] = loadMountSkinnedGPU(cx, dev, charPipe, defaults, animeRampTex, id, spec.fileName, spec.brightBoost)
 	}
+	r.loadMountModels()
 }
 
 func loadMountSkinnedGPU(
@@ -150,7 +165,7 @@ func loadMountSkinnedGPU(
 	fileName string,
 	brightBoost float32,
 ) *mountSkinnedGPU {
-	raw, err := embeddedMountsFS.ReadFile("assets/models/mounts/" + fileName)
+	raw, err := readModelAsset("mounts/" + fileName)
 	if err != nil {
 		return nil
 	}

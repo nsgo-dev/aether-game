@@ -68,7 +68,7 @@ func TestAuctionLettersSurviveFullMailboxAndRestart(t *testing.T) {
 	}
 	found := false
 	for _, m := range p.profile.Economy.Mails {
-		if m.ItemID == "gem-topaz" {
+		if mailItemCount(m, "gem-topaz") > 0 {
 			found = true
 		}
 	}
@@ -130,6 +130,116 @@ func TestAuctionLetterDeliveryIsIdempotent(t *testing.T) {
 	snap, ok, err := store.Load("Buyer")
 	if err != nil || !ok || lettersWithRef(snap, letters[0].mail.Ref) != 1 || lettersWithRef(snap, letters[1].mail.Ref) != 1 {
 		t.Fatalf("the stored profile must hold the letter before its row is deleted: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestPauseOfflineMailKeepsARewrittenSave parks a letter for an offline character whose save an operator is rewriting (a backup restore): the delivery does not read the old save and write it back over the rewrite, and the letter lands on the rewritten save when the pause ends.
+func TestPauseOfflineMailKeepsARewrittenSave(t *testing.T) {
+	store := progression.NewMemoryStore()
+	hub := NewLiveOpsHub()
+	w := newSharedWorld(t, 864, store, hub)
+	if err := w.AddPlayer(1, "Seller", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.RemovePlayer(1)
+	if err := w.saves.Flush(); err != nil {
+		t.Fatalf("flush saves: %v", err)
+	}
+	resume := hub.PauseOfflineMail("seller")
+	if err := w.deliverMail("Seller", progression.MailRecord{Sender: "拍卖行", Subject: "寄售成交", Gold: 700, Ref: "pause-test"}, true); err != nil {
+		t.Fatalf("deliverMail: %v", err)
+	}
+	w.courier().waitJobs()
+	if err := w.saves.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if snap, _, _ := store.Load("Seller"); lettersWithRef(snap, "pause-test") != 0 {
+		t.Fatal("a paused character's save must not be written by a delivery")
+	}
+	// The operator rewrites the save straight in the store.
+	restored, _, _ := store.Load("Seller")
+	restored.Gold = 4321
+	if err := store.Save(restored); err != nil {
+		t.Fatal(err)
+	}
+	resume()
+	resume() // idempotent
+	w.courier().waitJobs()
+	if err := w.saves.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	snap, _, _ := store.Load("Seller")
+	if snap.Gold != 4321 {
+		t.Fatalf("the delivery overwrote the rewritten save: gold %d", snap.Gold)
+	}
+	if lettersWithRef(snap, "pause-test") != 1 {
+		t.Fatal("the parked letter must be delivered onto the rewritten save when the pause ends")
+	}
+}
+
+// TestAuctionLetterReachesASoftDeletedCharacter sells for a character that is then soft-deleted: the proceeds go into its deletion record instead of being dropped as addressed to nobody, so restoring the character restores the letter, and the Auction House row is settled once.
+func TestAuctionLetterReachesASoftDeletedCharacter(t *testing.T) {
+	store := progression.NewMemoryStore()
+	hub := NewLiveOpsHub()
+	hub.AttachCharacterTrash(store)
+	w := newSharedWorld(t, 865, store, hub)
+	if err := w.AddPlayer(1, "Seller", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.RemovePlayer(1)
+	if err := w.saves.Flush(); err != nil {
+		t.Fatalf("flush saves: %v", err)
+	}
+	// The account service's soft delete: the save moves into the trash under a mail pause.
+	resume := hub.PauseOfflineMail("Seller")
+	snap, ok, err := w.saves.Load("Seller")
+	if err != nil || !ok {
+		t.Fatalf("load before delete: ok=%v err=%v", ok, err)
+	}
+	if err := store.TrashCharacter(progression.DeletedCharacter{Name: "Seller", Account: "acct", DeletedAt: time.Now(), HasSave: true, Snapshot: snap}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.saves.Delete("Seller"); err != nil {
+		t.Fatal(err)
+	}
+	resume()
+
+	social := w.social()
+	social.QueueLetter("Seller", progression.MailRecord{Sender: "拍卖行", Subject: "寄售成交", Gold: 900})
+	if err := social.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	rows, _ := store.ListAuctionLetters()
+	if len(rows) != 1 {
+		t.Fatalf("letter must be persisted, rows = %+v", rows)
+	}
+	ref := rows[0].Mail.Ref
+	w.pumpAuctionLetters()
+	w.courier().waitJobs()
+	if err := social.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if _, ok, _ := store.Load("Seller"); ok {
+		t.Fatal("a delivery must not bring a deleted character's save back")
+	}
+	d, found, _ := store.TrashedCharacter("Seller")
+	if !found || lettersWithRef(d.Snapshot, ref) != 1 {
+		t.Fatalf("the proceeds must wait in the deletion record (found %v)", found)
+	}
+	if rows, _ := store.ListAuctionLetters(); len(rows) != 0 {
+		t.Fatalf("the delivered Auction House row must be settled, rows = %+v", rows)
+	}
+
+	// Restore: the deletion record's snapshot becomes the save again, letter included.
+	if err := store.Save(d.Snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveTrashed("Seller"); err != nil {
+		t.Fatal(err)
+	}
+	restored, _, _ := store.Load("Seller")
+	if lettersWithRef(restored, ref) != 1 {
+		t.Fatal("restoring the character must restore its Auction House letter")
 	}
 }
 

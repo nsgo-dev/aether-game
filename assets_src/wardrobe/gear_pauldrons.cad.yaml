@@ -15,7 +15,7 @@ materials:
     roughness: 0.12
     metallic: 0.10
 parts:
-  # Sculpted Genshin/fantasy winged left shoulder pauldron (X > 0 in aeloria_hero.glb rest space)
+  # Sculpted fantasy winged left shoulder pauldron (X > 0 in aeloria_hero.glb rest space)
   # Clears all 4 outfits (maxY=1.317, Z in [-0.034,+0.081]) cleanly with layered dome profile.
   - name: pauldron_l_plate
     material: plate_main

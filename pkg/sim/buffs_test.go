@@ -46,16 +46,24 @@ func TestBuffSystemElixirsPreservationCancelPassivesAndBossDebuffs(t *testing.T)
 	}
 
 	useByID("elixir-fury")
+	snap := w.Snapshot()
+	if bf, ok := findBuff(snap.Players[0].Buffs, protocol.BuffElixirFury); !ok || bf.RemainingSec < 295 {
+		t.Fatalf("expected BuffElixirFury ~300s, got %+v", snap.Players[0].Buffs)
+	}
+	// Elixirs share one category (data/stats.yaml consumables): after the category cooldown a second elixir replaces the first instead of stacking with it.
+	for range 4 * sim.DefaultTickRate {
+		w.Step()
+	}
 	useByID("elixir-aegis")
 	useByID("feast-starlight")
 
-	snap := w.Snapshot()
+	snap = w.Snapshot()
 	if len(snap.Players) != 1 {
 		t.Fatalf("expected 1 player, got %d", len(snap.Players))
 	}
 	pBuffs := snap.Players[0].Buffs
-	if bf, ok := findBuff(pBuffs, protocol.BuffElixirFury); !ok || bf.RemainingSec < 295 {
-		t.Fatalf("expected BuffElixirFury ~300s, got %+v", pBuffs)
+	if _, ok := findBuff(pBuffs, protocol.BuffElixirFury); ok {
+		t.Fatalf("a second elixir must replace BuffElixirFury, got %+v", pBuffs)
 	}
 	if _, ok := findBuff(pBuffs, protocol.BuffElixirAegis); !ok {
 		t.Fatalf("expected BuffElixirAegis in snapshot, got %+v", pBuffs)
@@ -101,8 +109,8 @@ func TestBuffSystemElixirsPreservationCancelPassivesAndBossDebuffs(t *testing.T)
 			pBuffs = pl.Buffs
 		}
 	}
-	if _, ok := findBuff(pBuffs, protocol.BuffElixirFury); !ok {
-		t.Fatalf("expected BuffElixirFury preserved after applyProfileStats rebuild, got %+v", pBuffs)
+	if _, ok := findBuff(pBuffs, protocol.BuffElixirAegis); !ok {
+		t.Fatalf("expected BuffElixirAegis preserved after applyProfileStats rebuild, got %+v", pBuffs)
 	}
 	if bf, ok := findBuff(pBuffs, protocol.BuffPartyTrinity); !ok || bf.Flags&protocol.BuffFlagPassive == 0 {
 		t.Fatalf("expected passive BuffPartyTrinity aura, got %+v", pBuffs)

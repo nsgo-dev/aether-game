@@ -84,7 +84,7 @@ parts:
       - [0.086, 0.445, 0.000]
       - [0.062, 0.488, 0.000]
       - [0.004, 0.496, 0.000]
-  # Faceted anemo core crystal embedded in the axe head
+  # Faceted gale core crystal embedded in the axe head
   - name: hilt_gem
     material: gem_core
     primitive: loft
