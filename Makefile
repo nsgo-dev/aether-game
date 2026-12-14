@@ -8,14 +8,16 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 # The gear_* parts are not shipped on their own: hero_accessories.assembly.yaml assembles them, skinned to the hero rig, into hero_accessories.glb.
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
+# Prefer a project-local preview build when KILN was not set by the caller.
+PREVIEW_KILN := $(or $(KILN),$(wildcard bin/kiln),kiln)
 KILN ?= kiln
 FIELD_OUT := apps/client/assets/models/field
 
 preview-districts:
-	go run ./cmd/kilnhub -kiln "$(KILN)" -district all
+	go run ./cmd/kilnhub -kiln "$(PREVIEW_KILN)" -district all
 
 preview-hub:
-	go run ./cmd/kilnhub -kiln "$(KILN)" -o bin/hub.png
+	go run ./cmd/kilnhub -kiln "$(PREVIEW_KILN)" -o bin/hub.png
 
 build-models: build-wardrobe build-field build-sanctuary
 	$(KILN) sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
