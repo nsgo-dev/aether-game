@@ -870,15 +870,8 @@ func appendVRMWardrobeDraws(
 
 func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, equipped *[protocol.EquipSlots]string, inLobby bool, lobbyPreset int) vrmWearSpec {
 	ap = ap.Normalize()
-	// Default (0) preserves Victoria Rubin's untouched studio blonde-rose hair + emerald bow & sapphire jewel eyes.
-	hairHex := uint32(0xffffff)
-	eyeHex := uint32(0xffffff)
-	if ap.HairColor > 0 && int(ap.HairColor) < len(toonchar.HairPalettes) {
-		hairHex = toonchar.HairPalettes[ap.HairColor].Hex
-	}
-	if ap.EyeColor > 0 && int(ap.EyeColor) < len(toonchar.EyePalettes) {
-		eyeHex = toonchar.EyePalettes[ap.EyeColor].Hex
-	}
+	hairHex := toonchar.HairPalettes[ap.HairColor].Hex
+	eyeHex := toonchar.EyePalettes[ap.EyeColor].Hex
 	outfit, _ := resolveEffectiveOutfit(gearVis, ap, inLobby)
 	if inLobby {
 		gearVis = protocol.GearVisHasHelm | protocol.GearVisHasShoulders | protocol.GearVisHasCloak | protocol.GearVisHasChest
@@ -1201,8 +1194,12 @@ func (r *toonRenderer) setupAeloriaAssets(
 	}); err != nil {
 		return err
 	}
+	r.landscape.tides, err = uploadSRGB("landscape.tides", r.landscape.sheets.tides)
+	if err != nil {
+		return fmt.Errorf("upload tide sanctuary: %w", err)
+	}
 	if r.matAltarFloor, err = makeEnv("ae.altar.floor", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{0.70, 0.88, 0.98, 1}, ShadowColor: [3]float32{0.42, 0.64, 0.82}, SpecStrength: 0.38, Emissive: 0.28, FogStrength: 0.35,
+		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: r.landscape.tides, ShadowColor: [3]float32{.5, .65, .79}, SpecStrength: .10, FogStrength: .35,
 	}); err != nil {
 		return err
 	}
@@ -1245,27 +1242,10 @@ func (r *toonRenderer) setupAeloriaAssets(
 			tintTex, _ = uploadSRGB(fmt.Sprintf("vrm.tint.%d.%s", i, part.Name), part.TintAlbedo)
 		}
 		outlineW := float32(0.0014)
-		// Skip duplicate inverted-hull outline pass on dense hair strands & face decals
-		// (cuts ~110k skinned triangles/frame in the Hub while keeping crisp clean hair!).
-		if part.NoOutline || part.Role == toonchar.VRMPartHair {
+		if part.NoOutline {
 			outlineW = 0
 		}
-		vm := render3d.DefaultToonMaterial()
-		vm.BaseColorFactor = [4]float32{1, 1, 1, 1}
-		vm.BaseColorTexture = tex
-		vm.RampTexture = animeRampTex
-		vm.ShadowColor = [3]float32{0.84, 0.85, 0.92}
-		vm.RimColor = [3]float32{0.18, 0.22, 0.30}
-		vm.RimThreshold = 0.80
-		vm.RimSmoothness = 0.14
-		vm.SpecularColor = [3]float32{0, 0, 0}
-		if part.FlatFace {
-			vm.ShadowColor = [3]float32{0.93, 0.88, 0.90}
-			vm.RimColor = [3]float32{0.10, 0.12, 0.16}
-		}
-		vm.OutlineWidth = outlineW
-		vm.OutlineColor = [4]float32{0.18, 0.20, 0.32, 1}
-		vm.OutlineClipSpace = outlineW > 0
+		vm := portraitMaterial(part.Role, part.FlatFace, tex, animeRampTex, [3]float32{1, 1, 1}, outlineW)
 		defMat, err := r.charPipe.NewMaterial(cx, dev, defaults, vm, fmt.Sprintf("vrm.mat.%d.%s", i, part.Name))
 		if err != nil {
 			return fmt.Errorf("create VRM mat %s: %w", part.Name, err)
@@ -1288,20 +1268,8 @@ func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex uint32) *
 	if cached, ok := r.vrmLooks[key]; ok {
 		return cached
 	}
-	makeMat := func(label string, hex uint32, tex *render3d.GPUTexture, outlineW float32) *render3d.GPUToonMaterial {
-		rgb := hexToRGB3(hex)
-		mat := render3d.DefaultToonMaterial()
-		mat.BaseColorFactor = [4]float32{rgb[0], rgb[1], rgb[2], 1}
-		mat.BaseColorTexture = tex
-		mat.RampTexture = r.animeRampTex
-		mat.ShadowColor = [3]float32{0.84, 0.85, 0.92}
-		mat.RimColor = [3]float32{0.20, 0.24, 0.32}
-		mat.RimThreshold = 0.80
-		mat.RimSmoothness = 0.14
-		mat.SpecularColor = [3]float32{0, 0, 0}
-		mat.OutlineWidth = outlineW
-		mat.OutlineColor = [4]float32{0.16, 0.19, 0.32, 1}
-		mat.OutlineClipSpace = outlineW > 0
+	makeMat := func(label string, hex uint32, tex *render3d.GPUTexture, p vrmGPUPart) *render3d.GPUToonMaterial {
+		mat := portraitMaterial(p.role, p.flatFace, tex, r.animeRampTex, dyeLinear(hex), 0)
 		gmat, err := r.charPipe.NewMaterial(r.cx, dev, r.defaults, mat, label)
 		if err != nil {
 			return nil
@@ -1317,7 +1285,7 @@ func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex uint32) *
 				if t == nil {
 					t = p.tex
 				}
-				partMats[i] = makeMat(fmt.Sprintf("vrm.hair.%d.%06x", i, hairHex), hairHex, t, 0)
+				partMats[i] = makeMat(fmt.Sprintf("vrm.hair.%d.%06x", i, hairHex), hairHex, t, p)
 			}
 		case toonchar.VRMPartIris:
 			if eyeHex != 0xffffff {
@@ -1325,7 +1293,7 @@ func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex uint32) *
 				if t == nil {
 					t = p.tex
 				}
-				partMats[i] = makeMat(fmt.Sprintf("vrm.iris.%d.%06x", i, eyeHex), eyeHex, t, 0)
+				partMats[i] = makeMat(fmt.Sprintf("vrm.iris.%d.%06x", i, eyeHex), eyeHex, t, p)
 			}
 		}
 	}
@@ -1559,42 +1527,18 @@ func vrmWeaponForClass(classIdx uint8, presetIdx int) string {
 
 // drawAeloriaSkyWorld emits the data-driven sky backdrop (azure ocean, floating
 // sky islands, Sky Citadel castle, waterfalls, horizon landmarks, cumulus clouds)
-// loaded from scenes/hub.scene.yaml or scenes/dungeon.scene.yaml, plus the
-// showcase pedestal during Character Select / Create.
-func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, encounterIdx uint8, mode sceneViewMode, frustum viewFrustum) {
+// loaded from scenes/hub.scene.yaml or scenes/dungeon.scene.yaml.
+func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, encounterIdx uint8, frustum viewFrustum) {
 	if r.matCastleWhite == nil {
 		return
 	}
 	if zone == protocol.ZoneDungeon {
 		wing := int(encounterIdx) % len(r.dungeonBackdrop)
 		r.emitBackdropNodes(r.dungeonBackdrop[wing], frustum, elapsedSec)
-	} else if mode != sceneCharSelect && mode != sceneCharCreate {
+	} else {
 		r.emitBackdropNodes(r.hubBackdrop, frustum, elapsedSec)
 	}
 
-	// Celestial mosaic pedestal under the hero in Character Select / Create.
-	if mode == sceneCharSelect || mode == sceneCharCreate {
-		r.envDraws = append(r.envDraws,
-			toonchar.EnvDraw{
-				Mesh:      r.discMesh,
-				Material:  r.matAstralFloor,
-				Transform: translateScaleMat4(0, 0.035, 0, 1.55, 1, 1.55),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.thinRingMesh,
-				Material:  r.matGoldFX,
-				Transform: groundRingMat4(0, 0.06, 0, 1.56, 0),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.thinRingMesh,
-				Material:  r.matArcaneFX,
-				Transform: groundRingMat4(0, 0.075, 0, 1.18, elapsedSec*0.35),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-	}
 }
 
 // drawAeloriaSunkenTempleArena renders the dynamic themed Giant VRM Boss and

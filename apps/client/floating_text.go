@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strconv"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -67,6 +66,37 @@ func (l *plateLayout) place(x, y float32, movable bool) (float32, bool) {
 		y -= 38
 	}
 	return 0, false
+}
+
+// Reserve a line per simultaneous hit on a mob. Limit the displacement
+// so the feedback stays near the affected character at high attack rates.
+const maxCombatTexts = 24
+
+type hitLayout struct {
+	marks [maxCombatTexts]struct{ x, y, size float32 }
+	n     int
+}
+
+func (l *hitLayout) place(x, y, size float32) float32 {
+	for range 4 {
+		next := y
+		for _, p := range l.marks[:l.n] {
+			gap := (size+p.size)*.5 + 3
+			if dx := p.x - x; dx > -gap*2 && dx < gap*2 && y > p.y-gap && y < p.y+gap {
+				next = min(next, p.y-gap)
+			}
+		}
+		if next == y || next < size {
+			break
+		}
+		y = next
+	}
+	if l.n < len(l.marks) {
+		p := &l.marks[l.n]
+		p.x, p.y, p.size = x, y, size
+		l.n++
+	}
+	return y
 }
 
 type floatingFrame struct {
@@ -727,8 +757,8 @@ func (a *clientApp) spawnFloatingText(ev protocol.CombatEvent, now time.Time) {
 			duration:  1250 * time.Millisecond,
 		})
 	}
-	if len(a.floats) > 24 {
-		a.floats = a.floats[len(a.floats)-24:]
+	if len(a.floats) > maxCombatTexts {
+		a.floats = a.floats[len(a.floats)-maxCombatTexts:]
 	}
 }
 
@@ -796,6 +826,7 @@ func (a *clientApp) floatingTextLayer() core.Node {
 			h := float32(size.Height)
 
 			// 1. 3D-projected MMO world nameplates (NPC badges, portals, allies, monsters, boss).
+			d.SetTextAlign(core.TextAlignCenter).SetTextBaseline(core.BaselineMiddle)
 			nameFont := core.Font{Size: 11, Weight: core.FontWeightBold}
 			hpFont := core.Font{Size: 9, Weight: core.FontWeightBold}
 			badgeFont := core.Font{Size: 12, Weight: core.FontWeightBold}
@@ -826,13 +857,12 @@ func (a *clientApp) floatingTextLayer() core.Node {
 							label = label + " " + pl.badge
 						}
 						if pl.targeted {
-							label = "◆ " + label + " ◆"
+							label = "◆ " + label
 						}
 						if pl.hpFrac >= 0 {
 							if pl.passive {
-								x := sx - float32(utf8.RuneCountInString(label))*4
-								d.SetFillColor(aeInk).FillText(label, x+1, sy+1, nameFont)
-								d.SetFillColor(aeIvory).FillText(label, x, sy, nameFont)
+								d.SetFillColor(aeInk).FillText(label, sx+1, sy+6, nameFont)
+								d.SetFillColor(aeIvory).FillText(label, sx, sy+5, nameFont)
 								d.SetFillColor(pl.color).FillRect(sx-28, sy+15, 56, 2)
 								continue
 							}
@@ -854,13 +884,11 @@ func (a *clientApp) floatingTextLayer() core.Node {
 								d.SetFillColor(aeBrass).FillRect(cx-1.5, cy-1.5, cardW+3, cardH+3)
 							}
 							d.SetFillColor(aeHudDark).FillRect(cx, cy, cardW, cardH)
-							estW := float32(utf8.RuneCountInString(label)) * 7.2
-							tx := sx - estW*0.5
 							titleCol := core.RGB(0xf8fafc)
 							if pl.targeted {
 								titleCol = core.RGB(0xfef08a)
 							}
-							d.SetFillColor(titleCol).FillText(label, tx, cy+2, nameFont)
+							d.SetFillColor(titleCol).FillText(label, sx, cy+8.5, nameFont)
 
 							bx := sx - barW*0.5
 							by := cy + 17
@@ -873,23 +901,20 @@ func (a *clientApp) floatingTextLayer() core.Node {
 								d.SetFillColor(pl.color).FillRect(bx, by, fillW, barH)
 							}
 							if pl.hpText != "" {
-								hpEst := float32(len(pl.hpText)) * 5.2
-								d.SetFillColor(core.RGBA(0x020617, 0.9)).FillText(pl.hpText, sx-hpEst*0.5+0.8, by-0.2, hpFont)
-								d.SetFillColor(core.RGB(0xffffff)).FillText(pl.hpText, sx-hpEst*0.5, by-1.0, hpFont)
+								midY := by + barH*.5
+								d.SetFillColor(aeInk).FillText(pl.hpText, sx+.8, midY+.8, hpFont)
+								d.SetFillColor(aeWhite).FillText(pl.hpText, sx, midY, hpFont)
 							}
 							continue
 						}
 
 						// Non-combat world nameplate (NPCs, Dungeon Portals).
-						estW := float32(utf8.RuneCountInString(label)) * 9.0
-						tx := sx - estW*0.5
 						if pl.badge != "" {
-							bx := sx - float32(utf8.RuneCountInString(pl.badge))*5.5
-							d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(pl.badge, bx+1, sy-17, badgeFont)
-							d.SetFillColor(pl.color).FillText(pl.badge, bx, sy-18, badgeFont)
+							d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(pl.badge, sx+1, sy-17, badgeFont)
+							d.SetFillColor(pl.color).FillText(pl.badge, sx, sy-18, badgeFont)
 						}
-						d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, tx+1, sy+1, nameFont)
-						d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, tx, sy, nameFont)
+						d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, sx+1, sy+1, nameFont)
+						d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, sx, sy, nameFont)
 					}
 				}
 
@@ -897,6 +922,7 @@ func (a *clientApp) floatingTextLayer() core.Node {
 			// 2. 3D-projected floating combat numbers, crits, and elemental reactions.
 			if a.setShowDmg == nil || a.setShowDmg.Get() {
 				textScale := a.a11yParams().CombatTextScale
+				var hits hitLayout
 				for _, item := range ff.items {
 					u := float32(ff.now.Sub(item.startedAt).Seconds() / item.duration.Seconds())
 					if u < 0 || u > 1 {
@@ -907,9 +933,12 @@ func (a *clientApp) floatingTextLayer() core.Node {
 					if !ok {
 						continue
 					}
-					font := core.Font{Size: item.size * core.Points(textScale), Weight: core.FontWeightBold}
-					d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(item.text, sx+1.5, sy+1.5, font)
-					d.SetFillColor(item.color).FillText(item.text, sx, sy, font)
+					size := float32(item.size) * float32(textScale)
+					sy = hits.place(sx, sy, size)
+					fade := clamp01F((1 - u) * 4)
+					font := core.Font{Size: core.Points(size), Weight: core.FontWeightBold}
+					d.SetFillColor(aeInk.Faded(fade)).FillText(item.text, sx+1.2, sy+1.6, font)
+					d.SetFillColor(item.color.Faded(fade)).FillText(item.text, sx, sy, font)
 				}
 			}
 		},

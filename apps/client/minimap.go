@@ -641,7 +641,7 @@ func newMinimapProjection(w, h float32, ms *minimapSnapshot, expanded bool, zoom
 	rotAngle := float64(0)
 	if rotate {
 		// Rotate map so camera forward (-sin(camYaw), -cos(camYaw)) points straight UP (0, -1).
-		rotAngle = -float64(ms.camYaw)
+		rotAngle = float64(ms.camYaw)
 	}
 	pr.cosR, pr.sinR = float32(math.Cos(rotAngle)), float32(math.Sin(rotAngle))
 	return pr
@@ -768,10 +768,15 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		}
 		drawDistrictPlan(d, spot, scale, toMap)
 	} else if ms.zone == protocol.ZoneHub {
-		// Use the same world-space projection as the markers. The plaza
-		// remains at the origin as the hero moves away from town.
-		land := [...]core.Color{core.RGB(0x335951), core.RGB(0x536980), core.RGB(0x805a42), core.RGB(0x235365)}
-		d.SetFillColor(land[world.BiomeAt(pr.originX, pr.originZ).ID]).FillRect(0, 0, w, h)
+		// The map and pins share the same origin, zoom and camera rotation.
+		d.Save()
+		d.Translate(cx, cy)
+		if rotate {
+			d.Rotate(ms.camYaw)
+		}
+		d.DrawImageIn(core.ImageSource{Pixels: continentTerrain()}, (-320-pr.originX)*scale, (-320-pr.originZ)*scale, 640*scale, 640*scale)
+		d.Restore()
+		d.SetFillColor(aeInk.Faded(.34)).FillRect(0, 0, w, h)
 		px, py := toMap(0, 0)
 		d.BeginPath().Arc(px, py, world.PlazaRadius*scale, 0, twoPiF, false).ClosePath()
 		d.SetFillColor(aePaper.Faded(.24)).Fill()
@@ -779,9 +784,11 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		d.BeginPath().Arc(px, py, world.TownSafeRadius*scale, 0, twoPiF, false).ClosePath()
 		d.SetStrokeColor(aeFoam.Faded(.4)).SetLineWidth(1).Stroke()
 	} else {
-		arenaFill := core.RGBA(0x4580a8, 0.78)
+		arenaFill := core.RGBA(0x226075, 0.78)
 		d.BeginPath().Arc(cx, cy, arenaR, 0, twoPiF, false).ClosePath()
 		d.SetFillColor(arenaFill).Fill()
+		d.SetStrokeColor(aeFoam.Faded(.22)).SetLineWidth(1).Stroke()
+		d.BeginPath().Arc(cx, cy, arenaR*.78, 0, twoPiF, false).ClosePath()
 		d.SetStrokeColor(core.RGBA(0x9be6f2, 0.65)).SetLineWidth(1.2).Stroke()
 	}
 
@@ -947,9 +954,26 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 
 	d.Restore()
 
-	// Outer golden bezel ring (#E8C77A) matching 07_world.png.
-	d.BeginPath().Arc(cx, cy, radius, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetStrokeColor(aeBrass).SetLineWidth(1.6).Stroke()
+	// Compass graduations turn with the terrain. North keeps its single gold kite.
+	d.Save()
+	d.Translate(cx, cy)
+	if rotate {
+		d.Rotate(ms.camYaw)
+	}
+	d.BeginPath().Arc(0, 0, radius, 0, twoPiF, false)
+	d.SetStrokeColor(aeInk).SetLineWidth(5).Stroke()
+	d.SetStrokeColor(aeBrass).SetLineWidth(1.25).Stroke()
+	for i := range 24 {
+		length := float32(3)
+		if i%6 == 0 {
+			length = 7
+		}
+		d.BeginPath().MoveTo(0, 2-radius).LineTo(0, 2+length-radius).SetStrokeColor(aePaper.Faded(.85)).SetLineWidth(1.4).Stroke()
+		d.Rotate(twoPiF / 24)
+	}
+	d.BeginPath().MoveTo(0, -radius-3).LineTo(4, 6-radius).LineTo(0, 4-radius).LineTo(-4, 6-radius).ClosePath()
+	d.SetFillColor(aeBrass).Fill().SetStrokeColor(aeInk).SetLineWidth(1).Stroke()
+	d.Restore()
 }
 
 // drawTelegraphMarker draws a boss floor telegraph of radius r at (x, y): a translucent fill and ring in the palette's color, plus the kind's shape cue (telegraphShapes) so the kinds stay distinct without color.

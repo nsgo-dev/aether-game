@@ -353,8 +353,8 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 	if mats, ok := r.vrmMatCache[key]; ok {
 		return mats, nil
 	}
-	hairRGB := hexToRGB3(wear.hairHex)
-	eyeRGB := hexToRGB3(wear.eyeHex)
+	hairRGB := dyeLinear(wear.hairHex)
+	eyeRGB := dyeLinear(wear.eyeHex)
 	topRGB := hexToRGB3(wear.topHex)
 	skirtRGB := hexToRGB3(wear.skirtHex)
 	shoeRGB := hexToRGB3(wear.shoeHex)
@@ -401,25 +401,11 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 		case toonchar.VRMPartShoes:
 			tint = shoeRGB
 		}
-		m := render3d.DefaultToonMaterial()
-		m.BaseColorFactor = [4]float32{tint[0], tint[1], tint[2], 1}
-		m.BaseColorTexture = tex
-		m.RampTexture = r.animeRampTex
-		m.ShadowColor = [3]float32{0.84, 0.85, 0.92}
-		m.SpecularColor = [3]float32{0, 0, 0}
-		m.RimColor = [3]float32{0.20, 0.26, 0.38}
-		m.RimThreshold = 0.80
-		outlineW := float32(0.0009)
-		if part.NoOutline || part.Role == toonchar.VRMPartHair {
+		outlineW := float32(.0009)
+		if part.NoOutline {
 			outlineW = 0
 		}
-		m.OutlineColor = [4]float32{0.20, 0.17, 0.28, 1}
-		m.OutlineWidth = outlineW
-		m.OutlineClipSpace = outlineW > 0
-		if part.FlatFace {
-			m.ShadowColor = [3]float32{0.93, 0.88, 0.90}
-			m.RimColor = [3]float32{0.10, 0.12, 0.16}
-		}
+		m := portraitMaterial(part.Role, part.FlatFace, tex, r.animeRampTex, tint, outlineW)
 		gm, err := r.charPipe.NewMaterial(r.cx, dev, r.defaults, m, fmt.Sprintf("pd.vrm.mat.%d", i))
 		if err != nil {
 			return nil, err
@@ -560,18 +546,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		}
 	}
 
-	studioLight := render3d.ToonLight{
-		Key: render3d.DirectionalLight{
-			Direction: math3d.Vec3{X: -0.32, Y: -0.46, Z: -0.82}.Norm(),
-			Color:     math3d.Vec3{X: 1.0, Y: 0.99, Z: 0.96},
-			Intensity: 1.18,
-		},
-		Ambient: render3d.AmbientLight{
-			Color:     math3d.Vec3{X: 0.56, Y: 0.62, Z: 0.78},
-			Intensity: 0.98,
-		},
-	}
-
+	studioLight := portraitLight(0)
 	r.charPipe.Begin()
 	pass := frame.BeginRenderPass(gpu.RenderPassDesc{
 		Label: "aether.paperdoll.studio",

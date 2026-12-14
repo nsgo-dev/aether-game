@@ -316,6 +316,15 @@ func TestTouchMenuAndChatButtonsOpenThem(t *testing.T) {
 
 func TestTouchLayoutFollowsOrientation(t *testing.T) {
 	app, state := startTouchApp(t, 844, 390, "touch-rotate-room")
+	checkIcons := func() {
+		t.Helper()
+		for _, id := range []string{"jump", "dash", "attack", "skill2", "skill3", "skill4", "skill5", "skill6", "mana", "potion", "menu", "chat", "interact", "target"} {
+			if b := state.touch.Button(id); b == nil || b.Icon == nil {
+				t.Errorf("missing touch art on %s", id)
+			}
+		}
+	}
+	checkIcons()
 	if got := state.touch.Layout().Reference.Width; got != 844 {
 		t.Fatalf("landscape screen uses reference width %v", got)
 	}
@@ -325,6 +334,7 @@ func TestTouchLayoutFollowsOrientation(t *testing.T) {
 	if got := state.touch.Layout().Reference.Width; got != 360 {
 		t.Fatalf("after turning to portrait the layout reference width is %v, want 360", got)
 	}
+	checkIcons()
 	for _, c := range state.touch.Controls() {
 		if c.Frame.Origin.X+c.Frame.Size.Width > 360 || c.Frame.Origin.Y+c.Frame.Size.Height > 640 {
 			t.Fatalf("%s frame %+v is off the rotated 360x640 screen", c.ID, c.Frame)

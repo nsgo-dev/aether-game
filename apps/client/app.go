@@ -820,6 +820,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		}
 		tc.BindActions(actions)
 		app.touch = tc
+		app.styleTouchControls()
 	}
 
 	if opts.startAtLauncher && opts.showLobby {

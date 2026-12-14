@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -64,6 +66,8 @@ func TestEntryLayouts(t *testing.T) {
 			check("title", "launcher-start-btn")
 			check("login", "login-submit-btn")
 			check("worlds", "server-enter-btn")
+			app.Press("id:lobby-zoom")
+			check("portrait", "lobby-zoom")
 			check("create", "lobby-save-char")
 			check("roster", "lobby-enter-hub")
 			check("loading", "loading-enter-now")
@@ -97,31 +101,91 @@ func TestEntryLayouts(t *testing.T) {
 	}
 }
 
-// Capture combat in a fresh session so slow readback of the other panels
-// can't time out the local loopback connection before the transfer.
+// Start fresh at each size. A slow GPU readback in one session should
+// never affect another session's room transfer or combat clock.
 func TestCaptureDungeonUI(t *testing.T) {
 	dir := os.Getenv("AETHER_UI_AUDIT_DIR")
-	if dir == "" {
-		t.Skip("set AETHER_UI_AUDIT_DIR to capture dungeon UI")
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
+	for _, screen := range []struct {
+		name string
+		w, h core.Points
+	}{
+		{"08_combat", 1280, 760}, {"compact_combat", 844, 390}, {"phone_combat", 390, 844},
+	} {
+		t.Run(screen.name, func(t *testing.T) {
+			restoreGlobals(t)
+			opts := []nsgotest.Option{nsgotest.Size(screen.w, screen.h)}
+			if dir == "" {
+				opts = append(opts, nsgotest.NoGPU())
+			}
+			var state *clientApp
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				var node core.Node
+				state, node = newApp(cx, appOptions{room: screen.name, name: "星澜", classIdx: 2, fillBots: true, startInHub: true, ephemeralSave: true, touchControls: screen.w < 900})
+				return node
+			}, opts...)
+			waitApp(t, app, "hub", func() bool { return app.Exists("id:hud-enter-dungeon-pill") && app.Exists("id:target-unit-frame") })
+			app.Press("id:hud-enter-dungeon-pill")
+			waitApp(t, app, "dungeon", func() bool { return app.Exists("id:raid-10man-frames") && app.Exists("id:boss-hp-bar") })
+			for range 8 {
+				app.Advance(time.Second / 30)
+			}
+			boss := app.Find("id:boss-hp-bar").Bounds()
+			party := app.Find("id:raid-10man-frames").Bounds()
+			if boss.Size.Width <= 0 || !boundsWithin(core.Bounds{Size: core.Size{Width: screen.w, Height: screen.h}}, boss, 1) {
+				t.Errorf("boss bar outside %gx%g viewport: %+v", screen.w, screen.h, boss)
+			}
+			if boss.Origin.X < party.Origin.X+party.Size.Width && boss.Origin.Y < party.Origin.Y+party.Size.Height {
+				t.Errorf("boss bar %+v overlaps party %+v", boss, party)
+			}
+			if state.touch != nil {
+				for _, button := range state.touch.Controls() {
+					f := button.Frame
+					if f.Origin.X < party.Origin.X+party.Size.Width && f.Origin.X+f.Size.Width > party.Origin.X && f.Origin.Y < party.Origin.Y+party.Size.Height && f.Origin.Y+f.Size.Height > party.Origin.Y {
+						t.Errorf("control %s %+v covers party %+v", button.ID, f, party)
+					}
+				}
+			}
+			if dir != "" {
+				raw := app.CapturePNG()
+				if len(raw) == 0 {
+					t.Fatal("no dungeon frame")
+				}
+				if err := os.WriteFile(filepath.Join(dir, screen.name+".png"), raw, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		_, node := newApp(cx, appOptions{room: "combat-audit", name: "星澜", classIdx: 2, fillBots: true, startInHub: true, ephemeralSave: true})
-		return node
-	}, nsgotest.Size(1280, 760))
-	waitApp(t, app, "hub", func() bool { return app.Exists("id:hud-enter-dungeon-pill") && app.Exists("id:target-unit-frame") })
-	app.Press("id:hud-enter-dungeon-pill")
-	waitApp(t, app, "dungeon", func() bool { return app.Exists("id:raid-10man-frames") && app.Exists("id:boss-hp-bar") })
-	for range 8 {
-		app.Advance(time.Second / 30)
+}
+
+func TestCreationDyesMatchWardrobe(t *testing.T) {
+	for i, hair := range toonchar.HairPalettes {
+		ap := protocol.Appearance{HairColor: uint8(i), EyeColor: uint8(i)}
+		for _, preview := range []bool{true, false} {
+			w := buildWearSpec(2, ap, 0, nil, preview, 2)
+			if w.hairHex != hair.Hex || w.eyeHex != toonchar.EyePalettes[i].Hex {
+				t.Errorf("palette %d preview %t: got hair %06x eyes %06x", i, preview, w.hairHex, w.eyeHex)
+			}
+		}
 	}
-	raw := app.CapturePNG()
-	if len(raw) == 0 {
-		t.Fatal("no dungeon frame")
+	if c := dyeLinear(0x0080ff); c[0] != 0 || c[1] < .215 || c[1] > .217 || c[2] != 1 {
+		t.Fatalf("sRGB dye in linear space %v", c)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "08_combat.png"), raw, 0644); err != nil {
-		t.Fatal(err)
+}
+
+func TestSimultaneousHitsStayLegible(t *testing.T) {
+	var hits hitLayout
+	for i := range 4 {
+		if y := hits.place(400, 260, 17); y != float32(260-20*i) {
+			t.Errorf("hit %d at y=%g", i, y)
+		}
+	}
+	if y := hits.place(550, 260, 17); y != 260 {
+		t.Errorf("unrelated hit moved to %g", y)
 	}
 }

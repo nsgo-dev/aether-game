@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
@@ -10,7 +11,7 @@ import (
 // layoutHUD keeps gameplay controls and status readouts mounted independently
 // of transient windows. The compact layout moves the two side columns into a
 // scrollable drawer so there is a clear area for steering the character.
-func (a *clientApp) layoutHUD(cx *core.Scope, player, center, radar, chat, actions, skills, dock core.Node, overlays []core.Node) core.Node {
+func (a *clientApp) layoutHUD(cx *core.Scope, compactMode *core.Signal[bool], center core.View, player, target, notices, radar, chat, actions, skills, dock core.Node, overlays []core.Node) core.Node {
 	size := core.NewSignal(cx, a.activeViewport())
 	// Breakpoints use logical points after applying the player's UI scale.
 	scale := func() float32 {
@@ -27,6 +28,7 @@ func (a *clientApp) layoutHUD(cx *core.Scope, player, center, radar, chat, actio
 		return v.Width < 1120 || v.Height < 600
 	}
 	cx.Effect(func() {
+		compactMode.Set(compact())
 		if !compact() {
 			a.hudDrawer.Set(false)
 		}
@@ -53,9 +55,14 @@ func (a *clientApp) layoutHUD(cx *core.Scope, player, center, radar, chat, actio
 			stack := func(children ...core.Node) core.Node {
 				return core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{AlignItems: core.AlignCenter, Gap: 8}, Children: children}
 			}
+			// Keep the space below the boss cast bar clear for the encounter.
 			if !compact() {
-				left := core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Gap: 8, AlignItems: core.AlignStart}, Children: []core.Node{player, guide}}
-				return core.View{PointerEvents: core.PointerEventsBoxNone, Style: layer, Children: []core.Node{row(core.AlignStart, left, center, radar), row(core.AlignEnd, chat, stack(actions, skills), dock)}}
+				inDungeon := func() bool { return a.hud.Get().zone == protocol.ZoneDungeon }
+				showTarget := func(*core.Scope) core.Node { return target }
+				center.Style.Width = core.Pt(492)
+				wideCenter := stack(center, core.Show{When: func() bool { return !inDungeon() }, Then: showTarget}, notices)
+				left := core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Gap: 8, AlignItems: core.AlignStart}, Children: []core.Node{player, core.Show{When: inDungeon, Then: showTarget}, guide}}
+				return core.View{PointerEvents: core.PointerEventsBoxNone, Style: layer, Children: []core.Node{row(core.AlignStart, left, wideCenter, radar), row(core.AlignEnd, chat, stack(actions, skills), dock)}}
 			}
 			button := func(id, label string, icon *core.SVG, press func()) core.Node {
 				return base.Button{TestID: id, Label: label, OnPress: func(core.PressEvent) { press() },
@@ -82,7 +89,7 @@ func (a *clientApp) layoutHUD(cx *core.Scope, player, center, radar, chat, actio
 			var bottom core.Node = actions
 			if a.touch == nil {
 				if small {
-					bottom = stack(actions, core.Scroll{Horizontal: true, Style: core.Style{Width: core.Pct(100)}, Children: []core.Node{skills}})
+					bottom = stack(actions, core.Scroll{Horizontal: true, Style: core.Style{Width: core.Pt(viewport().Width - 32)}, Children: []core.Node{skills}})
 				} else {
 					bottom = stack(actions, skills)
 				}
@@ -97,17 +104,26 @@ func (a *clientApp) layoutHUD(cx *core.Scope, player, center, radar, chat, actio
 				status = stack(player, guide)
 				drawerGuide = core.View{}
 			}
+			// Percent widths need a definite parent, or the long boss name and
+			// timer push the health bar out of the space between the side columns.
+			var headerWidth core.Points = min(492, viewport().Width-32)
+			if viewport().Width >= 800 {
+				headerWidth = 300
+			}
+			center.Style.Width = core.Pt(headerWidth)
+			compactCenter := stack(center, target)
+			bottom = stack(notices, bottom)
 			var header core.Node = core.View{
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         core.Style{Width: core.Pct(100), AlignItems: core.AlignCenter, Gap: 6},
-				Children:      []core.Node{fullRow(status, tools), center},
+				Children:      []core.Node{fullRow(status, tools), compactCenter},
 			}
 			if viewport().Width >= 800 {
 				// Reserve the right thumb's skill cluster below the menu.
 				header = fullRow(status, core.View{
 					PointerEvents: core.PointerEventsBoxNone,
 					Style:         core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), AlignItems: core.AlignStart},
-					Children:      []core.Node{core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Width: core.Pt(300)}, Children: []core.Node{center}}},
+					Children:      []core.Node{core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Width: core.Pt(300)}, Children: []core.Node{compactCenter}}},
 				}, tools)
 			}
 			return core.View{PointerEvents: core.PointerEventsBoxNone, Style: layer, Children: []core.Node{

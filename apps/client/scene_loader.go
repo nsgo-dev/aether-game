@@ -597,8 +597,8 @@ const (
 	zoneWorld = "world"
 )
 
-// landscapeSheetFiles are the landscape zone's files: the 3x3 ground, building and landmark material sheets and the foliage cutout sheet.
-var landscapeSheetFiles = []string{"ground.jpg", "craft.jpg", "leaf.png", "landmarks.png"}
+// landscapeSheetFiles are the landscape zone's files: the 3x3 ground, building and landmark material sheets, the foliage cutout sheet and the tide sanctuary mosaic.
+var landscapeSheetFiles = []string{"ground.jpg", "craft.jpg", "leaf.png", "landmarks.png", "tides.jpg"}
 
 // assetZone is one downloadable group of files. Model files are paths relative to assets/models ("pets/pet_fox.glb"), the same names readModelAsset takes; icons are icons/<art name> and landscape sheets their bare file names. The file itself lives at resources/zones/<id>/<file>.
 type assetZone struct {
