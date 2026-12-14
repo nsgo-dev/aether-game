@@ -2686,7 +2686,10 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		}
 	}
 
-	// Luminous additive 3D Combat VFX.
+	// These combat meshes only feed the additive pass, which is disabled with effects off.
+	if r.vfxOff {
+		vfx = nil
+	}
 	for _, fx := range vfx {
 		u := float32(now.Sub(fx.startedAt).Seconds() / fx.duration.Seconds())
 		if u < 0 || u > 1 {
@@ -2716,16 +2719,18 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			}
 			if u > 0.55 {
 				su := (u - 0.55) / 0.45
+				sc := 0.32 * (1.0 - su*0.65)
+				baseY := 1.3 + su*0.95
+				disc := trsYMat4(0, 0, 0, camYaw, sc, sc, sc)
 				for k := range 6 {
 					ang := float64(k)*(math.Pi/3) + float64(fx.ev.ID)
 					sx := fx.ev.ToX + float32(math.Cos(ang))*su*1.75
 					sz := fx.ev.ToZ + float32(math.Sin(ang))*su*1.75
-					sy := 1.3 + su*0.95
-					sc := 0.32 * (1.0 - su*0.65)
+					disc[12], disc[13], disc[14] = sx, baseY, sz
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 						Mesh:      r.vDiscMesh,
 						Material:  r.matGlowMote,
-						Transform: math3d.Translate(math3d.Vec3{X: sx, Y: sy, Z: sz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc})),
+						Transform: disc,
 						Blend:     toonchar.EnvAdditive,
 					})
 				}
@@ -2779,21 +2784,25 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 				},
 			)
 			// 12-particle radial elemental burst for crisp hit-impact feedback.
+			sc := 0.36 * (1.0 - u*0.72)
+			baseY := 1.25 + float32(math.Sin(float64(u)*math.Pi))*1.6
+			disc := trsYMat4(0, 0, 0, camYaw, sc, sc, sc)
 			for k := range 12 {
 				ang := float64(k)*(2*math.Pi/12.0) + float64(fx.ev.ID)*0.37
 				rad := 0.45 + u*2.85*(0.75+0.25*float32(k%3))
 				px := fx.ev.ToX + float32(math.Cos(ang))*rad
 				pz := fx.ev.ToZ + float32(math.Sin(ang))*rad
-				py := 1.25 + float32(math.Sin(float64(u)*math.Pi))*1.6 + float32(k%3)*0.22
-				sc := 0.36 * (1.0 - u*0.72)
+				py := baseY + float32(k%3)*0.22
+
 				pm := partMat
 				if k%2 == 1 {
 					pm = mat
 				}
+				disc[12], disc[13], disc[14] = px, py, pz
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 					Mesh:      r.vDiscMesh,
 					Material:  pm,
-					Transform: math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc})),
+					Transform: disc,
 					Blend:     toonchar.EnvAdditive,
 				})
 			}
@@ -2820,23 +2829,27 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
+			sc := 0.48 * (1.0 - u*0.65)
+			baseY := 1.0 + float32(math.Sin(float64(u)*math.Pi))*3.2
+			disc := trsYMat4(0, 0, 0, camYaw, sc, sc, sc)
 			for k := range 16 {
 				ang := float64(k)*(2*math.Pi/16.0) + float64(fx.ev.ID)*0.41
 				rad := 0.8 + u*6.2*(0.7+0.3*float32(k%3))
 				px := fx.ev.ToX + float32(math.Cos(ang))*rad
 				pz := fx.ev.ToZ + float32(math.Sin(ang))*rad
-				py := 1.0 + float32(math.Sin(float64(u)*math.Pi))*3.2 + float32(k%4)*0.35
-				sc := 0.48 * (1.0 - u*0.65)
+				py := baseY + float32(k%4)*0.35
+
 				pm := r.matBossGold
 				if k%3 == 1 {
 					pm = r.matArcaneFX
 				} else if k%3 == 2 {
 					pm = r.matCrystal
 				}
+				disc[12], disc[13], disc[14] = px, py, pz
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 					Mesh:      r.vDiscMesh,
 					Material:  pm,
-					Transform: math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc})),
+					Transform: disc,
 					Blend:     toonchar.EnvAdditive,
 				})
 			}
@@ -3105,7 +3118,7 @@ func (r *toonRenderer) encodeScene(frame *gpu.Frame, sf sceneFrame) error {
 	pass.End()
 
 	useFXAA := r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid()
-	r.stats.draws = sceneDrawCalls(r.envDraws, len(r.charDraws), r.stats.draws.shadow, !r.vfxOff, hasTrails, showParticles, r.particles, rs, useFXAA)
+	r.stats.draws = sceneDrawCalls(r.envDraws, r.envPipe.AdditiveDrawCalls(), len(r.charDraws), r.stats.draws.shadow, !r.vfxOff, hasTrails, showParticles, r.particles, rs, useFXAA)
 
 	if useFXAA {
 		if err := r.postStack.ApplyScene(dev, frame, r.fxaaTarget.Texture()); err != nil {
@@ -3146,8 +3159,8 @@ func countEnvDraws(draws []toonchar.EnvDraw, mode toonchar.EnvBlendMode) int {
 	return n
 }
 
-// sceneDrawCalls counts the draw calls of one frame from its finished draw lists: the shadow casters drawn this frame, the environment draws per blend pass (the additive pass only with VFX on), the character draws, the skybox, the instanced particle batches, the ribbon trails, and one full-screen draw per post stage (composite, bloom, SSAO, FXAA present). A post stage that issues several internal passes is still counted once, so the figure is a lower bound.
-func sceneDrawCalls(env []toonchar.EnvDraw, chars, shadow int, vfx, trails, showParticles bool, ps *particleSystem3D, rs renderSettings, fxaa bool) drawCallCounts {
+// sceneDrawCalls counts the draw calls of one frame from its finished draw lists: the shadow casters drawn this frame, the environment draws per blend pass after instancing (the additive pass only with VFX on), the character draws, the skybox, the instanced particle batches, the ribbon trails, and one full-screen draw per post stage (composite, bloom, SSAO, FXAA present). A post stage that issues several internal passes is still counted once, so the figure is a lower bound.
+func sceneDrawCalls(env []toonchar.EnvDraw, additive, chars, shadow int, vfx, trails, showParticles bool, ps *particleSystem3D, rs renderSettings, fxaa bool) drawCallCounts {
 	d := drawCallCounts{
 		shadow:    shadow,
 		opaque:    countEnvDraws(env, toonchar.EnvOpaque),
@@ -3157,7 +3170,7 @@ func sceneDrawCalls(env []toonchar.EnvDraw, chars, shadow int, vfx, trails, show
 		post:      1,
 	}
 	if vfx {
-		d.additive = countEnvDraws(env, toonchar.EnvAdditive)
+		d.additive = additive
 		if trails {
 			d.trails = 1
 		}

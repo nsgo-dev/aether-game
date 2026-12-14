@@ -1,9 +1,11 @@
 package toonchar
 
 import (
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
@@ -141,8 +143,17 @@ struct VertexOut {
 
 @vertex
 fn vs_main(in: VertexIn) -> VertexOut {
+	return env_vertex(in, scene.model);
+}
+
+@vertex
+fn vs_instance(in: VertexIn, @location(3) c0: vec4<f32>, @location(4) c1: vec4<f32>, @location(5) c2: vec4<f32>, @location(6) c3: vec4<f32>) -> VertexOut {
+	return env_vertex(in, mat4x4<f32>(c0, c1, c2, c3));
+}
+
+fn env_vertex(in: VertexIn, model: mat4x4<f32>) -> VertexOut {
 	var out: VertexOut;
-	var world = (scene.model * vec4<f32>(in.pos, 1.0)).xyz;
+	var world = (model * vec4<f32>(in.pos, 1.0)).xyz;
 	let sway = mat.params.z;
 	if (sway > 0.0001) {
 		let t = scene.to_light.w;
@@ -378,9 +389,14 @@ type EnvRenderer struct {
 	sceneLayout *gpu.BindGroupLayout
 	clampSamp   *gpu.Sampler
 
-	opaquePipe   *gpu.Pipeline
-	alphaPipe    *gpu.Pipeline
-	additivePipe *gpu.Pipeline
+	opaquePipe    *gpu.Pipeline
+	alphaPipe     *gpu.Pipeline
+	additivePipe  *gpu.Pipeline
+	instancePipe  *gpu.Pipeline
+	instances     *render3d.InstanceBuffer
+	models        []math3d.Mat4
+	runs          []uint32
+	additiveCalls int
 
 	sceneStride uint32
 	sceneCap    int
@@ -497,7 +513,7 @@ func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*
 		return nil, fmt.Errorf("toonchar.env: alpha pipeline: %w", err)
 	}
 
-	additivePipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
+	additiveDesc := gpu.PipelineDesc{
 		Label:         label + ".additive",
 		Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
 		Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
@@ -507,9 +523,18 @@ func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*
 		DepthStencil:  depthWriteOff,
 		Targets:       []gpu.ColorTargetState{{Format: colorFmt, Blend: gpu.BlendAdditive(), WriteMask: gpu.ColorWriteAll}},
 		Retained:      opts.Retained,
-	})
+	}
+	additivePipe, err := dev.CreatePipeline(cx, additiveDesc)
 	if err != nil {
 		return nil, fmt.Errorf("toonchar.env: additive pipeline: %w", err)
+	}
+
+	additiveDesc.Label += ".instances"
+	additiveDesc.Vertex.EntryPoint = "vs_instance"
+	additiveDesc.VertexBuffers = []gpu.VertexBufferLayout{render3d.MeshVertexLayout(), render3d.InstancedMeshLayout()}
+	instancePipe, err := dev.CreatePipeline(cx, additiveDesc)
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: instanced pipeline: %w", err)
 	}
 
 	align := dev.Limits().MinUniformBufferAlignment
@@ -532,6 +557,7 @@ func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*
 		opaquePipe:   opaquePipe,
 		alphaPipe:    alphaPipe,
 		additivePipe: additivePipe,
+		instancePipe: instancePipe,
 		sceneStride:  stride,
 	}
 	if err := r.ensureSceneCapacity(dev, capSlots); err != nil {
@@ -604,9 +630,52 @@ func (r *EnvRenderer) NewMaterial(cx *core.Scope, dev *gpu.Device, defaults *ren
 	return &EnvMaterial{id: r.nextMatID, unlit: desc.Emissive >= 0.995, uniform: uBuf, group: group}, nil
 }
 
-// Begin resets the per-frame dynamic uniform cursor.
+// Begin resets the per-frame dynamic uniform cursor and additive draw count.
 func (r *EnvRenderer) Begin() {
 	r.cursor = 0
+	r.additiveCalls = 0
+}
+
+// AdditiveDrawCalls returns the number of draw commands issued since Begin, including non-instanced draws.
+func (r *EnvRenderer) AdditiveDrawCalls() int { return r.additiveCalls }
+
+// Only translation may differ for lit instances sharing a computed normal matrix.
+func shareEnvNormals(a, b *EnvDraw) bool {
+	if a.HasNormal || b.HasNormal {
+		return a.HasNormal && b.HasNormal && a.Normal == b.Normal
+	}
+	return a.Material.unlit || [12]float32(a.Transform[:12]) == [12]float32(b.Transform[:12])
+}
+
+// Compact adjacent draws in material order. Each run keeps the first draw's scene uniform.
+func (r *EnvRenderer) batchAdditive(dev *gpu.Device, draws []EnvDraw, order []int) ([]int, error) {
+	r.models = r.models[:0]
+	r.runs = r.runs[:0]
+	heads := order[:0]
+	for _, i := range order {
+		d := &draws[i]
+		r.models = append(r.models, d.Transform)
+		if n := len(heads); n > 0 {
+			prev := &draws[heads[n-1]]
+			if d.Mesh == prev.Mesh && d.Material == prev.Material && shareEnvNormals(prev, d) {
+				r.runs[n-1]++
+				continue
+			}
+		}
+		heads = append(heads, i)
+		r.runs = append(r.runs, 1)
+	}
+	if len(heads) == len(order) {
+		return order, nil
+	}
+	if r.instances == nil {
+		buf, err := render3d.NewInstanceBuffer(r.cx, dev, render3d.InstanceBufferOptions{Label: r.label + ".instances", Capacity: len(order), Retained: r.retained})
+		if err != nil {
+			return nil, err
+		}
+		r.instances = buf
+	}
+	return heads, r.instances.Write(r.models, nil, nil)
 }
 
 // Draw submits a batch of EnvDraw items using the requested blend pass (only draws matching mode).
@@ -627,6 +696,21 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 	count := len(order)
 	if count == 0 {
 		return nil
+	}
+	// Preserve submission order within each material, and leave translucent draws in caller order.
+	if (mode == EnvOpaque || mode == EnvAdditive) && count > 1 {
+		slices.SortStableFunc(order, func(i, j int) int { return cmp.Compare(draws[i].Material.id, draws[j].Material.id) })
+	}
+	// A second pass must not overwrite instance data referenced by earlier commands.
+	instanced := false
+	if mode == EnvAdditive && r.additiveCalls == 0 && count > 1 {
+		var err error
+		order, err = r.batchAdditive(dev, draws, order)
+		if err != nil {
+			return fmt.Errorf("toonchar.env: additive instances: %w", err)
+		}
+		instanced = len(order) < count
+		count = len(order)
 	}
 	start := r.cursor
 	if err := r.ensureSceneCapacity(dev, start+count); err != nil {
@@ -692,27 +776,16 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 	byteEnd := uint64(slot) * uint64(r.sceneStride)
 	dev.WriteBuffer(r.sceneBuf, byteStart, r.staging[byteStart:byteEnd])
 
-	// Group order-independent draws (depth-buffered opaque & commutative additive VFX)
-	// by material ID to minimize GPU bind-group switches.
-	if (mode == EnvOpaque || mode == EnvAdditive) && len(order) > 1 {
-		for i := 1; i < len(order); i++ {
-			idx := order[i]
-			key := draws[idx].Material.id
-			j := i - 1
-			for j >= 0 && draws[order[j]].Material.id > key {
-				order[j+1] = order[j]
-				j--
-			}
-			order[j+1] = idx
-		}
-	}
-
 	var pipe *gpu.Pipeline
 	switch mode {
 	case EnvAlpha:
 		pipe = r.alphaPipe
 	case EnvAdditive:
 		pipe = r.additivePipe
+		if instanced {
+			pipe = r.instancePipe
+		}
+		r.additiveCalls += count
 	default:
 		pipe = r.opaquePipe
 	}
@@ -723,7 +796,8 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 
 	var lastMat *EnvMaterial
 	lastDynOff := ^uint32(0)
-	for _, i := range order {
+	var first uint32
+	for j, i := range order {
 		d := &draws[i]
 		dynOff := uint32(slotIdx[i]) * r.sceneStride
 		if d.Material != lastMat {
@@ -734,7 +808,12 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 			pass.SetBindGroup(2, r.sceneGroup, dynOff)
 			lastDynOff = dynOff
 		}
-		d.Mesh.Draw(pass)
+		if instanced {
+			d.Mesh.DrawInstanced(pass, r.instances, first, r.runs[j])
+			first += r.runs[j]
+		} else {
+			d.Mesh.Draw(pass)
+		}
 	}
 	return nil
 }
