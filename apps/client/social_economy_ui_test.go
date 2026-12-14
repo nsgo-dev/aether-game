@@ -6,8 +6,6 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/nsgo/core"
-	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestMailCommandCarriesUpToSixSlots(t *testing.T) {
@@ -86,17 +84,23 @@ func TestEmotePlatesFollowSnapshot(t *testing.T) {
 	}
 }
 
-func TestLootRollAndInspectPanelsRender(t *testing.T) {
-	var state *clientApp
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		var node core.Node
-		state, node = newApp(cx, appOptions{name: "RollHero", room: "roll-room", startInHub: true, ephemeralSave: true})
-		return node
-	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
-	// Let the join burst of profile updates settle so none replaces the injected roll list below.
-	for range 60 {
-		app.Advance(time.Second / 30)
+// A live hub profile with no rolls clears the fixture. Stop its producer and drain the final packets while keeping the session attached for keyboard input.
+func freezeRollProfiles(t *testing.T, state *clientApp) {
+	t.Helper()
+	state.cancelLocal()
+	err := <-state.localDone
+	state.cancelLocal, state.localDone = nil, nil
+	if err != nil {
+		t.Fatalf("stopping the local server: %v", err)
 	}
+	state.session.Poll()
+	state.finishStep()
+}
+
+func TestLootRollAndInspectPanelsRender(t *testing.T) {
+	state, app, waitFor := startOpenWorldTestApp(t, "roll-room")
+	waitFor(func() bool { return state.hasSnap && state.hasLastProfile }, "first snapshot and profile")
+	freezeRollProfiles(t, state)
 
 	now := state.serverNow()
 	rolls := protocol.LootRolls{Open: []protocol.LootRollView{{ID: 7, ItemID: "glacier-blade", Count: 1, CanNeed: false, SecondsLeft: 45}}}

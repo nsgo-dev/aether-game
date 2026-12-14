@@ -192,6 +192,7 @@ func TestEveryPanelHasACloseButtonAndClosesOnEscape(t *testing.T) {
 	}
 
 	// The party loot roll window: a title, a close button, and Esc hides it without answering the roll.
+	freezeRollProfiles(t, state)
 	rolls := protocol.LootRolls{Open: []protocol.LootRollView{{ID: 7, ItemID: "glacier-blade", Count: 1, CanNeed: true, SecondsLeft: 45}}}
 	state.lootRollSig.Set(nextLootRollState(nil, []protocol.ExtField{{Tag: protocol.ExtTagLootRolls, Data: protocol.AppendLootRolls(nil, rolls)}}, state.serverNow()))
 	step()
