@@ -143,6 +143,8 @@ def water_town():
     jewel((0, 6.55, 0), (0, 7.59, 0), 0.27, GOLD)
     export("tea_pavilion", vertex_ao=0.78, ao_distance=0.55, ao_triangles=3200)
 
+
+def river_punt():
     # A punt with a woven barrel canopy and a timber sculling oar.
     loft(
         [
@@ -152,18 +154,33 @@ def water_town():
         BARK,
     )
     box(0, 0.3, 0, 1.23, 0.12, 3.6, OAK)
-    for i in range(9):
-        a, b = i * tau / 18, (i + 1) * tau / 18
-        for z in [-1.31, 0.29]:
-            shaft((0.69 * cos(a), 0.38 + 0.94 * sin(a), z), (0.69 * cos(b), 0.38 + 0.94 * sin(b), z), 0.047, 0.047, BARK, 5)
-        shaft((0.69 * cos(a), 0.38 + 0.94 * sin(a), -1.31), (0.69 * cos(a), 0.38 + 0.94 * sin(a), 0.29), 0.18, 0.18, HONEY, 6)
+    # Planked gunwales and brass rubbing strips follow the six corners of the hull.
+    for y, w, c in [(0.16, 0.65, RED), (0.3, 0.71, HONEY)]:
+        rail = [(-w, -1.9), (0, -2.53), (w, -1.9), (w, 1.85), (0, 2.5), (-w, 1.85)]
+        for (x, z), (u, v) in zip(rail, rail[1:] + rail[:1]):
+            shaft((x, y, z), (u, y, v), 0.044, 0.044, c, 6)
+    for side in SIDES:
+        for i in range(5):
+            box(side * 0.665, 0.42, -1.44 + i * 0.68, 0.089, 0.35, 0.092, BRONZE)
+        box(side * 0.665, 0.59, -0.13, 0.089, 0.076, 3.16, OAK)
+
+    # Curved bamboo mat with narrow laths over contrasting end hoops.
+    def arch(i, z, offset=0):
+        a = i * tau / 36
+        return ((0.69 + offset) * cos(a), 0.38 + (0.94 + offset) * sin(a), z)
+
+    for i in range(18):
+        loft([[arch(j, z, d) for j, d in [(i, 0), (i + 1, 0), (i + 1, -0.032), (i, -0.032)]] for z in (-1.31, 0.29)], (HONEY, "daad65", "f2c989")[i % 3])
+        shaft(arch(i, -1.33), arch(i, 0.31), 0.013, 0.013, OAK, 5)
+        for z in (-1.31, -0.51, 0.29):
+            shaft(arch(i, z, 0.012), arch(i + 1, z, 0.012), 0.031, 0.031, BARK, 6)
     shaft((-0.9, 1.2, 1.25), (0.84, -0.12, 2.23), 0.046, 0.066, BRONZE, 6)
     post(-0.47, 1.27, 0.22, 1.68, 0.055, BARK)
     box(-0.25, 1.88, 1.27, 0.61, 0.073, 0.074, BRONZE)
     lantern(0.01, 1.19, 1.27)
     for k in range(5):
         box(0, 0.36, 0.58 + 0.22 * k, 1.28, 0.053, 0.184, OAK)
-    export("river_punt")
+    export("river_punt", vertex_ao=0.7, ao_distance=0.27, ao_triangles=3600)
 
 
 def shrine():
@@ -455,20 +472,54 @@ def coast():
             )
         export("azure_dome" if dome else "white_villa", vertex_ao=0.78, ao_distance=0.51, ao_triangles=3750 if dome else 3200)
 
-    band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
-    band(5.8, 2.57, 2.16, 0.1, CLAY, 16)
-    box(0, 1, 2.19, 1.24, 2.11, 0.25, COBALT)
-    for i in range(10):
-        a = i * tau / 10 + 0.15
-        x, y = 4.53 * cos(a), 4.53 * sin(a)
-        shaft((0, 5.75, 2.51), (x, 5.75 + y, 2.51), 0.088, 0.047, BRONZE, 6)
-        blade((0.28 * x, 5.75 + 0.28 * y, 2.47), (x, 5.75 + y, 2.47), 0.49, SNOW, (0, 0, 1), 0.45, 0.12)
-    shaft((0, 5.75, 2.01), (0, 5.75, 2.83), 0.34, 0.19, OAK)
-    export("sail_mill", vertex_ao=0.78, ao_distance=0.62, ao_triangles=985)
-
     post(0, 0, -0.6, 3, 0.16, BARK)
     shaft((0, 1, 0), (0, 7.6, 0), 0.22, 0.04, BARK, 7)
     export("cypress")
+
+
+def windmill():
+    band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
+    band(5.8, 2.57, 2.16, 0.1, CLAY, 16)
+    box(0, 1, 2.19, 1.24, 2.11, 0.25, COBALT)
+    # Stone courses, roof flashing, door straps and an iron-banded bearing.
+    for y in (0.1, 0.39, 5.58):
+        r = 2.33 - (y + 0.82) * 0.55 / 6.78
+        band(y, 0.115, r + 0.069, r + 0.055, MARBLE, 16)
+    for i in range(6):
+        y = 5.78 + i * 0.41
+        r = 2.16 - (y - 5.8) * 2.06 / 2.57
+        band(y, 0.13, r + 0.081, r - 0.008, "90382a", 16)
+    for x in SIDES:
+        post(x * 0.696, 2.18, 0, 2.14, 0.099, MARBLE)
+        for y in (0.48, 1.61):
+            box(x * 0.43, y, 2.32, 0.38, 0.078, 0.038, INK)
+    box(0, 2.12, 2.18, 1.76, 0.16, 0.42, MARBLE)
+    shaft((0, 6.95, 0.8), (0, 6.95, 2.56), 0.39, 0.25, OAK, 12)
+    for z in (1.97, 2.35):
+        shaft((0, 6.95, z), (0, 6.95, z + 0.083), 0.354, 0.354, INK, 12)
+    export("sail_mill", vertex_ao=0.78, ao_distance=0.62, ao_triangles=1800)
+
+    # Model the moving assembly around its local axle. Each panel bows out of the rotor plane.
+    shaft((0, 0, -0.15), (0, 0, 0.18), 0.34, 0.3, BRONZE, 16)
+    shaft((0, 0, 0.18), (0, 0, 0.24), 0.24, 0.21, GOLD, 12)
+    for i in range(10):
+        a = i * tau / 10 + 0.15
+        def point(r, side, z):
+            return (r * cos(a) - side * sin(a), r * sin(a) + side * cos(a), z)
+
+        shaft(point(0.19, 0, 0), point(4.53, 0, 0), 0.084, 0.043, BRONZE, 6)
+        for radius in (0.55, 3.94):
+            shaft(point(radius, 0, 0), point(radius + 0.09, 0, 0), 0.095, 0.095, HONEY, 6)
+        for start, end, fabric in [(0.02, 0.84, SNOW), (0.84, 0.91, COBALT), (0.91, 1, WHITE)]:
+            rings = []
+            for r, chord in [(0.91, 0.08), (2.46, 0.72), (3.92, 1.37)]:
+                def cloth(t, dz):
+                    return point(r, t * chord, -0.06 + chord * (0.17 * t + 0.13 * sin(t * tau / 2)) + dz)
+                mid = (start + end) / 2
+                rings.append([cloth(t, dz) for t, dz in [(start, 0), (mid, 0), (end, 0), (end, 0.024), (mid, 0.024), (start, 0.024)]])
+            loft(rings, fabric)
+        shaft(point(3.92, 1.37, 0.18), point(3.66, 2.66, 0), 0.019, 0.019, OAK, 5)
+    export("sail_rotor", vertex_ao=0.74, ao_distance=0.32, ao_triangles=2400)
 
 
 def quayside():
@@ -490,33 +541,93 @@ def quayside():
     export("bougainvillea")
 
 
-def streets():
-    # Stone voussoirs follow the same parabola as the walkable deck.
+def canal_masonry():
+    # Match the walkable parabola in world.DistrictRoof to within 4 mm at mid-span of each slab.
     def arch(x):
         return 2.25 * (1 - (x / 6) ** 2)
 
-    for i in range(24):
-        x = i * 0.5 - 6
-        loft([[(u, arch(u) + y, z) for y, z in [(0, -1.45), (-0.55, -1.45), (-0.55, 1.45), (0, 1.45)]] for u in (x, x + 0.5)], STONE)
-        for sign in SIDES:
-            z = 1.32 * sign
-            for h, r, c in [(0.25, 0.046, RED), (0.84, 0.084, BARK)]:
-                shaft((x, h + arch(x), z), (x + 0.5, h + arch(x + 0.5), z), r, r, c, 6)
-            if i % 2 == 0:
-                post(x, z, arch(x) - 0.06, 1.05, 0.095, RED)
-                band(arch(x) + 0.99, 0.15, 0.135, 0.044, GOLD, 8, x=x, z=z)
-    for sign in SIDES:
-        box(sign * 5.23, -0.39, 0, 1.62, 1.77, 2.88, STONE)
-        lantern(4.07 * sign, 1.76, 1.61)
-    export("moon_bridge", vertex_ao=0.78)
+    def ribbon(xs, z, top, bottom, width, color):
+        loft([[(x, arch(x) + h, z + dz) for h, dz in (
+            (top, -width / 2), (bottom, -width / 2), (bottom, width / 2), (top, width / 2)
+        )] for x in xs], color)
+
+    # Recess the dark mortar bed. The stone courses descend into the bank below the ramp at both ends.
+    stones = ("849199", "a6b2b6", "949fa8", "b5bdb9", "8c9ca6")
+    xs = [i / 2 for i in range(-12, 13)]
+    ribbon(xs, 0, -0.004, -0.54, 2.85, TILE)
+    for i, x in enumerate(xs[:-1]):
+        ribbon((x + 0.006, x + 0.494), 0, 0, -0.13, 2.9, ("c9ceca", "bdc4c5", "c2c9ca")[i % 3])
+        for s in SIDES:
+            ribbon((x + 0.012, x + 0.488), s * 1.414, -0.114, -0.55, 0.136, stones[(i * 3) % 5])
+    for s in SIDES:
+        for j in range(4):
+            x = 4.4 + j * 0.4
+            left, right = sorted((s * (x + 0.006), s * (x + 0.394)))
+            loft([[(u, y, z) for y, z in (
+                (arch(u) - 0.28, -1.44), (-1.14, -1.44), (-1.14, 1.44), (arch(u) - 0.28, 1.44)
+            )] for u in (left, right)], stones[j])
+        box(s * 5.2, -1.16, 0, 1.66, 0.28, 3.07, TILE)
+        for y in (-0.87, -0.56):
+            box(s * 5.2, y, 0, 1.62, 0.045, 2.95, SLATE)
+
+    for s in SIDES:
+        z = 1.32 * s
+        ribbon(xs, z, 0.115, -0.08, 0.29, SLATE)
+        ribbon(xs, z, 0.314, 0.22, 0.11, RED)
+        ribbon(xs, z, 0.916, 0.777, 0.165, BARK)
+        for x in range(-6, 7):
+            y = arch(x)
+            box(x, y + 0.52, z, 0.145, 1.03, 0.145, RED)
+            box(x, y + 0.145, z, 0.234, 0.22, 0.234, TILE)
+            tiers(x, z, [(y + 0.995, 0.132, 0.132), (y + 1.155, 0.041, 0.041)], GOLD)
+        for x in range(-6, 6):
+            # Sloped diamond panels follow the handrail.
+            mid = x + 0.5
+            for d in SIDES:
+                a = mid + d * 0.45
+                for h in (0.29, 0.805):
+                    shaft((a, arch(a) + 0.54, z), (mid, arch(mid) + h, z), 0.04, 0.04, RED, 3)
+        # A dark, stepped central keystone with a gold inset on both faces.
+        tiers(0, s * 1.46, [(1.57, 0.19, 0.12), (2.14, 0.32, 0.12)], SEA)
+        jewel((0, 1.63, s * 1.594), (0, 2.09, s * 1.594), 0.145, GOLD, 4)
+
+    for x in (-4, 4):
+        y = arch(x)
+        box(x, y + 1.56, 1.32, 0.14, 1.36, 0.14, BARK)
+        box(x, y + 2.12, 1.77, 0.14, 0.14, 1.22, BARK)
+        shaft((x, y + 1.6, 1.32), (x, y + 2.12, 1.87), 0.065, 0.065, BARK, 4)
+        box(x, y + 2.27, 1.32, 0.21, 0.11, 0.21, GOLD)
+        lantern(x, y + 1.31, 2.16)
+        for h, r in [(-0.21, 0.31), (0, 0.349), (0.21, 0.31)]:
+            post(x, 2.16, y + 1.3 + h, 0.021, r, "ffac42")
+    export("moon_bridge", vertex_ao=0.78, ao_distance=0.46, ao_triangles=4950)
+
+    # Half-bond coursing with flush end blocks so neighbouring five-metre runs tile.
+    box(0, -0.39, 0, 4.99, 1.32, 0.64, TILE)
+    for row in range(4):
+        for i in range(11):
+            left = -2.5 + i * 0.5 - 0.25 * (row % 2)
+            a, b = max(-2.5, left), min(2.5, left + 0.5)
+            if b > a:
+                box((a + b) / 2, -0.885 + row * 0.33, 0, b - a - 0.017, 0.311, 0.716, stones[(i + 2 * row) % 5])
     for i in range(10):
-        x = -2.25 + i * 0.5
-        box(x, -0.39, 0, 0.492, 1.33, 0.71, STONE)
-        box(x, 0.27, 0, 0.498, 0.12, 0.86, SLATE)
-    for side in SIDES:
-        post(side * 2.14, 0, 0.23, 0.77, 0.091, RED)
-    box(0, 1, 0, 5, 0.11, 0.11, BARK)
-    export("embankment")
+        box(-2.25 + i * 0.5, 0.28, 0, 0.493, 0.135, 0.86, ("b4bdc6", "99aabd")[i % 2])
+    for x in (-2.14, 0, 2.14):
+        box(x, 0.68, 0, 0.145, 0.82, 0.145, RED)
+        box(x, 0.408, 0, 0.25, 0.18, 0.25, TILE)
+        tiers(x, 0, [(1.052, 0.12, 0.12), (1.12, 0.12, 0.12), (1.218, 0.04, 0.04)], GOLD)
+    box(0, 1, 0, 5, 0.11, 0.14, BARK)
+    box(0, 0.546, 0, 5, 0.09, 0.1, RED)
+    for i in range(-4, 4):
+        x = (i + 0.5) * 0.535
+        for d in SIDES:
+            for y in (0.57, 0.974):
+                shaft((x + d * 0.265, 0.77, 0), (x, y, 0), 0.029, 0.029, RED, 4)
+    export("embankment", vertex_ao=0.76, ao_distance=0.38, ao_triangles=1650)
+
+
+def streets():
+    canal_masonry()
     for s in SIDES:
         post(2.18 * s, 0, -0.43, 1.73, 0.11, BARK)
         box(s * 2.18, 1.33, 0, 0.32, 0.18, 0.34, FROST)
@@ -762,27 +873,88 @@ def street_life():
 
 
 def paving():
-    for name, dark, light, edge in [
-        ("slate_walk", SLATE, PEARL, INK),
-        ("gold_walk", "d1995c", HONEY, LAPIS),
-        ("tile_walk", "99b7ca", WHITE, COBALT),
-        ("wood_walk", BRONZE, OAK, BARK),
-    ]:
-        box(0, -0.046, 0, 4, 0.12, 5, dark)
-        for i in range(6):
+    # The dark bedding shows between stones. Keep the walking faces within 4 cm of the terrain.
+    def bed(width, color):
+        box(0, -0.052, 0, width, 0.12, 5, color)
+
+    def slab(x, z, w, d, color):
+        tiers(x, z, [(0.005, w / 2, d / 2), (0.024, w / 2, d / 2), (0.036, w / 2 - 0.012, d / 2 - 0.012)], color)
+
+    # Jiangnan running bond with paired pebble borders.
+    bed(4, "414856")
+    for i in range(10):
+        z = (i - 4.5) / 2
+        cuts = [-1.6, -0.8, 0.8, 1.6] if i % 2 else [-1.6, 0, 1.6]
+        for a, b in zip(cuts, cuts[1:]):
+            slab((a + b) / 2, z, b - a - 0.022, 0.478, SLATE)
+        for side in SIDES:
+            slab(side * 1.93, z, 0.125, 0.48, "78838b")
             for j in SIDES:
-                box(j * 0.88, 0.017, i * 5 / 6 - 25 / 12, 1.72, 0.036, 0.78, light if (i + j) % 3 else dark)
-        for j in SIDES:
-            box(j * 1.89, 0.023, 0, 0.12, 0.031, 5, edge)
-        export(name)
+                post(side * 1.73, z + j * 0.125, 0.007, 0.024, 0.105, "afb6aa" if i % 2 else "737e78", 6)
+    export("slate_walk")
+
+    # Broad granite flags and a darker central course on the shrine approach.
+    bed(4, "4a4847")
+    for i in range(6):
+        z = (i - 2.5) * 5 / 6
+        slab(0, z, 1.36, 0.807, STONE)
+        for side in SIDES:
+            slab(side * 1.23, z, 1.05, 0.807, PEARL)
+            slab(side * 1.89, z, 0.21, 0.807, "949188")
+    export("shrine_walk")
+
+    # Cross-laid timber with recessed seams and iron fasteners.
+    bed(4, "482f29")
+    for i in range(16):
+        z = (i - 7.5) * 5 / 16
+        slab(0, z, 3.62, 0.294, OAK)
+        for side in SIDES:
+            post(side * 1.61, z, 0.035, 0.005, 0.035, "36404b", 6)
+    for side in SIDES:
+        slab(side * 1.91, 0, 0.16, 4.99, "966341")
+        # Windblown snow gathers against each edge, leaving most of the fasteners exposed.
+        ridge = []
+        for i in range(25):
+            z = i * 5 / 24 - 2.5
+            wave = 0.5 + 0.32 * sin(tau * i / 12 + side) + 0.18 * cos(tau * i / 8)
+            section = [(1.76 - 0.25 * wave, 0.025), (1.84, 0.05 + 0.045 * wave), (1.99, 0.052), (1.99, 0.021)]
+            ridge.append([(side * x, y, z) for x, y in (section if side > 0 else reversed(section))])
+        loft(ridge, FROST)
+    export("wood_walk")
+
+    # Sandstone processional way edged with lapis and gold lozenges.
+    bed(4, "92623b")
+    for side in SIDES:
+        for i in range(5):
+            slab(side * 0.79, i - 2, 1.55, 0.974, HONEY)
+        slab(side * 1.8, 0, 0.39, 4.99, LAPIS)
+        for i in range(10):
+            post(side * 1.8, (i - 4.5) / 2, 0.035, 0.005, 0.15, GOLD, 4)
+    export("gold_walk")
+
+    # Narrow lime-jointed coastal lane with a cobalt meander on each edge.
+    bed(2.5, WHITE)
+    for i in range(10):
+        z = (i - 4.5) / 2
+        seam = 0.18 * sin(i * 2.4)
+        for side in SIDES:
+            slab((side * 0.91 + seam) / 2, z, 0.87 - side * seam, 0.46, "99b7ca")
+            box(side * 1.08, 0.019, z, 0.3, 0.033, 0.48, WHITE)
+            box(side * 1.08, 0.037, z, 0.22, 0.005, 0.05, COBALT)
+            for direction in SIDES:
+                x = side * (1.08 + direction * (-1) ** i * 0.085)
+                box(x, 0.037, z + direction * 0.1375, 0.05, 0.005, 0.225, COBALT)
+    export("tile_walk")
 
 
 if __name__ == "__main__":
     water_town()
+    river_punt()
     shrine()
     fjord()
     desert()
     coast()
+    windmill()
     quayside()
     streets()
     street_life()

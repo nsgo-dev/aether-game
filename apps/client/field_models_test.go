@@ -210,8 +210,23 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if name == "moon_bridge" || name == "embankment" {
+			if !slices.ContainsFunc(painted.UVs, func(uv math3d.Vec2) bool { return int(uv.X/64) == 9 }) {
+				t.Fatalf("%s lost its slate finish", name)
+			}
+		}
+		if strings.HasSuffix(name, "_walk") {
+			paintedStone, detail := false, false
+			for _, uv := range painted.UVs {
+				paintedStone = paintedStone || uv.X > 1
+				detail = detail || uv.X <= 1
+			}
+			if !paintedStone || !detail {
+				t.Fatalf("%s lost its surface texture or inlay", name)
+			}
+		}
 		switch name {
-		case "canal_house", "tea_pavilion", "lantern_rope", "vermilion_gate", "hill_pagoda", "timber_hall", "red_cabin", "sun_gate", "white_villa", "azure_dome", "sail_mill", "pergola":
+		case "moon_bridge", "embankment", "canal_house", "tea_pavilion", "lantern_rope", "vermilion_gate", "hill_pagoda", "timber_hall", "red_cabin", "sun_gate", "white_villa", "azure_dome", "sail_mill", "pergola":
 			if len(painted.LinearColors) != len(painted.Positions) {
 				t.Fatalf("missing vertex AO on %s", name)
 			}
@@ -350,5 +365,191 @@ func TestDistrictEntryClearance(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestDistrictPaving(t *testing.T) {
+	terrain := world.OverworldTerrain()
+	seen := map[string]string{}
+	for _, s := range world.FastTravelSpots[world.FirstDistrict:] {
+		road := ""
+		for _, obj := range world.DistrictLayouts[s.ID] {
+			if !strings.HasSuffix(obj.Model, "_walk") {
+				continue
+			}
+			if other := seen[obj.Model]; other != "" && other != s.ID {
+				t.Fatalf("%s shares %s with %s", s.ID, obj.Model, other)
+			}
+			if road == "" {
+				road = obj.Model
+				seen[road] = s.ID
+				mesh, _, err := paletteModel(fieldFile(road))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var halfWidth, halfLength float32
+				for _, p := range mesh.Positions {
+					halfWidth = max(halfWidth, p.X, -p.X)
+					halfLength = max(halfLength, p.Z, -p.Z)
+				}
+				if halfWidth != pavingHalfWidth(road) || halfLength != 2.5 {
+					t.Errorf("%s footprint %.3f x %.3f", road, 2*halfWidth, 2*halfLength)
+				}
+				if len(mesh.Indices)/3 > 1800 {
+					t.Errorf("%s exceeds 1800 triangles", road)
+				}
+			}
+			if obj.Yaw != 0 || obj.Scale != 1 {
+				t.Fatalf("unexpected paving transform %+v", obj)
+			}
+			x, z := s.X+obj.X, s.Z+obj.Z
+			width := pavingHalfWidth(obj.Model)
+			last := z - 2.5
+			for _, xf := range pavingTransforms(terrain, x, z, width) {
+				if math.Abs(float64(xf.TransformPoint(math3d.Vec3{Z: -2.5}).Z-last)) > .001 {
+					t.Fatal("gap between paving sections")
+				}
+				for i := 0; i <= 10; i++ {
+					for j := -4; j <= 4; j++ {
+						p := xf.TransformPoint(math3d.Vec3{X: width * float32(j) / 4, Z: float32(i)*.5 - 2.5})
+						if diff := p.Y - world.GroundHeight(terrain, p.X, p.Z); diff < -.007 || diff > .035 {
+							t.Fatalf("%s at %.2f %.2f deviates from terrain by %.4f", obj.Model, p.X, p.Z, diff)
+						}
+						if _, _, wet := world.WaterSurfaceAt(terrain, p.X, p.Z); wet {
+							t.Fatalf("submerged road %s", obj.Model)
+						}
+						last = p.Z
+					}
+				}
+			}
+			if math.Abs(float64(last-z-2.5)) > .001 {
+				t.Fatal("short paving section")
+			}
+		}
+		if road == "" {
+			t.Fatalf("no paving in %s", s.ID)
+		}
+	}
+}
+
+func TestDistrictMotion(t *testing.T) {
+	rotor, _, err := paletteModel(fieldFile("sail_rotor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var radial float64
+	for _, p := range rotor.Positions {
+		radial = max(radial, math.Hypot(float64(p.X), float64(p.Y)))
+		if p.Z < -.16 || p.Z > .28 {
+			t.Fatalf("rotor leaves axle envelope at %v", p)
+		}
+	}
+	if radial < 4.5 || radial > 4.7 {
+		t.Fatalf("rotor swept radius %.4f", radial)
+	}
+	rest := composeNodeMat(17, 4, -25, 0, .58, 0, math3d.Vec3{X: .92, Y: .92, Z: .92})
+	hub := millHub(rest)
+	terrain := world.OverworldTerrain()
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		for _, obj := range world.DistrictLayouts[spot.ID] {
+			if obj.Model != "sail_mill" {
+				continue
+			}
+			x, z := spot.X+obj.X, spot.Z+obj.Z
+			size := obj.Scale
+			bearing := millHub(composeNodeMat(x, world.GroundHeight(terrain, x, z), z, 0, obj.Yaw, 0, math3d.Vec3{X: size, Y: size, Z: size}))
+			for i := -90; i <= 90; i++ {
+				a := float64(i) * math.Pi / 180
+				p := bearing.TransformPoint(math3d.Vec3{X: float32(radial * math.Sin(a)), Y: -float32(radial * math.Cos(a))})
+				if clearance := p.Y - world.GroundHeight(terrain, p.X, p.Z); clearance < 2 {
+					t.Fatalf("sail at %v has %.3fm clearance", p, clearance)
+				}
+			}
+		}
+	}
+	axis := hub.TransformDir(math3d.Vec3{Z: 1})
+	tip := math3d.Vec3{X: 4.53}
+	prev := millSails.pose(hub, 0).TransformDir(tip)
+	var low, high float32
+	for i := 1; i <= 600; i++ {
+		at := float32(i) / 30
+		m := millSails.pose(hub, at)
+		if m[12] != hub[12] || m[13] != hub[13] || m[14] != hub[14] || m.TransformDir(math3d.Vec3{Z: 1}) != axis {
+			t.Fatal("mill axle moved")
+		}
+		next := m.TransformDir(tip)
+		if prev.Cross(next).Dot(axis) <= 0 || math.Abs(float64(next.Len()-4.53*.92)) > 1e-5 {
+			t.Fatal("rotor reversed or deformed")
+		}
+		prev = next
+		boat := mooredPunt.pose(rest, at)
+		if boat[12] != rest[12] || boat[14] != rest[14] || math.Abs(float64(boat[13]-rest[13])) > .044 {
+			t.Fatal("punt left its mooring")
+		}
+		low, high = min(low, boat[13]-rest[13]), max(high, boat[13]-rest[13])
+		for _, z := range []float32{-2.53, 2.5} {
+			if math.Abs(float64(boat.TransformPoint(math3d.Vec3{Z: z}).Y-rest[13])) > .09 {
+				t.Fatal("punt pitched clear of water")
+			}
+		}
+	}
+	if low > -.025 || high < .025 {
+		t.Fatal("missing heave")
+	}
+}
+
+// Check the rendered deck against the server surface, including the top of each abutment.
+func TestMoonBridgeDeckContact(t *testing.T) {
+	m, _, err := paletteModel(fieldFile("moon_bridge"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	terrain := world.OverworldTerrain()
+	var cx, cz float32
+	for _, spot := range world.FastTravelSpots {
+		if spot.ID == "canal" {
+			for _, prop := range world.DistrictLayouts[spot.ID] {
+				if prop.Model == "moon_bridge" {
+					cx, cz = spot.X+prop.X, spot.Z+prop.Z
+				}
+			}
+		}
+	}
+	base := world.GroundHeight(terrain, cx+6, cz)
+	for i := range 191 {
+		x := float32(i)*.0625 - 5.9375
+		for _, z := range []float32{-.91, 0, .91} {
+			want, ok := world.DistrictRoof(terrain, cx+x, cz+z)
+			if !ok {
+				t.Fatalf("missing walkable surface at %.3f, %.3f", x, z)
+			}
+			ray := math3d.Ray{Origin: math3d.Vec3{X: x, Y: 5, Z: z}, Dir: math3d.Vec3{Y: -1}}
+			var top float32 = -5
+			for j := 0; j < len(m.Indices); j += 3 {
+				a, b, c := m.Positions[m.Indices[j]], m.Positions[m.Indices[j+1]], m.Positions[m.Indices[j+2]]
+				if d, _, _, hit := ray.IntersectTriangle(a, b, c); hit {
+					top = max(top, ray.Origin.Y-d)
+				}
+			}
+			if math.Abs(float64(top+base-want)) > .008 {
+				t.Fatalf("bridge at %.3f, %.3f: visible deck %.3f m, walkable surface %.3f m", x, z, top+base, want)
+			}
+		}
+	}
+	t.Logf("deck checked at 573 points, %d triangles", len(m.Indices)/3)
+}
+
+func TestCanalBankSpan(t *testing.T) {
+	m, _, err := paletteModel(fieldFile("embankment"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The six runs in DistrictLayouts join every five metres after rotating the model by a quarter turn.
+	var left, right float32
+	for _, v := range m.Positions {
+		left, right = min(left, v.X), max(right, v.X)
+	}
+	if left != -2.5 || right != 2.5 {
+		t.Fatalf("bank spans %.4f..%.4f, want -2.5..2.5", left, right)
 	}
 }

@@ -60,7 +60,7 @@ func buildDistrictLayout(id string) []DistrictProp {
 			put("stone_light", x, -11, 0, .75)
 		}
 	case "shrine":
-		walk("slate_walk", 0, 2.5, 5)
+		walk("shrine_walk", 0, 2.5, 5)
 		put("hill_pagoda", -6.8, -30, .32, 1.08)
 		put("tea_pavilion", 2.3, -30, -.12, 1.28)
 		put("tea_pavilion", 17, -17, -.86, .87)
@@ -95,7 +95,7 @@ func buildDistrictLayout(id string) []DistrictProp {
 			put("lantern", 3.2+float32(math.Sin(float64(i))), z, 0, 1.11)
 			put("lantern", -4, z-2, 0, .89)
 		}
-		walk("wood_walk", 0, -18.5, 1)
+		walk("wood_walk", 0, -3.5, 4)
 		for i, pt := range [][3]float32{{6, 1, 1.4}, {8, -5, .76}, {-5, -14, .89}, {-7, -18, 1.31}, {6, -20, .8}, {-7, 3, .78}, {-13, 4, 1.11}, {20, -17, 1.33}} {
 			put("snow_spruce", pt[0], pt[1], float32(i)*.79, pt[2])
 		}
@@ -106,7 +106,7 @@ func buildDistrictLayout(id string) []DistrictProp {
 		put("souk", -16, -13, 1.4, 1.17)
 		put("sun_pyramid", -13, -35, .07, 1.27)
 		put("sun_pyramid", 15, -31, -.27, .91)
-		walk("gold_walk", 0, -12.5, 4)
+		walk("gold_walk", 0, -2.5, 5)
 		for i := range 4 {
 			put("lotus_column", -5.7, -1-4*float32(i), 0, .92)
 			if i > 1 {
@@ -118,6 +118,7 @@ func buildDistrictLayout(id string) []DistrictProp {
 			put("date_palm", pt[0], pt[1], float32(i)*1.13, pt[2])
 		}
 	case "azure":
+		walk("tile_walk", -1.25, -2.5, 4)
 		put("sea_wall", 3.45, -3.4, 1.23, 1)
 		put("sea_wall", 2.19, -8.45, 1.42, 1.09)
 		put("azure_dome", -4.4, -28, .24, 1.21)

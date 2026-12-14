@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sfx"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -28,7 +29,7 @@ func loadOptionalAvatar(path string) (*toonchar.CustomAvatar, error) {
 	if path == "" {
 		return nil, nil
 	}
-	av, err := toonchar.LoadCustomAvatarGLB(path)
+	av, err := toonchar.LoadAnimatedAvatarGLB(path)
 	if err != nil {
 		return nil, err
 	}
@@ -36,6 +37,7 @@ func loadOptionalAvatar(path string) (*toonchar.CustomAvatar, error) {
 }
 
 const (
+	plazaRadius    = 14.8
 	cameraFOV      = 0.86
 	cameraNear     = 0.15
 	cameraFar      = 380.0
@@ -112,6 +114,7 @@ type staticProp struct {
 	x, y, z   float32
 	radius    float32
 	maxDistSq float32
+	motion    districtMotion
 	detail    *detailRange
 	draw      toonchar.EnvDraw
 }
@@ -149,6 +152,7 @@ type peerAnimState struct {
 	lodSeed        uint64
 	lastJoints     []math3d.Mat4
 	lodAccumDT     time.Duration
+	steps          stepClock
 	handClear      [2]bool
 	lastSplashTick uint64
 }
@@ -182,6 +186,7 @@ func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, 
 		a.lastSplashTick = 0
 	}
 	if reset {
+		a.steps = stepClock{last: -1}
 		a.hasPrev = true
 		a.lastZone = zone
 		a.prevX, a.prevY, a.prevZ = p.X, p.Y, p.Z
@@ -255,6 +260,8 @@ type toonRenderer struct {
 	localWeaponEnchant uint8
 	gatherMask         uint16
 	animeRampTex       *render3d.GPUTexture
+	avatarClips        *toonchar.AvatarClips
+	stepSound          sfx.EventSound
 	customAvatarMesh   *render3d.GPUSkinnedMesh
 	customAvatarMat    *render3d.GPUToonMaterial
 	peerAnims          map[netplay.PeerID]*peerAnimState
@@ -1107,6 +1114,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	r.camera = cam
 	r.defaults = defaults
 	r.rigBundle = customRig
+	if av != nil {
+		r.avatarClips = av.Clips
+	}
 	r.animeRampTex = animeRampTex
 	r.terrain = terrain
 	if err := r.setupAeloriaAssets(cx, dev, defaults, envPipe, envRampTex, animeRampTex, uploadSRGB, makeCharMat); err != nil {
@@ -1180,7 +1190,7 @@ func bakeStaticProps(cx *core.Scope, dev *gpu.Device, props []staticProp, cpuMes
 		if p.draw.Mesh == nil || p.draw.Material == nil {
 			continue
 		}
-		if _, ok := cpuMeshes[p.draw.Mesh]; !ok || p.detail != nil {
+		if _, ok := cpuMeshes[p.draw.Mesh]; !ok || p.detail != nil || p.motion != 0 {
 			unbatched = append(unbatched, p)
 			continue
 		}
@@ -1523,6 +1533,7 @@ func (r *toonRenderer) addSoftShadow(x, y, z, radius float32) {
 }
 
 func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, skyseedMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
+	r.stepSound = sfx.EventSound{}
 	if !r.ready() || r.skipDraw {
 		return nil
 	}
@@ -1717,9 +1728,13 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			}
 			dx := p.x - focus.X
 			dz := p.z - focus.Z
+			xf := p.draw.Transform
+			if p.motion != 0 {
+				xf = p.motion.pose(xf, elapsedSec)
+			}
 			shBox := shadowHalfBox + p.radius
 			if p.draw.CastsShadow && dx >= -shBox && dx <= shBox && dz >= -shBox && dz <= shBox && len(r.shadowCasters) < 64 {
-				r.shadowCasters = append(r.shadowCasters, shadowCaster{mesh: p.draw.Mesh, transform: p.draw.Transform})
+				r.shadowCasters = append(r.shadowCasters, shadowCaster{mesh: p.draw.Mesh, transform: xf})
 			}
 			if p.maxDistSq > 0 && dx*dx+dz*dz > p.maxDistSq {
 				continue
@@ -1728,6 +1743,10 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 				continue
 			}
 			d := p.draw
+			if p.motion != 0 {
+				d.Transform = xf
+				d.Normal = toonchar.NormalMatrixOf(xf)
+			}
 			if matOverride != nil {
 				d.Material = matOverride
 			}
@@ -1763,7 +1782,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 					Mesh:      r.discMesh,
 					Material:  plazaMat,
-					Transform: math3d.Translate(math3d.Vec3{Y: 0.022}).Mul(math3d.Scale(math3d.Vec3{X: 14.8, Y: 1, Z: 14.8})),
+					Transform: math3d.Translate(math3d.Vec3{Y: 0.022}).Mul(math3d.Scale(math3d.Vec3{X: plazaRadius, Y: 1, Z: plazaRadius})),
 					Normal:    math3d.Mat4Identity(),
 					HasNormal: true,
 					Blend:     toonchar.EnvAlpha,
@@ -2432,6 +2451,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		}
 		animInput := toonchar.AnimState{
 			Speed:     speed,
+			BodyScale: bodyScale,
 			YawVel:    yawVel,
 			Airborne:  airborne,
 			Swimming:  swimming,
@@ -2470,6 +2490,10 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 				r.particles.SpawnSwimSplash(p.X, p.Y, p.Z)
 			}
 			joints, _, _ := animState.animator.Evaluate(animInput, worldMat, dt)
+			joints = r.avatarClips.TerrainPalette(joints, animInput, dt, worldMat, r.supportHeight)
+			if offset, data := r.avatarClips.MorphUpdate(); len(data) > 0 {
+				dev.WriteBuffer(r.customAvatarMesh.VertexBuffer(), offset, data)
+			}
 			if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 				return sceneFrame{}, err
 			}
@@ -2524,6 +2548,9 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			}
 		}
 
+		if isLocal && !lobbyPreview {
+			r.localFootstep(animState, p, snap.Zone, airborne, elapsedSec)
+		}
 		if p.Flags&protocol.PlayerFlagGliding != 0 || p.MoveMode == protocol.MoveModeFly {
 			flap := float32(0)
 			if p.MoveMode == protocol.MoveModeFly {

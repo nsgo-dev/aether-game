@@ -20,6 +20,8 @@ type CustomAvatar struct {
 	Albedo *image.RGBA
 	// Mapping describes how the model's skeleton was bound to the 16-bone rig: "vrm-humanoid", "bone-names", or "rigid" (no skin, everything on the hips).
 	Mapping string
+	// Clips keeps the source palette when a playable animation was requested and found.
+	Clips *AvatarClips
 }
 
 // LoadCustomAvatarGLB reads a binary .glb file from disk via NSGo Game's pure-Go
@@ -27,15 +29,28 @@ type CustomAvatar struct {
 // maps its skin joints onto the 16-bone rig (or binds rigidly to JointHips when static),
 // and decodes the first embedded base-color image when present.
 func LoadCustomAvatarGLB(path string) (*CustomAvatar, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("toonchar: read avatar %s: %w", path, err)
-	}
-	return LoadCustomAvatarBytes(raw)
+	return loadAvatarFile(path, false)
 }
 
 // LoadCustomAvatarBytes decodes a .glb byte slice into a CustomAvatar.
 func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
+	return loadAvatarBytes(raw, false)
+}
+
+// LoadAnimatedAvatarGLB keeps the original palette for supported baked actions and falls back to the standard avatar binding otherwise.
+func LoadAnimatedAvatarGLB(path string) (*CustomAvatar, error) {
+	return loadAvatarFile(path, true)
+}
+
+func loadAvatarFile(path string, animated bool) (*CustomAvatar, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("toonchar: read avatar %s: %w", path, err)
+	}
+	return loadAvatarBytes(raw, animated)
+}
+
+func loadAvatarBytes(raw []byte, animated bool) (*CustomAvatar, error) {
 	doc, err := gltf.Load(raw, nil)
 	if err != nil {
 		return nil, fmt.Errorf("toonchar: parse avatar glb: %w", err)
@@ -45,6 +60,7 @@ func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
 	}
 
 	var out render3d.SkinnedMesh
+	var morphs avatarMorphs
 	out.JointCount = JointCount
 	// Skin influences as glTF node indices (-1 = unused) until the rig mapping is known.
 	var nodeInfl [][4]int
@@ -125,6 +141,9 @@ func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
 				out.Weights = append(out.Weights, w)
 				nodeInfl = append(nodeInfl, infl)
 			}
+			if animated && len(prim.Targets) > 0 {
+				morphs.bind(doc, ni, prim, int(base), bindMats, out.Weights[base:])
+			}
 			if len(prim.Indices) > 0 {
 				for _, idx := range prim.Indices {
 					out.Indices = append(out.Indices, base+idx)
@@ -163,10 +182,22 @@ func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
 			mapping = "vrm-humanoid"
 		}
 	}
+	var clips *AvatarClips
+	if animated && skinned {
+		normalize := math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc}).Mul(math3d.Translate(math3d.Vec3{X: -cx, Y: -lo.Y, Z: -cz}))
+		if player, indices := newAvatarClips(doc, nodeJoint, normalize); player != nil {
+			clips = player
+			nodeJoint = indices
+			out.JointCount = len(player.joints)
+		}
+	}
 	out.Joints = make([][4]uint16, len(out.Positions))
 	for i, infl := range nodeInfl {
 		if infl == [4]int{-1, -1, -1, -1} {
 			out.Joints[i] = [4]uint16{JointHips, 0, 0, 0}
+			if clips != nil {
+				out.Joints[i][0] = nodeJoint[clips.hips]
+			}
 			out.Weights[i] = math3d.Vec4{X: 1}
 			continue
 		}
@@ -177,6 +208,10 @@ func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
 		}
 	}
 
+	if clips != nil && len(morphs.nodes) > 0 {
+		morphs.init(out, sc)
+		clips.morphs = morphs
+	}
 	var albedo *image.RGBA
 	for idx := range doc.Images {
 		if decoded, err := doc.DecodeImage(idx); err == nil && decoded != nil {
@@ -184,7 +219,7 @@ func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
 			break
 		}
 	}
-	return &CustomAvatar{Mesh: out, Albedo: albedo, Mapping: mapping}, nil
+	return &CustomAvatar{Mesh: out, Albedo: albedo, Mapping: mapping, Clips: clips}, nil
 }
 
 // avatarBoneKind is the body region a source bone drives.
@@ -214,12 +249,19 @@ var vrmHumanBoneKinds = map[string]avatarBoneKind{
 	"rightUpperLeg": boneLeg, "rightLowerLeg": boneLeg, "rightFoot": boneLeg, "rightToes": boneLeg,
 }
 
-// vrmHumanoidNodes returns node index -> body region from the VRMC_vrm (1.0) or VRM (0.x) extension.
-func vrmHumanoidNodes(doc *gltf.Document) map[int]avatarBoneKind {
+// vrmHumanoidNodes returns body regions and left/right foot indices from the VRMC_vrm (1.0) or VRM (0.x) extension.
+func vrmHumanoidNodes(doc *gltf.Document) (map[int]avatarBoneKind, [2]int) {
+	feet := [2]int{-1, -1}
 	out := map[int]avatarBoneKind{}
 	add := func(name string, node int) {
 		if k, ok := vrmHumanBoneKinds[name]; ok && node >= 0 && node < len(doc.Nodes) {
 			out[node] = k
+			switch name {
+			case "leftFoot":
+				feet[0] = node
+			case "rightFoot":
+				feet[1] = node
+			}
 		}
 	}
 	if raw, ok := doc.Extensions["VRMC_vrm"]; ok {
@@ -251,7 +293,7 @@ func vrmHumanoidNodes(doc *gltf.Document) map[int]avatarBoneKind {
 			}
 		}
 	}
-	return out
+	return out, feet
 }
 
 // classifyBoneName infers the body region and the side the name claims (-1 left, +1 right, 0 none) for Mixamo ("mixamorig:LeftForeArm"), VRoid ("J_Bip_L_UpperArm"), 3ds Max Biped ("Bip01 L Thigh"), Rigify ("DEF-upper_arm.L") and generic names.
@@ -310,7 +352,7 @@ func classifyBoneName(name string) (avatarBoneKind, int) {
 //
 // Body regions come from VRM humanBones first, then bone-name heuristics. Paired limbs pick their side from the bone's world X relative to the model center: the rig's *L joints sit at -X, so binding by position keeps every vertex on a pivot on its own side whatever facing convention the model uses; the name's side is only a tiebreak for bones on the center line. Nodes with no region inherit their nearest mapped ancestor's joint, and roots fall back to the hips.
 func mapAvatarSkeleton(doc *gltf.Document, centerX, sideEps float32) ([]uint16, bool) {
-	human := vrmHumanoidNodes(doc)
+	human, _ := vrmHumanoidNodes(doc)
 	joint := make([]int, len(doc.Nodes))
 	for i := range joint {
 		joint[i] = -1

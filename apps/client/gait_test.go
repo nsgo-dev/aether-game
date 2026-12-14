@@ -3,9 +3,13 @@ package main
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sfx"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/math3d"
 )
 
 func TestMotionAcrossRenderRates(t *testing.T) {
@@ -82,6 +86,69 @@ func TestAnimationSupportOnBridge(t *testing.T) {
 		y, ok := world.DistrictRoof(r.terrain, x, 190)
 		if !ok || r.supportHeight(x, 190) != y {
 			t.Fatalf("lost deck at %.1f", x)
+		}
+	}
+}
+
+func TestFootstepSurfaces(t *testing.T) {
+	r := toonRenderer{terrain: world.OverworldTerrain()}
+	for _, tt := range []struct {
+		x, z float32
+		cue  sfx.CueKind
+	}{
+		{0, 0, sfx.CueStepStone}, {-65, 210, sfx.CueStepWood}, {-65, 190, sfx.CueStepStone}, {-65, 202, sfx.CueStepWater},
+		{-72, 207, sfx.CueStepStone}, {0, -220, sfx.CueStepStone}, {-235, -119, sfx.CueStepWood},
+		{220, -37, sfx.CueStepStone}, {-191, 228, sfx.CueStepStone},
+		{-145, -145, sfx.CueStepSnow}, {165, -45, sfx.CueStepSand}, {55, 30, sfx.CueStepGrass},
+	} {
+		if got := r.stepSurface(protocol.ZoneHub, tt.x, tt.z); got != tt.cue {
+			t.Errorf("at %g,%g got %d want %d", tt.x, tt.z, got, tt.cue)
+		}
+	}
+	if r.stepSurface(protocol.ZoneDungeon, -65, 202) != sfx.CueStepStone {
+		t.Fatal("dungeon inherited overworld water")
+	}
+}
+
+func TestFootstepClock(t *testing.T) {
+	raw, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fps := range []int{20, 60, 120} {
+		for _, speed := range []float32{1, 4, 7.5} {
+			a := peerAnimState{vrmAnim: toonchar.NewVRMAnimator(avatar.Rig), smoothSpeed: speed, sampleSpeed: speed}
+			r := toonRenderer{}
+			var count int
+			for i := 0; i < fps*6; i++ {
+				now := float32(i) / float32(fps)
+				a.vrmAnim.UpdateOnGround(time.Second/time.Duration(fps), math3d.Mat4Identity(), toonchar.AnimState{Speed: speed}, nil)
+				r.stepSound = sfx.EventSound{}
+				r.localFootstep(&a, protocol.PlayerSnapshot{}, protocol.ZoneDungeon, false, now)
+				if r.stepSound.Volume > 0 && i >= fps {
+					count++
+				}
+				r.stepSound = sfx.EventSound{}
+				r.localFootstep(&a, protocol.PlayerSnapshot{}, protocol.ZoneDungeon, false, now)
+				if r.stepSound.Volume > 0 {
+					t.Fatal("duplicate strike")
+				}
+			}
+			want := map[float32]int{1: 8, 4: 12, 7.5: 23}[speed]
+			if count < want-1 || count > want+1 {
+				t.Errorf("%d fps at %g m/s got %d steps, want %d ±1", fps, speed, count, want)
+			}
+			for _, p := range []protocol.PlayerSnapshot{{MoveMode: protocol.MoveModeJump}, {MoveMode: protocol.MoveModeSwim}, {MoveMode: protocol.MoveModeFly}, {MountID: 1}, {Flags: protocol.PlayerFlagDown}, {Flags: protocol.PlayerFlagDashing}} {
+				a.steps.tracking = true
+				r.localFootstep(&a, p, protocol.ZoneDungeon, false, 7)
+				if a.steps.tracking || r.stepSound.Volume > 0 {
+					t.Fatal("non-walking state kept footstep clock")
+				}
+			}
 		}
 	}
 }

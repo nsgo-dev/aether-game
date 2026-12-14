@@ -45,8 +45,28 @@ func TestAnimeRigAndSpringBonesRespondToMotion(t *testing.T) {
 }
 
 func TestVRMToonRenderOnSoftwareGPU(t *testing.T) {
+	front, side := renderToonLighting(t, gpu.FormatRGBA8Unorm)
+	srgb, _ := renderToonLighting(t, gpu.FormatRGBA8UnormSRGB)
+	if diffPixels(front, side) < 10 {
+		t.Fatalf("expected cel shading to change between front and side light (diff=%d)", diffPixels(front, side))
+	}
+	// Compare only light-responsive pixels, excluding the clear color and outline.
+	for i := 0; i < len(front); i += 4 {
+		if front[i] == side[i] && front[i+1] == side[i+1] && front[i+2] == side[i+2] {
+			continue
+		}
+		for c := i; c < i+4; c++ {
+			if delta := int(front[c]) - int(srgb[c]); delta < -1 || delta > 1 {
+				t.Fatalf("pixel %d differs between UNORM %v and sRGB %v", i/4, front[i:i+4], srgb[i:i+4])
+			}
+		}
+	}
+}
+
+func renderToonLighting(t *testing.T, format gpu.TextureFormat) ([]byte, []byte) {
+	t.Helper()
 	const w, h = 96, 96
-	sr := gpu.NewSoftwareRenderer(w, h, gpu.FormatDepth24Plus)
+	sr := gpu.NewSoftwareRendererWithConfig(w, h, format, gpu.FormatDepth24Plus, 1)
 	defer sr.Close()
 	dev := sr.Device()
 
@@ -152,9 +172,7 @@ func TestVRMToonRenderOnSoftwareGPU(t *testing.T) {
 
 	frontLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 0, Y: -0.2, Z: -1})
 	sideLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 1, Y: -0.2, Z: 0})
-	if diffPixels(frontLit, sideLit) < 10 {
-		t.Fatalf("expected cel shading to change between front and side light (diff=%d)", diffPixels(frontLit, sideLit))
-	}
+	return frontLit, sideLit
 }
 
 func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {
@@ -840,6 +858,33 @@ func TestVRMFeetOnTerrain(t *testing.T) {
 	for _, st := range []toonchar.AnimState{{Airborne: true}, {Swimming: true}, {Flying: true}, {Down: true}, {MountPose: toonchar.MountPoseStraddle}} {
 		a := makeAnimator()
 		a.UpdateOnGround(time.Second/60, root, st, func(float32, float32) float32 { t.Fatal("sampled terrain for excluded pose"); return 0 })
+	}
+	// A low step under the toe must support the sole even when both sides of the ankle are over the lower tread.
+	for _, fps := range []int{30, 60, 120} {
+		a := makeAnimator()
+		curb := func(x, z float32) float32 {
+			if z > -.13 {
+				return .09
+			}
+			return 0
+		}
+		for range fps {
+			a.UpdateOnGround(time.Second/time.Duration(fps), math3d.Mat4Identity(), toonchar.AnimState{}, curb)
+		}
+		for _, joint := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+			foot := a.JointWorld(joint)
+			toe := foot.TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[joint][13], Z: .155})
+			if joint == toonchar.VRMRightFoot {
+				ball := foot.TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[joint][13], Z: .065})
+				t.Logf("%d Hz step toe %.5f m ball %.5f m", fps, toe.Y, ball.Y)
+				if ball.Z <= -.13 || math.Abs(float64(ball.Y-.09)) > .003 {
+					t.Errorf("unsupported ball: %+v", ball)
+				}
+			}
+			if toe.Z <= -.13 || toe.Y < .087 {
+				t.Errorf("%d Hz foot %d misses step: toe=%+v ankle=%g,%g", fps, joint, toe, foot[13], foot[14])
+			}
+		}
 	}
 	// A discontinuity under one foot must not pull the character onto a neighbouring roof.
 	a, b := makeAnimator(), makeAnimator()

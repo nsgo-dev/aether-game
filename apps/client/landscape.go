@@ -184,9 +184,26 @@ func (r *toonRenderer) syncLandscape(dev *gpu.Device) {
 }
 
 func finish(name string, col uint32) (tile int, meters float32) {
+	// Match canal_masonry's deck slabs and coping to the slate approach. Leave the arch stones and recessed mortar distinct.
+	if name == "moon_bridge" || name == "embankment" {
+		switch col {
+		case 0xc9ceca, 0xbdc4c5, 0xc2c9ca, 0xb4bdc6, 0x99aabd:
+			return 9, 3.8
+		}
+	}
 	if strings.HasSuffix(name, "_walk") {
+		// Keep grout, border stones and inlay colours distinct from the painted walking surface.
+		switch col {
+		case 0x7889ad, 0xccd9eb, 0x99b7ca, 0xaa6241, 0xecc075:
+		case 0xdbf2ff:
+			return 13, 4
+		case 0x7487a6:
+			return 4, 3.6
+		default:
+			return -1, 1
+		}
 		switch name {
-		case "slate_walk":
+		case "slate_walk", "shrine_walk":
 			return 9, 3.8
 		case "tile_walk":
 			return 10, 3.5
