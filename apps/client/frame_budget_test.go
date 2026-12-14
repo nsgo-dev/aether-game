@@ -241,11 +241,26 @@ func runFrameBudget(t *testing.T, state *clientApp, preset string, drawFrames in
 		}
 		dev.EndFrame(f)
 		draws += r.stats.draws.total()
+		original, commands := 0, 0
+		for _, d := range r.charDraws {
+			if d.Mesh == nil || !d.Mesh.Valid() || d.Material == nil || d.SkinPalette == nil {
+				continue
+			}
+			passes := 1
+			if d.Material.HasOutline() {
+				passes++
+			}
+			commands += passes
+			original += passes * max(1, int(d.VRMInstances))
+		}
+		if commands != r.stats.draws.character || commands >= original {
+			t.Errorf("character commands = %d, expected %d from %d unbatched", r.stats.draws.character, commands, original)
+		}
 		objects := countEnvDraws(r.envDraws, toonchar.EnvAdditive)
 		if preset == "high" && (r.stats.draws.additive == 0 || r.stats.draws.additive >= objects) {
 			t.Errorf("expected additive batching, got %d commands for %d objects", r.stats.draws.additive, objects)
 		}
-		t.Logf("%s frame %d draw calls: %+v total=%d additive objects=%d", preset, i, r.stats.draws, r.stats.draws.total(), objects)
+		t.Logf("%s frame %d draw calls: %+v total=%d additive objects=%d unbatched character=%d", preset, i, r.stats.draws, r.stats.draws.total(), objects, original)
 	}
 
 	slices.Sort(builds)
@@ -387,5 +402,44 @@ func TestAdditiveInstances(t *testing.T) {
 	// The unlit discs can share a batch across rotations. The last lit disc needs a different normal matrix.
 	if got := pipe.AdditiveDrawCalls(); got != 3 {
 		t.Fatalf("submitted %d draws, want 3", got)
+	}
+}
+
+func TestVRMCharacterBatchBoundaries(t *testing.T) {
+	sr := gpu.NewSoftwareRendererWithConfig(32, 32, gpu.FormatRGBA8Unorm, gpu.FormatDepth24Plus, 1)
+	defer sr.Close()
+	dev := sr.Device()
+	var r toonRenderer
+	var palettes []*render3d.GPUSkinPalette
+	for i := range 8 {
+		pal, err := render3d.NewGPUSkinPalette(nil, dev, render3d.SkinPaletteOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		palettes = append(palettes, pal)
+		if i == 6 {
+			r.charDraws = append(r.charDraws, toonchar.Draw{FaceSDF: true})
+		}
+		start := len(r.charDraws)
+		r.charDraws = append(r.charDraws, toonchar.Draw{SkinPalette: pal, FlatFace: true}, toonchar.Draw{SkinPalette: pal, HairHalo: i == 2}, toonchar.Draw{SkinPalette: pal, FaceSoft: .04})
+		joints := make([]math3d.Mat4, toonchar.VRMJointCount)
+		for j := range joints {
+			joints[j] = math3d.Mat4Identity()
+		}
+		r.vrmRanges = append(r.vrmRanges, vrmDrawRange{start: start, end: len(r.charDraws), joints: joints})
+	}
+	if err := r.batchVRMCharacters(dev); err != nil {
+		t.Fatal(err)
+	}
+	// The third layer must batch again after the second layer diverges. Keep the singleton and the unrelated draw before the final pair.
+	want := []int{0, 0, 2, 3, 4, 0, 5, 5, 5, -1, 6, 6, 6}
+	counts := []uint32{5, 2, 0, 0, 0, 5, 0, 0, 0, 0, 2, 2, 2}
+	if len(r.charDraws) != len(want) {
+		t.Fatalf("draw count = %d, want %d", len(r.charDraws), len(want))
+	}
+	for i, d := range r.charDraws {
+		if d.VRMInstances != counts[i] || (want[i] < 0 && !d.FaceSDF) || (want[i] >= 0 && d.SkinPalette != palettes[want[i]]) || d.HairHalo != (i == 2) {
+			t.Fatalf("unexpected part %d: %+v", i, d)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package toonchar_test
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"math"
@@ -139,11 +140,7 @@ func renderToonLighting(t *testing.T, format gpu.TextureFormat) ([]byte, []byte)
 	camBuf.WriteCamera(cam)
 
 	anim := toonchar.NewVRMAnimator(vrm.Rig)
-	renderPose := func(st toonchar.AnimState, lightDir math3d.Vec3) []byte {
-		joints := anim.Update(time.Second/60, math3d.Mat4Identity(), st)
-		if err := palette.Update(dev, joints); err != nil {
-			t.Fatalf("palette.Update: %v", err)
-		}
+	renderList := func(draws []toonchar.Draw, lightDir math3d.Vec3) []byte {
 		enc := dev.BeginEncoder()
 		renderer.Begin()
 		pass := enc.BeginRenderPass(gpu.RenderPassDesc{
@@ -170,6 +167,50 @@ func renderToonLighting(t *testing.T, format gpu.TextureFormat) ([]byte, []byte)
 		return cp
 	}
 
+	renderPose := func(st toonchar.AnimState, lightDir math3d.Vec3) []byte {
+		joints := anim.Update(time.Second/60, math3d.Mat4Identity(), st)
+		if err := palette.Update(dev, joints); err != nil {
+			t.Fatalf("palette.Update: %v", err)
+		}
+		return renderList(draws, lightDir)
+	}
+	if format == gpu.FormatRGBA8Unorm {
+		crowd := toonchar.NewVRMAnimator(vrm.Rig)
+		var separate []toonchar.Draw
+		var packed []math3d.Mat4
+		const count = render3d.MaxSkinJoints / toonchar.VRMJointCount
+		for i := range count {
+			pal, err := render3d.NewGPUSkinPalette(nil, dev, render3d.SkinPaletteOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pose := crowd.Update(time.Second/30, math3d.Translate(math3d.Vec3{X: float32(i-count/2) * .44}), toonchar.AnimState{Time: float32(i) * .13})
+			if err := pal.Update(dev, pose); err != nil {
+				t.Fatal(err)
+			}
+			packed = append(packed, pose...)
+			for _, d := range draws {
+				d.SkinPalette = pal
+				separate = append(separate, d)
+			}
+		}
+		dir := math3d.Vec3{Y: -.2, Z: -1}
+		want := renderList(separate, dir)
+		if renderer.DrawCalls() != 2*len(separate) {
+			t.Fatalf("individual draws = %d", renderer.DrawCalls())
+		}
+		if err := palette.Update(dev, packed); err != nil {
+			t.Fatal(err)
+		}
+		batched := append([]toonchar.Draw(nil), draws...)
+		for i := range batched {
+			batched[i].VRMInstances = count
+		}
+		got := renderList(batched, dir)
+		if renderer.DrawCalls() != 2*len(draws) || !bytes.Equal(want, got) {
+			t.Fatalf("batched draws = %d, pixel differences = %d", renderer.DrawCalls(), diffPixels(want, got))
+		}
+	}
 	frontLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 0, Y: -0.2, Z: -1})
 	sideLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 1, Y: -0.2, Z: 0})
 	return frontLit, sideLit
