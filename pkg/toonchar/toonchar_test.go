@@ -1249,3 +1249,66 @@ func TestVRMLaunch(t *testing.T) {
 		}
 	}
 }
+
+// Measure the same forefoot marker while it stays near the floor, including turns that cross the yaw seam. Also check the toe through the release.
+func TestVRMWalkingTurn(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flat := func(x, z float32) float32 { return 0 }
+	const speed float32 = 1.65
+	for _, hz := range []int{20, 30, 60, 120} {
+		for _, rate := range []float32{-3, -1.57, 1.57, 3} {
+			a := toonchar.NewVRMAnimator(avatar.Rig)
+			a.SetMocap(lib)
+			var prev [2][2]math3d.Vec3
+			var slip, peak, low float32
+			var samples int
+			for i := 0; i <= 4*hz; i++ {
+				sec := float32(i) / float32(hz)
+				theta := float64(rate * sec)
+				pos := math3d.Vec3{X: speed / rate * float32(1-math.Cos(theta)), Z: speed / rate * float32(math.Sin(theta))}
+				root := math3d.Translate(pos).Mul(math3d.RotateY(float32(theta)))
+				a.UpdateOnGround(time.Second/time.Duration(hz), root, toonchar.AnimState{Speed: speed, YawVel: rate, Time: sec}, flat)
+				for k, j := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+					m := a.JointWorld(j)
+					for idx, z := range []float32{.065, .155} {
+						q := m.TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[j][13], Z: z})
+						last := prev[k][idx]
+						prev[k][idx] = q
+						if i <= hz {
+							continue
+						}
+						low = min(low, q.Y)
+						if max(q.Y, last.Y) > .006 {
+							continue
+						}
+						d := float32(math.Hypot(float64(q.X-last.X), float64(q.Z-last.Z)))
+						if idx == 0 {
+							slip += d
+							samples++
+						} else {
+							peak = max(peak, d)
+						}
+					}
+				}
+			}
+			if samples < hz/3 || slip > .14 || peak > .036 || low < -.001 {
+				t.Errorf("%d Hz turn %g: %d forefoot samples, drift %.4f m, toe peak %.4f m, floor %.4f m", hz, rate, samples, slip, peak, low)
+			}
+		}
+	}
+}
