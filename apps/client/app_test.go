@@ -2086,7 +2086,8 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 	vm.encounterState = protocol.EncounterVictory
 	vm.encounterSec = 38
 	state.hud.Set(&vm)
-	app.Advance(time.Second / 30)
+	// Commit the injected victory before another live dungeon tick can replace it.
+	app.Settle()
 
 	if app.Find("id:victory-overlay") == nil {
 		t.Fatal("expected Victory Settlement overlay (victory-overlay) to appear on EncounterVictory")
