@@ -134,6 +134,8 @@ def export(name, folder=None, *, vertex_ao=0, ao_distance=0, ao_triangles=0):
     if folder in ("pets", "mounts"):
         # Pets and mounts are not embedded: the client downloads them with the world zone after login (apps/client/scene_loader.go).
         destination = ROOT / "apps/client/resources/zones/world" / folder
+    if folder == "relief":
+        destination = ROOT / "apps/client/resources/zones/landscape" / folder
     destination.mkdir(exist_ok=True, parents=True)
     shading = ["-vertex-ao", str(vertex_ao)] if vertex_ao else []
     if ao_distance:

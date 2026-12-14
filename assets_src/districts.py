@@ -332,6 +332,103 @@ def fjord():
     export("snow_spruce")
 
 
+# Palette keys for landmarks.png, in sheet order. The client projects the
+# material in model space before placing any district instances.
+FALCON, SANDSTONE, VERDIGRIS = "987632", "ddaa71", "417c78"
+LIME, FIRED, CHESTNUT = "efe1cf", "b2593b", "794733"
+SAIL, INDIGO, MADDER = "f2e1bf", "456787", "a64735"
+GILT, OCHRE, UMBER = "d69a50", "b6783f", "674332"
+
+
+def course(x, y, z, w, h, d, color, bevel=0.035):
+    # Flat chamfers catch light across the top and bottom of each course.
+    b = min(bevel, h * 0.31, w * 0.19, d * 0.19)
+    tiers(x, z, [(y + dy, w / 2 - e, d / 2 - e) for dy, e in (
+        (-h / 2, b), (b - h / 2, 0), (h / 2 - b, 0), (h / 2, b))], color)
+
+
+def cornice(x):
+    # A flared cavetto, with the ends lifting above the centre.
+    for rows, color in [
+        ([(7.76, 2.82, 1.73), (8.1, 2.91, 1.83), (8.38, 3.12, 1.99), (8.57, 3.4, 2.17)], VERDIGRIS),
+        ([(8.55, 3.4, 2.18), (8.61, 3.5, 2.23), (8.8, 3.5, 2.23), (8.84, 3.44, 2.17)], SANDSTONE),
+    ]:
+        rings = []
+        for i in range(-5, 6):
+            u = i / 5
+            rings.append([(x + w * u, y + 0.32 * u**4, sign * d)
+                          for sign, profile_rows in [(1, rows), (-1, reversed(rows))]
+                          for y, w, d in profile_rows])
+        loft(rings, color)
+
+
+def standard(sign):
+    # A side-mounted hanging pennant, bowed in the wind and split at the hem.
+    x = sign * 8.48
+    shaft((sign * 7.8, 6.78, 1.17), (sign * 9.16, 6.78, 1.17), 0.083, 0.078, CHESTNUT, 8)
+    for k in SIDES:
+        oval((x + k * 0.68, 6.78, 1.17), (0.11, 0.13, 0.13), GILT, 6)
+    for start, end, color in [(0, .884, MADDER), (.884, .914, GILT), (.914, 1, MADDER)]:
+        rings = []
+        for i in range(-4, 5):
+            u = i / 4
+            height = 2.78 + 0.64 * abs(u)
+            rings.append([(x + 0.55 * u + sign * 0.14 * height * t, 6.8 - height * t,
+                           1.18 + 0.18 * height * t + 0.058 * sin(7 * u) + dz)
+                          for t, dz in [(start, 0), (end, 0), (end, -0.05), (start, -0.05)]])
+        loft(rings, color)
+
+
+def sun_gate():
+    for s in SIDES:
+        x = s * 5.29
+        course(x, -0.04, 0, 7.12, 0.84, 4.36, SANDSTONE, 0.08)
+        course(x, 0.68, 0, 6.78, 0.63, 4.18, SANDSTONE, 0.07)
+        course(x, 1.08, 0, 6.59, 0.19, 4.13, GILT)
+        course(x, 1.32, 0, 6.44, 0.32, 4.04, VERDIGRIS)
+        course(x, 1.59, 0, 6.58, 0.24, 4.15, SANDSTONE)
+        for i in range(7):
+            y = 1.69 + i * 0.8
+            tiers(x, 0, [(y + t, 3.18 - 0.058 * (y + t) - e, 2.04 - 0.05 * (y + t) - e)
+                         for t, e in [(0, 0.03), (0.034, 0), (0.772, 0), (0.804, 0.03)]], SANDSTONE)
+        # Follow the battered wall face, leaving a reveal for the jambs.
+        tiers(x, 1.78, [(1.75, 1.72, 0.195), (6.55, 1.72, 0.052)], FALCON)
+        course(x, 7.28, 0, 5.66, 0.18, 3.57, GILT)
+        course(x, 7.52, 0, 5.52, 0.34, 3.44, VERDIGRIS)
+        course(x, 7.76, 0, 5.79, 0.19, 3.63, GILT)
+        cornice(x)
+        standard(s)
+        # Stepped bearing under each end of the lintel.
+        tiers(s * 2.64, 0, [(4.66, 0.29, 1.31), (5.17, 0.62, 1.64)], SANDSTONE)
+        course(s * 2.64, 5.12, 0, 1.31, 0.17, 3.42, OCHRE)
+
+    course(0, 5.31, 0, 5.58, 0.3, 3.43, SANDSTONE)
+    course(0, 6.14, 0, 5.63, 1.41, 3.14, SANDSTONE)
+    course(0, 6.92, 0, 5.62, 0.23, 3.45, GILT)
+    for i in range(-2, 3):
+        course(i * 1.08, 7.14, 0, 1.076, 0.315, 3.52, SANDSTONE)
+    # Nested, swept feathers fan from the centre, with a thin gold rim.
+    for s in SIDES:
+        for i in range(8):
+            t = i / 7
+            tip = (s * (2.52 - 1.53 * t), 6.72 - 1.18 * sin(t * tau / 4), 1.81)
+            root = (s * 0.41, 6.56 - 0.33 * t, 1.75)
+            for radius, dz, color in [(0.204, 0, GILT), (0.161, 0.042, VERDIGRIS)]:
+                blade((root[0], root[1], root[2] + dz), (tip[0], tip[1], tip[2] + dz), radius, color,
+                      curve=-s * 0.12, thick=0.35)
+        shaft((s * 0.34, 6.71, 1.83), (s * 2.49, 6.79, 1.83), 0.076, 0.037, GILT, 8)
+    profile((0, 6.16, 1.51), (0, 6.16, 2.08), [(0, 0.67), (0.56, 0.78), (0.88, 0.78), (1, 0.69)], OCHRE, 28)
+    hoop((0, 6.16, 2.075), (0, 0, 1), 0.676, 0.073, GILT, 32, 6)
+    profile((0, 6.16, 2.05), (0, 6.16, 2.29), [(0, 0.622), (0.65, 0.53), (1, 0.28)], "e5842e", 28)
+    for i in range(12):
+        a = i * tau / 12
+        span = 0.48 if i % 3 == 0 else 0.36
+        blade((0.075 * cos(a), 6.16 + 0.075 * sin(a), 2.307),
+              (span * cos(a), 6.16 + span * sin(a), 2.281), 0.052, "ffd176", thick=0.51)
+    shaft((0, 6.16, 2.283), (0, 6.16, 2.34), 0.135, 0.11, "fff1bc", 16)
+    export("sun_gate", vertex_ao=0.92, ao_distance=0.85)
+
+
 def desert():
     for i in range(14):
         y = i * 1.17
@@ -342,46 +439,7 @@ def desert():
     box(0, 1, 10.69, 2.31, 2.15, 0.13, BARK)
     export("sun_pyramid")
 
-    for s in SIDES:
-        x = s * 5.29
-        tiers(x, 0, [(-0.46, 3.56, 2.18), (8.33, 2.89, 1.56)], HONEY)
-        box(x, 8.34, 0, 6.17, 0.24, 3.44, LAPIS)
-        tiers(x, 0, [(8.41, 3.11, 1.76), (9, 3.54, 2.17)], GOLD)
-        box(x, 9.03, 0, 7.04, 0.26, 4.3, CLAY)
-        for j in SIDES:
-            shaft((x + j * 2.44, 0.24, 2.2), (x + j * 2.23, 8.34, 1.61), 0.183, 0.134, SEA, 8)
-        for j in SIDES:
-            post(x + j * 2, 2.34, -0.3, 8.17, 0.083, GOLD)
-            for k in range(9):
-                box(x + j * 1.76, 7.47 - k * 0.38, 2.36, 0.43, 0.38, 0.088, LAPIS if k % 3 else CLAY)
-            for k in range(6):
-                box(x + j * 1.48, 1.14 + k * 0.32, 2.2, 0.57, 0.13, 0.11, LAPIS)
-        box(x, 4.8, 2.16, 4.28, 4.33, 0.23, "987632")
-        for y in (2.66, 6.99):
-            box(x, y, 2.28, 4.48, 0.156, 0.16, GOLD)
-        for j in range(13):
-            box(x - 2.79 + 0.46 * j, 8.72, 1.99, 0.24, 0.47, 0.18, SEA if j % 2 else LAPIS)
-    box(0, 5.76, 0, 5.67, 1.28, 3.18, SHADE)
-    box(0, 6.4, 0, 6, 0.25, 3.51, LAPIS)
-    # A stepped sun disk with two fans of chased feathers above the opening.
-    profile((0, 6.06, 1.54), (0, 6.06, 2.01), [(0, 0.82), (0.53, 0.94), (0.9, 0.91), (1, 0.86)], GOLD, 24)
-    shaft((0, 6.06, 1.98), (0, 6.06, 2.05), 0.73, 0.69, LAPIS, 24)
-    profile((0, 6.06, 2.03), (0, 6.06, 2.28), [(0, 0.55), (0.64, 0.48), (1, 0.23)], "ff7a29", 20)
-    for i in range(12):
-        a = i * tau / 12
-        shaft((0.53 * cos(a), 6.06 + 0.53 * sin(a), 2.066), (0.83 * cos(a), 6.06 + 0.83 * sin(a), 2.055), 0.065, 0.018, GOLD, 5)
-    for s in SIDES:
-        for i in range(5):
-            box(s * (1.04 + 0.36 * i), 5.98, 1.7, 0.3, 1.06 - 0.14 * i, 0.16, SEA if i % 2 else LAPIS)
-            blade(
-                (s * (0.73 + 0.29 * i), 6.29, 1.83),
-                (s * (1.38 + 0.37 * i), 5.37 + 0.127 * i, 1.88),
-                0.165,
-                JADE if i % 2 else GOLD,
-                curve=s * 0.079,
-            )
-        sweep(GOLD, [(s * 0.72, 6.36, 1.85), (s * 1.51, 6.35, 1.86), (s * 2.88, 6.46, 1.84)], radius=0.08, segments=6)
-    export("sun_gate", vertex_ao=0.78, ao_distance=0.64, ao_triangles=3480)
+    sun_gate()
 
     profile((0, -0.27, 0), (0, 6.22, 0), [(0, 0.89), (0.09, 0.89), (0.12, 0.59), (0.76, 0.51), (0.91, 1), (1, 1.04)], HONEY, 12)
     for y, r, c in [(0.31, 0.9, SHADE), (1, 0.62, LAPIS), (1.26, 0.61, JADE), (4.38, 0.56, CLAY), (5.54, 1, LAPIS), (5.88, 1.05, GOLD)]:
@@ -477,49 +535,109 @@ def coast():
     export("cypress")
 
 
-def windmill():
-    band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
-    band(5.8, 2.57, 2.16, 0.1, CLAY, 16)
-    box(0, 1, 2.19, 1.24, 2.11, 0.25, COBALT)
-    # Stone courses, roof flashing, door straps and an iron-banded bearing.
-    for y in (0.1, 0.39, 5.58):
-        r = 2.33 - (y + 0.82) * 0.55 / 6.78
-        band(y, 0.115, r + 0.069, r + 0.055, MARBLE, 16)
-    for i in range(6):
-        y = 5.78 + i * 0.41
-        r = 2.16 - (y - 5.8) * 2.06 / 2.57
-        band(y, 0.13, r + 0.081, r - 0.008, "90382a", 16)
-    for x in SIDES:
-        post(x * 0.696, 2.18, 0, 2.14, 0.099, MARBLE)
-        for y in (0.48, 1.61):
-            box(x * 0.43, y, 2.32, 0.38, 0.078, 0.038, INK)
-    box(0, 2.12, 2.18, 1.76, 0.16, 0.42, MARBLE)
-    shaft((0, 6.95, 0.8), (0, 6.95, 2.56), 0.39, 0.25, OAK, 12)
-    for z in (1.97, 2.35):
-        shaft((0, 6.95, z), (0, 6.95, z + 0.083), 0.354, 0.354, INK, 12)
-    export("sail_mill", vertex_ao=0.78, ao_distance=0.62, ao_triangles=1800)
+def arch_stones(y, z, r, thickness, count, color):
+    # Individual voussoirs with a projecting keystone.
+    for i in range(count):
+        a, b = (i + 0.02) * tau / (2 * count), (i + 0.98) * tau / (2 * count)
+        key = i == count // 2
+        outer = r + thickness * (1.23 if key else 1)
+        outline = [(a, r), (a, outer), (b, outer), (b, r)]
+        loft([[(cos(t) * radius, y + sin(t) * radius, depth) for t, radius in outline]
+              for depth in (z - 0.29, z + (0.042 if key else 0))], color)
 
-    # Model the moving assembly around its local axle. Each panel bows out of the rotor plane.
-    shaft((0, 0, -0.15), (0, 0, 0.18), 0.34, 0.3, BRONZE, 16)
-    shaft((0, 0, 0.18), (0, 0, 0.24), 0.24, 0.21, GOLD, 12)
+
+def windmill():
+    band(-0.82, 6.78, 2.33, 1.78, LIME, 28)
+    # Partially exposed fieldstones, laid in staggered courses around the base.
+    for j in range(4):
+        for i in range(20):
+            a = (i + 0.5 * (j % 2)) * tau / 20
+            if cos(a) > 0.91 or (j >= 2 and sin(i * 9 + j) < 0.46 * (j - 1)):
+                continue
+            h = 0.343 + 0.038 * sin(i * 1.7)
+            y = -0.01 + 0.354 * j + 0.03 * cos(5 * i)
+            radius = 2.33 - (y + 0.82) * 0.55 / 6.78
+            rings = []
+            for dy, inset in [(-0.5, 0.041), (-0.34, 0), (0.34, 0), (0.5, 0.037)]:
+                rings.append([(sin(a + t) * r, y + dy * h, cos(a + t) * r)
+                              for t, r in [(-0.146 + inset, radius - 0.11), (-0.154 + inset, radius + 0.076 - inset),
+                                           (0.154 - inset, radius + 0.076 - inset), (0.146 - inset, radius - 0.11)]])
+            loft(rings, ["b79a80", "d6b999", "b9a18b", "c7ab8c", "aa9381"][(i * 3 + j) % 5])
+
+    # Recessed timber door and the stone arch around it.
+    box(0, 0.66, 2.18, 1.34, 1.72, 0.211, UMBER)
+    shaft((0, 1.51, 2.02), (0, 1.51, 2.285), 0.675, 0.675, UMBER, 20)
+    for i in range(-3, 4):
+        x = i * 0.18
+        top = 1.51 + (0.63**2 - x * x)**0.5
+        course(x, top / 2, 2.282, 0.176, top, 0.081, INDIGO, 0.012)
+    arch_stones(1.51, 2.405, 0.646, 0.238, 11, "d9b88e")
+    for sign in SIDES:
+        for j in range(4):
+            course(sign * 0.762, 0.199 + 0.378 * j, 2.213, 0.243, 0.376, 0.38, "cfaf8b")
+        course(sign * 0.766, 1.477, 2.214, 0.338, 0.135, 0.44, "e1c699")
+    course(0, 0.042, 2.325, 1.86, 0.196, 0.68, "dcbf9e")
+    shaft((0.36, 1, 2.301), (0.36, 1, 2.37), 0.087, 0.062, GILT, 10)
+    hoop((0.36, 0.924, 2.373), (0, 0, 1), 0.101, 0.022, OCHRE, 16, 5)
+
+    # Deep timber soffit and overlapping terracotta courses.
+    band(5.57, 0.24, 1.94, 2.12, CHESTNUT, 24)
+    for i in range(16):
+        a = tau * i / 16
+        shaft(radial(a, 1.74, 5.18), radial(a, 2.064, 5.74), 0.113, 0.14, CHESTNUT, 5)
+    for i in range(6):
+        r = 2.2 - 0.346 * i
+        band(5.78 + i * 0.42, 0.497, r, r - 0.405, FIRED, 28)
+    for i in range(14):
+        a = tau * i / 14
+        shaft(radial(a, 2.194, 5.78), radial(a, 0.129, 8.331), 0.073, 0.038, "ac5434", 6)
+    oval((0, 8.32, 0), (0.18, 0.177, 0.18), OCHRE, 8)
+    post(0, 0, 8.31, 0.75, 0.036, UMBER)
+    shaft((-0.64, 8.81, 0), (0.61, 8.81, 0), 0.023, 0.024, GILT, 6)
+    shaft((-0.46, 8.81, 0), (-0.76, 8.81, 0), 0.111, 0.01, GILT, 4)
+    for sign in SIDES:
+        for j in range(3):
+            x = 0.29 + j * 0.111
+            shaft((x, 8.81, 0), (x + 0.128, 8.81 + sign * 0.131, 0), 0.027, 0.024, GILT, 4)
+    shaft((0, 6.95, 0.8), (0, 6.95, 2.56), 0.39, 0.25, CHESTNUT, 12)
+    export("sail_mill", vertex_ao=0.94, ao_distance=0.62)
+    sail_rotor()
+
+
+def sail_rotor():
+    # Keep all sail curves in the rotating local frame. The outer rope is
+    # taut while the fabric bows forward between the two attachment points.
+    shaft((0, 0, -0.15), (0, 0, 0.153), 0.52, 0.48, CHESTNUT, 24)
+    shaft((0, 0, 0.15), (0, 0, 0.194), 0.411, 0.401, UMBER, 24)
+    hoop((0, 0, 0.19), (0, 0, 1), 0.415, 0.032, OCHRE, 24, 6)
+    shaft((0, 0, 0.17), (0, 0, 0.272), 0.166, 0.129, GILT, 16)
     for i in range(10):
         a = i * tau / 10 + 0.15
-        def point(r, side, z):
-            return (r * cos(a) - side * sin(a), r * sin(a) + side * cos(a), z)
 
-        shaft(point(0.19, 0, 0), point(4.53, 0, 0), 0.084, 0.043, BRONZE, 6)
-        for radius in (0.55, 3.94):
-            shaft(point(radius, 0, 0), point(radius + 0.09, 0, 0), 0.095, 0.095, HONEY, 6)
-        for start, end, fabric in [(0.02, 0.84, SNOW), (0.84, 0.91, COBALT), (0.91, 1, WHITE)]:
+        def point(radius, t, z):
+            angle = a + t * tau / 10
+            return radius * cos(angle), radius * sin(angle), z
+
+        shaft(point(0.38, 0, 0), point(4.53, 0, 0), 0.099, 0.05, CHESTNUT, 8)
+        shaft(point(4.432, 0, 0), point(4.432, 1, 0), 0.018, 0.018, OCHRE, 5)
+        for radius in (0.58, 4.33):
+            shaft(point(radius, 0, 0), point(radius + 0.09, 0, 0), 0.102, 0.102, GILT, 7)
+        blade(point(0.14, 0, 0.208), point(0.38, 0, 0.208), 0.063, GILT, thick=0.43)
+        for lo, hi, fabric in [(0, 0.48, SAIL), (0.48, 0.7, SAIL), (0.7, 0.895, SAIL), (0.895, 0.944, INDIGO), (0.944, 1, SAIL)]:
             rings = []
-            for r, chord in [(0.91, 0.08), (2.46, 0.72), (3.92, 1.37)]:
-                def cloth(t, dz):
-                    return point(r, t * chord, -0.06 + chord * (0.17 * t + 0.13 * sin(t * tau / 2)) + dz)
-                mid = (start + end) / 2
-                rings.append([cloth(t, dz) for t, dz in [(start, 0), (mid, 0), (end, 0), (end, 0.024), (mid, 0.024), (start, 0.024)]])
+            for j in range(7):
+                u = j / 6
+                belly = sin(u * tau / 2)
+
+                def cloth(v, dz):
+                    t = 0.012 + u * (0.096 + 0.868 * v)
+                    r = 0.77 + 3.62 * v - 0.51 * belly * v
+                    z = 0.022 + 0.185 * belly * sin(v * 2.64) + dz
+                    return point(r, t, z)
+
+                rings.append([cloth(lo, 0), cloth(hi, 0), cloth(hi, 0.056), cloth(lo, 0.056)])
             loft(rings, fabric)
-        shaft(point(3.92, 1.37, 0.18), point(3.66, 2.66, 0), 0.019, 0.019, OAK, 5)
-    export("sail_rotor", vertex_ao=0.74, ao_distance=0.32, ao_triangles=2400)
+    export("sail_rotor", vertex_ao=0.74, ao_distance=0.32)
 
 
 def quayside():

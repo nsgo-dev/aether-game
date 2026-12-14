@@ -323,9 +323,6 @@ func addStaticWorldProp(addFn func(staticProp), prop *worldPropGPU, x, y, z, rad
 	if prop == nil {
 		return
 	}
-	for _, layer := range prop.relief {
-		addRelief(addFn, layer, xf)
-	}
 	for _, p := range prop.parts {
 		addFn(makeStaticProp(x, y, z, radius, maxDist, p.mesh, p.mat, xf, toonchar.EnvOpaque, castsShadow && !p.isFoliage))
 	}

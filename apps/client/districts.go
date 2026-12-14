@@ -55,6 +55,8 @@ func millHub(tower math3d.Mat4) math3d.Mat4 {
 
 func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 	add := func(p staticProp) { *dst = append(*dst, p) }
+	pending := make(map[string][]math3d.Mat4)
+	r.landscape.pendingRelief = pending
 	for _, s := range world.FastTravelSpots[world.FirstDistrict:] {
 		for _, obj := range world.StreetDetails[s.ID] {
 			x, z := s.X+obj.X, s.Z+obj.Z
@@ -93,6 +95,9 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 				emit = func(p staticProp) { p.motion = mooredPunt; add(p) }
 			}
 			addStaticWorldProp(emit, r.field[obj.Model], x, y, z, radius, reach, xf, true)
+			if buildingRelief(obj.Model).kit != "" {
+				pending[obj.Model] = append(pending[obj.Model], xf)
+			}
 			r.groundContact(add, obj.Model, x, y, z, obj.Yaw, size)
 			if obj.Model == "flower_cherry" {
 				r.hubSakuraAnchors = append(r.hubSakuraAnchors, math3d.Vec3{X: x, Y: y + 5*size, Z: z})

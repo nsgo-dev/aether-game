@@ -3,7 +3,8 @@
 from math import cos, sin, tau
 
 from districts import BARK, BRONZE, CLAY, COBALT, FIR, FROST, GOLD, JADE, LAPIS, MARBLE, OAK, SEA, SIDES, TILE, WHITE, box, post
-from field import blade, block, export, hoop, jewel, oval, profile, shaft, sweep
+from districts import CHESTNUT, GILT, INDIGO, OCHRE, SANDSTONE, UMBER, arch_stones, course, tiers
+from field import blade, block, export, hoop, jewel, loft, oval, profile, shaft, sweep
 
 BRASS, PATINA, LACQUER, IVORY = "d69743", "328277", "9e2821", "ffebba"
 
@@ -189,6 +190,61 @@ def casement():
     relief("casement_fine")
 
 
+def pylon():
+    # Recess the mural between fluted sandstone jambs that follow the wall taper.
+    for sign in SIDES:
+        for i in range(3):
+            x = sign * (1.825 + i * 0.246)
+            tiers(x, 1.8, [(1.71, 0.113, 0.248), (6.57, 0.096, 0.089)], SANDSTONE)
+        course(sign * 2.06, 6.59, 1.785, 0.82, 0.15, 0.296, SANDSTONE)
+        course(sign * 2.06, 1.775, 1.945, 0.88, 0.155, 0.309, SANDSTONE)
+    relief("pylon")
+
+    # The small roll binds the lower ends of the ribs into the cornice.
+    shaft((-2.827, 7.845, 1.798), (2.827, 7.845, 1.798), 0.054, 0.054, OCHRE, 8)
+    for i in range(-7, 8):
+        u = i / 8
+        lift = 0.32 * u**4
+        sweep(GILT, [(w * u, y + lift, z) for y, w, z in (
+            (7.81, 2.82, 1.756), (8.1, 2.91, 1.844), (8.38, 3.12, 2.002), (8.55, 3.39, 2.176))],
+            radius=0.031, segments=6)
+    for sign in SIDES:
+        for i in range(2):
+            x = sign * (1.948 + i * 0.246)
+            shaft((x, 1.78, 1.99), (x, 6.56, 1.843), 0.04, 0.045, OCHRE, 6)
+        for i in range(6):
+            x = (i - 2.5) * 0.97
+            course(x, 0.68 + sign * 0.012, sign * 2.08, 0.966, 0.57, 0.113, SANDSTONE)
+    relief("pylon_fine")
+
+
+def mill_window():
+    # The back of each splayed shutter beds into the tapered drum.
+    glass = "273d52"
+    box(0, 3.938, 1.928, 0.916, 1.09, 0.183, glass)
+    shaft((0, 4.45, 1.82), (0, 4.45, 2.021), 0.451, 0.451, glass, 24)
+    arch_stones(4.45, 2.047, 0.459, 0.15, 9, "debc95")
+    for s in SIDES:
+        course(s * 0.527, 3.909, 1.93, 0.147, 1.093, 0.255, "d7b890")
+        loft([[(s*x, y, z+dz) for y, dz in [(3.378, -0.14), (top, -0.14), (top, 0), (3.378, 0)]]
+              for x, z, top in [(0.596, 2.115, 4.844), (0.941, 1.861, 4.623), (1.061, 1.78, 4.464)]], INDIGO)
+    course(0, 3.359, 1.934, 1.47, 0.16, 0.562, "e3c49a")
+    box(0, 4.14, 2.039, 0.051, 1.506, 0.072, CHESTNUT)
+    for y in (3.734, 4.093, 4.45):
+        box(0, y, 2.043, 0.91, 0.05, 0.064, CHESTNUT)
+    relief("mill_window")
+
+    for s in SIDES:
+        for i in range(9):
+            y = 3.506 + i * 0.124
+            shaft((s * 0.644, y, 2.096), (s * 1.009, y, 1.83), 0.045, 0.045, "547396", 5)
+        for y in (3.558, 4.354):
+            shaft((s * 0.534, y, 2.125), (s * 0.735, y, 2.056), 0.028, 0.025, UMBER, 6)
+        shaft((0, 4.45, 2.045), (s * 0.326, 4.764, 2.045), 0.022, 0.017, CHESTNUT, 6)
+        course(s * 0.436, 3.209, 2.002, 0.172, 0.228, 0.281, "bf9e7c")
+    relief("mill_window_fine")
+
+
 def lotus():
     # A single radial sector follows the taper of the column drum.
     for sign in SIDES:
@@ -276,5 +332,7 @@ if __name__ == "__main__":
     pagoda()
     crest()
     casement()
+    pylon()
+    mill_window()
     lotus()
     balcony()

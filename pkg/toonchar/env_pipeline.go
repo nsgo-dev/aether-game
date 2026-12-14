@@ -191,11 +191,17 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	if (mat.uv_scroll.z == 2.0 && in.uv.x > 1.0) {
 		let tile = floor(in.uv.x / 64.0);
 		let coord = vec2<f32>(in.uv.x - (tile + 0.5)*64.0, in.uv.y);
-		let cell = vec2<f32>(tile % 4.0, floor(tile / 4.0));
-		var painted = surface(coord, cell, 4.0, du, dv);
+		let cell = vec2<f32>(tile % 5.0, floor(tile / 5.0));
+		var painted: vec3<f32>;
 		let detail = 1.0 - smoothstep(0.004, 0.021, max(length(du),length(dv)));
-		if (detail > 0.0 && tile!=8.0) {
-			let relief = surface(coord + vec2<f32>(0.002,0.004),cell,4.0,du,dv);
+		if (tile == 15.0) {
+			// Preserve the whole painted falcon, including the tips of its tail.
+			painted = textureSampleGrad(base_tex, base_samp, (cell + 0.003 + clamp(coord, vec2<f32>(0.0), vec2<f32>(1.0))*0.994) / 5.0, du/5.0, dv/5.0).rgb;
+		} else {
+			painted = surface(coord, cell, 5.0, du, dv);
+		}
+		if (detail > 0.0 && tile != 15.0 && tile != 21.0) {
+			let relief = surface(coord + vec2<f32>(0.002,0.004),cell,5.0,du,dv);
 			let bevel = clamp(dot(painted-relief,vec3<f32>(0.27,0.56,0.17)),-0.24,0.24);
 			painted *= 1.0 + detail*bevel*1.21;
 		}
@@ -203,6 +209,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		if (tile==1.0) {finish=painted*0.85+vec3<f32>(0.092,0.041,0.028);}
 		if (tile==2.0) {finish=mix(painted,vec3<f32>(0.97,0.92,0.84),0.64);}
 		if (tile==3.0) {finish=painted*0.79+vec3<f32>(0.27,0.027,0.019);}
+		if (tile == 21.0) {finish = mix(painted, vec3<f32>(0.94, 0.822, 0.638), 0.54);}
 		if (tile==14.0) {
 			let grain = dot(painted, vec3<f32>(.5,.36,.14));
 			finish = vec3<f32>(.024,.115,.52) + grain*vec3<f32>(.17,.64,1.36);

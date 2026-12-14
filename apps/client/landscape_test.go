@@ -9,13 +9,14 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/nsgo/gpu"
 )
 
 // shippedLandscapeSheets decodes the landscape zone's sheets from resources/zones/landscape/.
 func shippedLandscapeSheets(t *testing.T) landscapeImages {
 	t.Helper()
 	var out landscapeImages
-	for file, dst := range map[string]**image.RGBA{"ground.jpg": &out.ground, "craft.jpg": &out.craft, "leaf.png": &out.leaf} {
+	for file, dst := range map[string]**image.RGBA{"ground.jpg": &out.ground, "craft.jpg": &out.craft, "leaf.png": &out.leaf, "landmarks.png": &out.landmarks} {
 		raw, err := os.ReadFile(filepath.Join("resources", "zones", zoneLandscape, file))
 		if err != nil {
 			t.Fatal(err)
@@ -45,7 +46,7 @@ func TestLandscapeSheetsComeFromTheLandscapeZone(t *testing.T) {
 	if lt.painted {
 		t.Fatal("placeholders reported as painted")
 	}
-	for name, img := range map[string]*image.RGBA{"ground": lt.sheets.ground, "craft": lt.sheets.craft, "leaf": lt.sheets.leaf} {
+	for name, img := range map[string]*image.RGBA{"ground": lt.sheets.ground, "craft": lt.sheets.craft, "leaf": lt.sheets.leaf, "landmarks": lt.sheets.landmarks} {
 		if b := img.Bounds(); b.Dx() != landscapeSheetSize || b.Dy() != landscapeSheetSize {
 			t.Errorf("%s placeholder is %v; UpdateImage needs the sheet size", name, b)
 		}
@@ -69,13 +70,52 @@ func TestLandscapeSheetsComeFromTheLandscapeZone(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := shippedLandscapeSheets(t)
-	for name, pair := range map[string][2]*image.RGBA{"ground": {got.ground, want.ground}, "craft": {got.craft, want.craft}, "leaf": {got.leaf, want.leaf}} {
+	for name, pair := range map[string][2]*image.RGBA{"ground": {got.ground, want.ground}, "craft": {got.craft, want.craft}, "leaf": {got.leaf, want.leaf}, "landmarks": {got.landmarks, want.landmarks}} {
 		if !bytes.Equal(pair[0].Pix, pair[1].Pix) {
 			t.Errorf("downloaded %s sheet differs from the shipped file", name)
 		}
 	}
 	if !newLandscapeTextures().painted {
 		t.Error("a renderer set up after the download should paint the real sheets at once")
+	}
+}
+
+func TestLandscapeReliefRetry(t *testing.T) {
+	savedLoader, savedStore := zoneLoader, zoneAssets
+	t.Cleanup(func() { zoneLoader, zoneAssets = savedLoader, savedStore })
+	zoneAssets = newZoneAssetStore()
+	zoneLoader = newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	missing := "zones/landscape/relief/pylon_fine.glb"
+	reader := &diskZoneReader{missing: map[string]bool{missing: true}}
+	zoneLoader.attach(reader.read)
+	sr := gpu.NewSoftwareRendererWithConfig(32, 32, gpu.FormatRGBA8Unorm, gpu.FormatDepth32Float, 1)
+	defer sr.Close()
+	dev := sr.Device()
+	var r toonRenderer
+	if err := r.setup(nil, dev, ""); err != nil {
+		t.Fatal(err)
+	}
+	base := len(r.hubStaticProps)
+	r.syncLandscape(dev)
+	if len(r.field["sun_gate"].parts) == 0 || r.landscape.painted || len(r.hubStaticProps) != base {
+		t.Fatal("expected the base building while the landscape is pending")
+	}
+	reader.flush()
+	r.syncLandscape(dev)
+	if !r.landscape.painted || len(r.hubStaticProps) != base || zoneLoader.state(zoneLandscape).err == nil {
+		t.Fatal("missing relief should leave painted buildings available for retry")
+	}
+	delete(reader.missing, missing)
+	zoneLoader.retry(zoneLandscape)
+	reader.flush()
+	r.syncLandscape(dev)
+	loaded := len(r.hubStaticProps)
+	if loaded <= base || len(r.field["sun_gate"].relief) != 2 || len(r.field["sail_mill"].relief) != 2 {
+		t.Fatal("retry did not install both relief layers in the hub")
+	}
+	r.syncLandscape(dev)
+	if len(r.hubStaticProps) != loaded {
+		t.Fatal("repeated sync duplicated relief draws")
 	}
 }
 
@@ -130,7 +170,7 @@ func TestLandscapeRepaintMatchesAFreshPaint(t *testing.T) {
 	shipped := shippedLandscapeSheets(t)
 	build := func(sheets landscapeImages) *landscapeTextures {
 		t.Helper()
-		a, err := newLandscapeAtlas(sheets.ground, sheets.craft)
+		a, err := newLandscapeAtlas(sheets)
 		if err != nil {
 			t.Fatal(err)
 		}

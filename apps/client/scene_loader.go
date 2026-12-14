@@ -589,7 +589,7 @@ func (r *toonRenderer) emitBackdropNodeDraw(n *sceneBackdropNode, xf math3d.Mat4
 // The login screen only needs the models embedded under assets/models (hero, world props, bosses, mounts, wardrobe weapons and accessories) and the art embedded under assets/art. The rest ship as NSGo resources under resources/zones/<zone>/ and are fetched with cx.ReadAsset once the player gets near the zone that needs them, which keeps the web download that reaches the login screen small (scripts/web-size-check.sh). Background music needs no download: pkg/sfx synthesizes every zone's BGM and combat sound in Go at run time.
 
 const (
-	// zoneLandscape holds the painted terrain, building and foliage sheets (resources/zones/landscape/). The renderer requests it at setup and draws flat placeholder colours until it arrives (landscape.go).
+	// zoneLandscape holds the painted sheets and district relief. Buildings keep their base meshes while it downloads.
 	zoneLandscape = "landscape"
 	// zoneLobby holds the character-select lobby's outfits (resources/zones/lobby/).
 	zoneLobby = "lobby"
@@ -597,8 +597,8 @@ const (
 	zoneWorld = "world"
 )
 
-// landscapeSheetFiles are the landscape zone's files: the 3x3 ground and building material sheets and the foliage cutout sheet.
-var landscapeSheetFiles = []string{"ground.jpg", "craft.jpg", "leaf.png"}
+// landscapeSheetFiles are the landscape zone's files: the 3x3 ground, building and landmark material sheets and the foliage cutout sheet.
+var landscapeSheetFiles = []string{"ground.jpg", "craft.jpg", "leaf.png", "landmarks.png"}
 
 // assetZone is one downloadable group of files. Model files are paths relative to assets/models ("pets/pet_fox.glb"), the same names readModelAsset takes; icons are icons/<art name> and landscape sheets their bare file names. The file itself lives at resources/zones/<id>/<file>.
 type assetZone struct {
@@ -628,7 +628,7 @@ func outfitModelPending(key string) bool {
 
 // lazyAssetZones is the zone manifest: every file the client downloads after the login screen appears, grouped by the zone that first needs it.
 func lazyAssetZones() []assetZone {
-	landscape := assetZone{id: zoneLandscape, label: "地形与建筑材质", files: slices.Clone(landscapeSheetFiles)}
+	landscape := assetZone{id: zoneLandscape, label: "地形与建筑材质", files: append(slices.Clone(landscapeSheetFiles), districtReliefFiles...)}
 	lobby := assetZone{id: zoneLobby, label: "角色外观"}
 	for _, key := range outfitModelKeys {
 		lobby.files = append(lobby.files, outfitModelFile(key))

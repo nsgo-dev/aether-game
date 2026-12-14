@@ -198,7 +198,7 @@ func TestHouseAtlasCoverage(t *testing.T) {
 
 func TestPaintedDistrictMeshes(t *testing.T) {
 	sheets := shippedLandscapeSheets(t)
-	a, err := newLandscapeAtlas(sheets.ground, sheets.craft)
+	a, err := newLandscapeAtlas(sheets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,10 +245,37 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 		if len(painted.Indices) != len(m.Indices) {
 			t.Fatalf("lost geometry in %s", name)
 		}
+		if name == "sun_gate" {
+			// The painted beak is on the right of the source image. On both
+			// towers it must face the opening, with a full bird on each side.
+			var inner, outer [2]bool
+			for i, uv := range painted.UVs {
+				if int(uv.X/64) != 15 {
+					continue
+				}
+				x := painted.Positions[i].X
+				side := 0
+				if x > 0 {
+					side = 1
+				}
+				u := uv.X - 15.5*64
+				if u < -.001 || u > 1.001 || uv.Y < -.001 || uv.Y > 1.001 {
+					t.Fatalf("mural spills outside its panel at %v", uv)
+				}
+				if math.Abs(float64(x)) < 5.29 {
+					inner[side] = inner[side] || u > .99
+				} else {
+					outer[side] = outer[side] || u < .01
+				}
+			}
+			if !inner[0] || !inner[1] || !outer[0] || !outer[1] {
+				t.Fatal("both falcons must face the gate opening")
+			}
+		}
 		for i, index := range painted.Indices {
 			uv := painted.UVs[index]
 			first := painted.UVs[painted.Indices[i-i%3]]
-			if uv.X > 1 != (first.X > 1) || int(uv.X/64) != int(first.X/64) || uv.X < 0 || uv.X >= 15*64 {
+			if uv.X > 1 != (first.X > 1) || int(uv.X/64) != int(first.X/64) || uv.X < 0 || uv.X >= 24*64 {
 				t.Fatalf("material seam on %s face %d: %v and %v", name, i/3, first, uv)
 			}
 		}
@@ -290,24 +317,20 @@ func TestDistrictRelief(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	atlas, err := newLandscapeAtlas(sheets.ground, sheets.craft)
+	atlas, err := newLandscapeAtlas(sheets)
 	if err != nil {
 		t.Fatal(err)
 	}
-	files, err := embeddedModelsFS.ReadDir("assets/models/relief")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		m, _, err := paletteModel("relief/" + file.Name())
+	for _, file := range districtReliefFiles {
+		m, _, err := paletteModel(file)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(m.Positions) > 10000 || len(m.Indices) > 15000 {
-			t.Fatalf("relief %s exceeds the mobile source budget", file.Name())
+			t.Fatalf("relief %s exceeds the mobile source budget", file)
 		}
 	}
-	for _, name := range []string{"canal_house", "tea_pavilion", "hill_pagoda", "vermilion_gate", "red_cabin", "timber_hall", "lotus_column", "white_villa", "azure_dome"} {
+	for _, name := range []string{"canal_house", "tea_pavilion", "hill_pagoda", "vermilion_gate", "red_cabin", "timber_hall", "lotus_column", "sun_gate", "sail_mill", "white_villa", "azure_dome"} {
 		t.Run(name, func(t *testing.T) {
 			kit := buildingRelief(name)
 			if kit.near <= 0 || kit.mid <= kit.near*1.1 || len(kit.transforms) == 0 {
@@ -325,6 +348,25 @@ func TestDistrictRelief(t *testing.T) {
 				}
 				if err := mesh.Validate(); err != nil {
 					t.Fatal(err)
+				}
+				if name == "sail_mill" {
+					var faces [4]bool
+					for _, p := range mesh.Positions {
+						// Rotation about the axle leaves the rotor's local depth unchanged.
+						if p.Z >= world.MillHubForward-.16 {
+							t.Fatalf("tier %d enters the rotor envelope at %v", i, p)
+						}
+						faces[0] = faces[0] || p.Z > 2
+						faces[1] = faces[1] || p.X > 2
+						faces[2] = faces[2] || p.Z < -2
+						faces[3] = faces[3] || p.X < -2
+					}
+					if slices.Contains(faces[:], false) {
+						t.Fatalf("tier %d missing mill windows: %v", i, faces)
+					}
+				}
+				if name == "sun_gate" {
+					checkPylonRelief(t, i, mesh.Positions, mesh.Indices)
 				}
 				if name == "tea_pavilion" {
 					for _, p := range mesh.Positions {
@@ -372,6 +414,33 @@ func TestDistrictRelief(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func checkPylonRelief(t *testing.T, tier int, positions []math3d.Vec3, indices []uint32) {
+	t.Helper()
+	var left, right bool
+	for i := 0; i < len(indices); i += 3 {
+		a, b, c := positions[indices[i]], positions[indices[i+1]], positions[indices[i+2]]
+		center := float32(5.29)
+		if a.X < 0 {
+			center = -center
+		}
+		// Keep each triangle's projected bounds outside the painted falcon.
+		// Checking vertices alone would allow a face spanning the whole panel.
+		x0, x1 := min(a.X, b.X, c.X)-center, max(a.X, b.X, c.X)-center
+		y0, y1 := min(a.Y, b.Y, c.Y), max(a.Y, b.Y, c.Y)
+		if x0 < 1.61 && x1 > -1.61 && y0 < 6.5 && y1 > 1.8 {
+			t.Fatalf("tier %d triangle %d overlaps the falcon panel", tier, i/3)
+		}
+		if x0 < -3.1 || x1 > 3.1 || y0 < .35 || y1 > 8.87 || max(a.Z, b.Z, c.Z) > 2.25 || min(a.Z, b.Z, c.Z) < -2.25 {
+			t.Fatalf("tier %d triangle %d leaves the pylon facade", tier, i/3)
+		}
+		left = left || center < 0
+		right = right || center > 0
+	}
+	if !left || !right {
+		t.Fatalf("tier %d missing pylon relief", tier)
 	}
 }
 
