@@ -633,13 +633,19 @@ func lazyAssetZones() []assetZone {
 	for _, key := range outfitModelKeys {
 		lobby.files = append(lobby.files, outfitModelFile(key))
 	}
-	wild := assetZone{id: zoneWorld, label: "怪物、首领、伙伴与图标"}
+	wild := assetZone{id: zoneWorld, label: "怪物、首领、坐骑、伙伴与图标"}
 	for _, et := range world.EnemyTypes {
 		wild.files = append(wild.files, enemyModelFile(et.ID))
 	}
 	// Dungeon, raid and World Bosses only appear in the world, so their models download here instead of growing the login download.
 	for _, spec := range kilnBossModels {
 		wild.files = append(wild.files, spec.file)
+	}
+	// Mounts are only ridden in the world, so their models download here instead of growing the login download.
+	for _, spec := range mountVisualSpecs {
+		if spec.fileName != "" {
+			wild.files = append(wild.files, "mounts/"+spec.fileName)
+		}
 	}
 	for _, f := range petModelFiles {
 		wild.files = append(wild.files, "pets/"+f)
@@ -695,7 +701,7 @@ var zoneAssets = newZoneAssetStore()
 // readEmbeddedModel reads a model compiled into the binary (assets/models/<file>).
 func readEmbeddedModel(file string) ([]byte, error) {
 	name := "assets/models/" + file
-	for _, fsys := range [...]embed.FS{embeddedModelsFS, embeddedWorldFS, embeddedMountsFS} {
+	for _, fsys := range [...]embed.FS{embeddedModelsFS, embeddedWorldFS} {
 		if data, err := fsys.ReadFile(name); err == nil {
 			return data, nil
 		}

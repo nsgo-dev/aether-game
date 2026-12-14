@@ -477,7 +477,7 @@ func TestZoneManifestMatchesResources(t *testing.T) {
 // Every model the client code names, by string literal or through its model tables, must either be embedded or be in a zone manifest, or it can never load.
 func TestEveryCodeReferencedModelIsEmbeddedOrInAZone(t *testing.T) {
 	known := map[string]bool{}
-	for _, fsys := range []embed.FS{embeddedModelsFS, embeddedWorldFS, embeddedMountsFS} {
+	for _, fsys := range []embed.FS{embeddedModelsFS, embeddedWorldFS} {
 		err := fs.WalkDir(fsys, "assets/models", func(p string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".glb") {
 				known[strings.TrimPrefix(p, "assets/models/")] = true
@@ -678,6 +678,9 @@ func TestReadModelAssetPendingUntilDownloaded(t *testing.T) {
 	}
 	if _, err := loadKilnBossCPU(0); !errors.Is(err, errZoneAssetPending) {
 		t.Errorf("undownloaded boss model: err = %v, want errZoneAssetPending", err)
+	}
+	if _, err := readModelAsset("mounts/" + mountVisualSpecs[1].fileName); !errors.Is(err, errZoneAssetPending) {
+		t.Errorf("undownloaded mount model: err = %v, want errZoneAssetPending", err)
 	}
 	if data, err := readModelAsset("glider.glb"); err != nil || len(data) == 0 {
 		t.Errorf("embedded model: %d bytes, err %v", len(data), err)

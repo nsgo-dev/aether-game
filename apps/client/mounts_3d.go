@@ -1,7 +1,6 @@
 package main
 
 import (
-	"embed"
 	"fmt"
 	"math"
 	"time"
@@ -14,9 +13,6 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
-
-//go:embed assets/models/mounts/*.glb
-var embeddedMountsFS embed.FS
 
 type mountSkinnedPart struct {
 	mesh *render3d.GPUSkinnedMesh
@@ -144,13 +140,19 @@ func (r *toonRenderer) setupMountModels(
 	defaults *render3d.MaterialDefaults,
 	animeRampTex *render3d.GPUTexture,
 ) {
-	for id := uint8(1); id <= uint8(len(progression.MountCatalog)); id++ {
-		spec, ok := mountVisualSpecFor(id)
-		if !ok {
-			continue
+	r.loadMountModels = func() {
+		for id := uint8(1); id <= uint8(len(progression.MountCatalog)); id++ {
+			if r.mountModels[id] != nil {
+				continue
+			}
+			spec, ok := mountVisualSpecFor(id)
+			if !ok {
+				continue
+			}
+			r.mountModels[id] = loadMountSkinnedGPU(cx, dev, charPipe, defaults, animeRampTex, id, spec.fileName, spec.brightBoost)
 		}
-		r.mountModels[id] = loadMountSkinnedGPU(cx, dev, charPipe, defaults, animeRampTex, id, spec.fileName, spec.brightBoost)
 	}
+	r.loadMountModels()
 }
 
 func loadMountSkinnedGPU(
@@ -163,7 +165,7 @@ func loadMountSkinnedGPU(
 	fileName string,
 	brightBoost float32,
 ) *mountSkinnedGPU {
-	raw, err := embeddedMountsFS.ReadFile("assets/models/mounts/" + fileName)
+	raw, err := readModelAsset("mounts/" + fileName)
 	if err != nil {
 		return nil
 	}

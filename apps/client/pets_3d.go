@@ -87,6 +87,9 @@ func (r *toonRenderer) syncZoneModels(dev *gpu.Device) {
 	if r.loadKilnBosses != nil {
 		r.loadKilnBosses()
 	}
+	if r.loadMountModels != nil {
+		r.loadMountModels()
+	}
 }
 
 func (r *toonRenderer) getBattlePetModel(dev *gpu.Device, id uint8) *worldPropGPU {

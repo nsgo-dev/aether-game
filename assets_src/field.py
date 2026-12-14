@@ -131,9 +131,9 @@ def export(name, folder=None, *, vertex_ao=0, ao_distance=0, ao_triangles=0):
     if name.startswith("boss_"):
         # Bosses are not embedded either: they only appear in the world, so they download with the world zone.
         destination = ROOT / "apps/client/resources/zones/world"
-    if folder == "pets":
-        # Pets are not embedded: the client downloads them with the world zone after login (apps/client/scene_loader.go).
-        destination = ROOT / "apps/client/resources/zones/world/pets"
+    if folder in ("pets", "mounts"):
+        # Pets and mounts are not embedded: the client downloads them with the world zone after login (apps/client/scene_loader.go).
+        destination = ROOT / "apps/client/resources/zones/world" / folder
     destination.mkdir(exist_ok=True, parents=True)
     shading = ["-vertex-ao", str(vertex_ao)] if vertex_ao else []
     if ao_distance:

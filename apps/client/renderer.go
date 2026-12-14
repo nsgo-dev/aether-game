@@ -329,13 +329,15 @@ type toonRenderer struct {
 	propTreeSakura *worldPropGPU
 	propBush       *worldPropGPU
 	mountModels    [len(mountVisualSpecs)]*mountSkinnedGPU
-	petModels      *petModelsGPU
-	toonSlimeMesh  *render3d.GPUMesh
-	matSlimeTide   *toonchar.EnvMaterial
-	matSlimeGale   *toonchar.EnvMaterial
-	matSlimeStorm  *toonchar.EnvMaterial
-	matSlimeEmber  *toonchar.EnvMaterial
-	matSlimeFrost  *toonchar.EnvMaterial
+	// loadMountModels uploads the mount models not uploaded yet; setupMountModels sets it and syncZoneModels calls it again after a zone download.
+	loadMountModels func()
+	petModels       *petModelsGPU
+	toonSlimeMesh   *render3d.GPUMesh
+	matSlimeTide    *toonchar.EnvMaterial
+	matSlimeGale    *toonchar.EnvMaterial
+	matSlimeStorm   *toonchar.EnvMaterial
+	matSlimeEmber   *toonchar.EnvMaterial
+	matSlimeFrost   *toonchar.EnvMaterial
 
 	// biomeProps holds each biome's signature props by model name (biomePropSpecs in world_props.go).
 	biomeProps map[string]*worldPropGPU
