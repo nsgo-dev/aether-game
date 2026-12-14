@@ -214,12 +214,31 @@ func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, 
 	if a.smoothSpeed < .03 {
 		a.smoothSpeed = 0
 	}
-	// Lead with the gaze and limit body rotation, including across the +/-pi seam.
-	delta := float32(math.Remainder(float64(p.Yaw-a.facing), 2*math.Pi))
-	turn := clampF32Local(delta*float32(1-math.Exp(-16*float64(dt))), -12*dt, 12*dt)
-	a.facing = float32(math.Remainder(float64(a.facing+turn), 2*math.Pi))
-	a.smoothYawVel += (turn/dt - a.smoothYawVel) * response
+	a.turnTowards(p.Yaw, float64(dt))
 	return a.facing
+}
+
+// Split at the instant the capped turn becomes exponential so a long frame cannot skip the start of deceleration.
+func (a *peerAnimState) turnTowards(target float32, dt float64) {
+	const maxRate, follow, smooth = 12., 16., 20.
+	delta := math.Remainder(float64(target)-float64(a.facing), 2*math.Pi)
+	rate := math.Copysign(maxRate, delta)
+	velocity := float64(a.smoothYawVel)
+	linear := min(dt, max(0, (math.Abs(delta)-maxRate/follow)/maxRate))
+	turn := rate * linear
+	if linear > 0 {
+		velocity = rate + (velocity-rate)*math.Exp(-smooth*linear)
+	}
+	if remaining := dt - linear; remaining > 0 {
+		gap := delta - turn
+		decay := math.Exp(-follow * remaining)
+		filter := math.Exp(-smooth * remaining)
+		turn += gap * (1 - decay)
+		// Integrate the bank response against the changing angular speed over the same interval.
+		velocity = velocity*filter + follow*gap*smooth*(decay-filter)/(smooth-follow)
+	}
+	a.facing = float32(math.Remainder(float64(a.facing)+turn, 2*math.Pi))
+	a.smoothYawVel = float32(velocity)
 }
 
 type appearanceKey struct {

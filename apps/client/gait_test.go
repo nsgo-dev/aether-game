@@ -152,3 +152,52 @@ func TestFootstepClock(t *testing.T) {
 		}
 	}
 }
+
+func TestRunningTurnAcrossRenderRates(t *testing.T) {
+	// Replay the same 20 Hz snapshots, including an immediate cut back across the angle seam.
+	const start = 2.85
+	for _, side := range []float32{-1, 1} {
+		var reference [20][2]float32
+		for _, fps := range []int{120, 60, 40, 20} {
+			var a peerAnimState
+			p := protocol.PlayerSnapshot{Yaw: start}
+			dt := 1 / float32(fps)
+			a.trackMotion(p, protocol.ZoneHub, 0, dt)
+			var maxYaw, maxBank float64
+			for tick := -20; tick < len(reference); tick++ {
+				if tick == 0 {
+					p.Yaw = float32(math.Remainder(start+float64(side)*math.Pi/2, 2*math.Pi))
+				}
+				if tick == 2 {
+					p.Yaw = start - side*1.35
+				}
+				p.X += .375 * float32(math.Sin(float64(p.Yaw)))
+				p.Z += .375 * float32(math.Cos(float64(p.Yaw)))
+				for i := range fps / 20 {
+					prior := a.facing
+					a.trackMotion(p, protocol.ZoneHub, float32(tick+21)/20+float32(i)*dt, dt)
+					if math.Abs(math.Remainder(float64(a.facing-prior), 2*math.Pi)) > 12*float64(dt)+1e-5 {
+						t.Fatalf("%d Hz: exceeded turn rate", fps)
+					}
+				}
+				if tick < 0 {
+					continue
+				}
+				if fps == 120 {
+					reference[tick] = [2]float32{a.facing, a.smoothYawVel}
+				}
+				maxYaw = max(maxYaw, math.Abs(math.Remainder(float64(a.facing-reference[tick][0]), 2*math.Pi)))
+				maxBank = max(maxBank, math.Abs(float64(a.smoothYawVel-reference[tick][1])))
+				if tick == 0 && side*a.smoothYawVel < 7 || tick == 3 && side*a.smoothYawVel > -7 {
+					t.Fatalf("%d Hz: missing turn response at tick %d", fps, tick)
+				}
+			}
+			if maxYaw > 1e-4 || maxBank > .001 {
+				t.Errorf("%d Hz side %.0f: deviation from 120 Hz %.3f degrees and %.4f rad/s", fps, side, maxYaw*180/math.Pi, maxBank)
+			}
+			if math.Abs(math.Remainder(float64(a.facing-p.Yaw), 2*math.Pi)) > .001 || math.Abs(float64(a.smoothYawVel)) > .005 {
+				t.Fatalf("%d Hz: residual turn", fps)
+			}
+		}
+	}
+}
