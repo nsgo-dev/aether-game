@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -51,7 +52,7 @@ type appOptions struct {
 	showLobby       bool
 	startAtLauncher bool
 	ephemeralSave   bool
-	// touchControls builds the on-screen joystick and action buttons, shown when the player touches the screen (and from the start on coarse-pointer devices).
+	// touchControls lets device tests simulate mobile controls on a desktop host.
 	touchControls bool
 	saveDir       string
 	dbDSN         string
@@ -228,7 +229,7 @@ type clientApp struct {
 
 	acct *accountState // remote account session, server address persistence and room browser
 
-	// On-screen touch controls (nil when appOptions.touchControls is off) and the one-finger camera drag on the open world.
+	// On-screen touch controls (nil for keyboard/controller layouts) and the one-finger camera drag on the open world.
 	touch          *input.TouchControls
 	touchFrame     *core.Signal[uint64]
 	touchShields   *core.Signal[[]core.Bounds]
@@ -813,7 +814,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 			app.saveWarning.Set(fmt.Sprintf("存档写入失败（%v），本次进度可能无法保留", err))
 		}
 	}
-	if opts.touchControls {
+	if opts.touchControls || platformTouchControls(runtime.GOOS, core.Untracked(cx, cx.Env().Pointer)) {
 		tc, err := input.NewTouchControls(cx, aetherTouchLayout())
 		if err != nil {
 			panic(fmt.Errorf("build touch controls: %w", err))
@@ -3645,7 +3646,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				Then: func(*core.Scope) core.Node { return a.inspectTargetButton() },
 			},
 			// Press shields under the visible touch controls, so a tap on a control does not also press the HUD element beneath it (e.g. the raid meter under the attack button).
-			a.touchShieldLayer(),
+			core.Show{
+				When: func() bool { return a.touch != nil },
+				Then: func(*core.Scope) core.Node { return a.touchShieldLayer() },
+			},
 			// On-screen touch controls: drawn above the HUD but transparent to hit tests; the root view routes touches to them.
 			core.Show{
 				When: func() bool { return a.touch != nil },

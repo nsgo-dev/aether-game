@@ -341,3 +341,25 @@ func TestTouchLayoutFollowsOrientation(t *testing.T) {
 		}
 	}
 }
+
+func TestPlatformTouchControls(t *testing.T) {
+	for _, tc := range []struct {
+		os      string
+		pointer core.Pointer
+		want    bool
+	}{
+		{"darwin", core.PointerFine, false},
+		{"darwin", core.PointerCoarse, false},
+		{"windows", core.PointerCoarse, false},
+		{"linux", core.PointerFine, false},
+		{"ios", core.PointerCoarse, true},
+		{"android", core.PointerCoarse, true},
+		{"js", core.PointerCoarse, true},
+		{"js", core.PointerFine, false},
+		{"js", core.PointerNone, false},
+	} {
+		if got := platformTouchControls(tc.os, tc.pointer); got != tc.want {
+			t.Errorf("%s pointer %v got %t want %t", tc.os, tc.pointer, got, tc.want)
+		}
+	}
+}

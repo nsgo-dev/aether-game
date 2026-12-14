@@ -70,6 +70,20 @@ func bindGamepadSticks(actions *input.Actions) {
 	actions.BindGamepadAxis(axisLookY, gamepad.AxisRightY, input.GamepadAxisOptions{})
 }
 
+// Native desktop windows always use the keyboard/controller HUD. Only the
+// web target shares a binary between desktop and mobile browsers. Use the
+// browser's primary pointing device there, independent of the window size.
+func platformTouchControls(goos string, pointer core.Pointer) bool {
+	switch goos {
+	case "ios", "android":
+		return true
+	case "js":
+		return pointer == core.PointerCoarse
+	default:
+		return false
+	}
+}
+
 // touchButtonSpec is one square on-screen button of the touch layouts.
 func touchButtonSpec(id, action, text, label, anchor string, x, y, size float64) input.TouchControlSpec {
 	return input.TouchControlSpec{

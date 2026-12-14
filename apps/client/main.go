@@ -41,7 +41,6 @@ func main() {
 		saveDir:         *saveDir,
 		dbDSN:           *dbDSN,
 		avatarPath:      *avatarGLB,
-		touchControls:   true,
 	}
 
 	// A panic on this goroutine becomes a redacted crash log; panics in the UI are caught by crashGuardedApp's core.Catch.
