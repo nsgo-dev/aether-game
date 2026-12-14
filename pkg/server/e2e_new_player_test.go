@@ -247,17 +247,13 @@ func (p *e2ePlayer) moveToNPC(node string) {
 	p.moveTo(node, x, z, world.NPCInteractRadius-2.5)
 }
 
-// attack keeps the target at 6..10 m and alternates the normal attack with the first class skill.
+// attackInput moves within spell range (<= 12 m) and then stands still to cast so movement never cancels Arcane Bolt's cast time or kites melee mobs into walls or neighboring camps.
 func (p *e2ePlayer) attackInput(me protocol.PlayerSnapshot, target uint32, tx, tz float32) protocol.Input {
 	in := protocol.Input{TargetID: target}
 	dx, dz := tx-me.X, tz-me.Z
 	d := float32(math.Hypot(float64(dx), float64(dz)))
-	switch {
-	case d > 10:
+	if d > 12 {
 		in.MoveX, in.MoveZ = dx/d, dz/d
-		return in
-	case d < 5 && d > 0.01:
-		in.MoveX, in.MoveZ = -dx/d, -dz/d
 		return in
 	}
 	p.cast++
@@ -344,6 +340,7 @@ func TestE2ENewPlayerToFirstDungeonClear(t *testing.T) {
 	resting := false
 	sawLootStep := false
 	var lastPickup time.Time
+	var lastRelease time.Time
 	// One loop fights slimes until the tutorial reaches the loot step, then walks to the nearest drop by the camp and picks it up. The server guarantees every kill credited at the loot step leaves a drop, so if a drop expires or the hero dies on the way, the next kill brings a new one.
 	p.drive("a slime kill with picked-up ground loot", 35*time.Second, func() (protocol.Input, bool) {
 		step := p.tutorial().Step
@@ -351,8 +348,17 @@ func TestE2ENewPlayerToFirstDungeonClear(t *testing.T) {
 			return protocol.Input{}, true
 		}
 		snap, me, ok := p.snapshot()
-		if !ok || me.HP <= 0 {
-			// Dead heroes are released to a waypoint by the server; wait for it.
+		if !ok {
+			return protocol.Input{}, false
+		}
+		if me.HP <= 0 {
+			// Release immediately rather than waiting out the 60 s auto-release timer.
+			if time.Since(lastRelease) > 250*time.Millisecond {
+				lastRelease = time.Now()
+				if err := p.sess.SendCommand(protocol.Command{Kind: protocol.CmdCombatAction, Arg: protocol.CombatActRelease}); err != nil {
+					t.Fatalf("SendCommand(release): %v", err)
+				}
+			}
 			return protocol.Input{}, false
 		}
 		if step == protocol.TutorialStepLoot {
@@ -369,7 +375,7 @@ func TestE2ENewPlayerToFirstDungeonClear(t *testing.T) {
 				}
 			}
 			if drop != nil {
-				if bestD > 1.5 {
+				if bestD > 4.0 {
 					return protocol.Input{MoveX: (drop.X - me.X) / float32(bestD), MoveZ: (drop.Z - me.Z) / float32(bestD)}, false
 				}
 				if time.Since(lastPickup) > 250*time.Millisecond {
@@ -417,12 +423,24 @@ func TestE2ENewPlayerToFirstDungeonClear(t *testing.T) {
 			return protocol.Input{}, false
 		}
 		if r := world.TownSafeRadius + 1.5; me.X*me.X+me.Z*me.Z < r*r {
-			// No combat inside the Sanctuary Town safe plaza: step out toward the slime first.
-			dx, dz := target.X-me.X, target.Z-me.Z
+			// No combat inside the Sanctuary Town safe plaza: step out toward the camp center first.
+			dx, dz := slime.X-me.X, slime.Z-me.Z
 			d := float32(math.Hypot(float64(dx), float64(dz)))
-			return protocol.Input{MoveX: dx / d, MoveZ: dz / d}, false
+			if d > 0.01 {
+				return protocol.Input{MoveX: dx / d, MoveZ: dz / d}, false
+			}
+			return protocol.Input{}, false
 		}
-		return p.attackInput(me, target.EntityID, target.X, target.Z), false
+		in := p.attackInput(me, target.EntityID, target.X, target.Z)
+		if in.CastSlot != 0 {
+			switch step {
+			case protocol.TutorialStepBasicAttack:
+				in.CastSlot = 1
+			case protocol.TutorialStepSkill:
+				in.CastSlot = 2
+			}
+		}
+		return in, false
 	})
 	if !sawLootStep || p.tutorial().Step != protocol.TutorialStepEquip {
 		t.Fatalf("the tutorial must pass the loot step on to the equip step, got step %d (saw the loot step: %v)", p.tutorial().Step, sawLootStep)
