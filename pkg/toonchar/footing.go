@@ -10,8 +10,8 @@ import (
 type footContact struct {
 	anchor, release, lastStep math3d.Vec3
 	planted                   bool
-	supportY                  float32
-	twist, stepLift           float32
+	supportY, toeLift         float32
+	twist, stepLift, yaw      float32
 	onEdge                    bool
 }
 
@@ -65,7 +65,10 @@ func (t *standingTurn) advance(root math3d.Mat4, dt, speed, air float32) {
 	t.phase = min(1, t.phase+increment)
 }
 
-func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, yawSpeed float32, turn *standingTurn, i int, push bool) {
+func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, yawSpeed, yaw float32, turn *standingTurn, i int, push bool) {
+	wasPlanted := contact.planted
+	deltaYaw := float32(math.Remainder(float64(yaw-contact.yaw), 2*math.Pi))
+	contact.yaw = yaw
 	stepping := turn.ready && turn.swing == i
 	remain := float32(1)
 	if stepping {
@@ -80,7 +83,7 @@ func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, ya
 			contact.release = d
 		}
 	}
-	if weight < .72 || (speed > 3 && !push) || (!turn.ready && (contact.stepLift > .001 || math.Abs(float64(yawSpeed)) > 1.2)) {
+	if weight < .72 || (speed > 3 && !push) || (!turn.ready && (contact.stepLift > .001 || math.Abs(float64(yawSpeed)) > 4)) {
 		contact.planted = false
 	} else if !contact.planted && weight > .93 {
 		contact.planted = true
@@ -95,10 +98,14 @@ func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, ya
 		} else if push {
 			limit = .34
 		}
-		if delta.LenSq() > limit*limit*scale*scale {
-			contact.planted = false
-		} else {
+		// At the reach boundary let the anchor follow only the excess travel. Release discontinuous jumps and leave launch and standing limits intact.
+		if delta.LenSq() <= limit*limit*scale*scale {
 			contact.release = delta
+		} else if !turn.ready && !push && speed > .25 && (contact.twist != 0 || deltaYaw != 0) && delta.LenSq() < .26*.26*scale*scale {
+			contact.release = delta.Norm().Scale(limit * scale)
+			contact.anchor = foot.Add(contact.release)
+		} else {
+			contact.planted = false
 		}
 	}
 	if !contact.planted {
@@ -118,6 +125,9 @@ func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, ya
 				contact.anchor = foot
 			}
 		}
+	} else if contact.planted && wasPlanted && speed > .25 && contact.stepLift == 0 {
+		// Counter the actual root turn, including angle wrap, only for consecutive support frames.
+		contact.twist = clampRange(contact.twist-deltaYaw, -.55, .55)
 	} else if contact.twist != 0 || contact.stepLift != 0 {
 		// Preserve the current shoe height and heading when a stride interrupts a pivot.
 		decay := float32(math.Exp(-24 * float64(dt)))
@@ -158,6 +168,7 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		weight             float32
 		rotation           math3d.Quat
 	}
+	yaw := float32(math.Atan2(float64(root[8]), float64(root[0])))
 	var legs [2]legPose
 	var drop float32
 	for i, joints := range chains {
@@ -183,7 +194,7 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 			dxHip, dzHip := hip.X-contact.anchor.X, hip.Z-contact.anchor.Z
 			push = dxHip*dxHip+dzHip*dzHip < .29*.29*scale*scale
 		}
-		contact.place(foot, scale, l.weight, dt, speed, yawSpeed, &a.turn, i, push)
+		contact.place(foot, scale, l.weight, dt, speed, yawSpeed, yaw, &a.turn, i, push)
 		foot = foot.Add(contact.release)
 		dx, dz := contact.release.X, contact.release.Z
 		l.target = l.ankle.Pos
@@ -232,6 +243,16 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		contact.onEdge = edge
 		contact.supportY = root[13] + l.target.Y*scale
 		l.target.Y += contact.stepLift
+		// Clear the trailing toe as the planted ankle releases into its recorded arc. The extra lift vanishes at full and zero contact.
+		if forward.Y < 0 && !a.turn.ready && !push && speed > .25 && speed <= 3 {
+			if contact.planted {
+				release := contact.release.Len() / scale
+				contact.toeLift = min(.025, .4*release, .4*float32(math.Abs(float64(contact.twist))))
+			}
+			l.target.Y += contact.toeLift * 4 * l.weight * (1 - l.weight)
+		} else {
+			contact.toeLift = 0
+		}
 		reach := l.thigh.Pos.Sub(l.knee.Pos).Len() + l.knee.Pos.Sub(l.ankle.Pos).Len() - .003
 		d := l.target.Sub(l.thigh.Pos)
 		vertical := float32(math.Sqrt(float64(max(0, reach*reach-d.X*d.X-d.Z*d.Z))))
