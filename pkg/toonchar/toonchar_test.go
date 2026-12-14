@@ -915,3 +915,96 @@ func TestVRMFeetOnTerrain(t *testing.T) {
 		t.Errorf("stance drift %.5f vs raw %.5f", slip, rawSlip)
 	}
 }
+
+func TestVRMGaitClock(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Far characters solve the same pose on alternate frames. Compare actual feet after one second of sprinting.
+	feet := func(hz int) [2]math3d.Vec3 {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		for i := 1; i <= hz; i++ {
+			a.Update(time.Second/time.Duration(hz), math3d.Mat4Identity(), toonchar.AnimState{Time: float32(i) / float32(hz), Speed: 7.5})
+		}
+		return [2]math3d.Vec3{a.JointWorld(toonchar.VRMLeftFoot).TransformPoint(math3d.Vec3{}), a.JointWorld(toonchar.VRMRightFoot).TransformPoint(math3d.Vec3{})}
+	}
+	referenceFeet := feet(60)
+	for i, foot := range feet(10) {
+		if d := foot.Sub(referenceFeet[i]).Len(); d > .01 {
+			t.Errorf("foot %d moved %.4f m under reduced update rate", i, d)
+		}
+	}
+	// A pause must not replay a backlog of contacts on the first resumed frame.
+	a := toonchar.NewVRMAnimator(avatar.Rig)
+	a.SetMocap(lib)
+	sprint := toonchar.AnimState{Speed: 9, BodyScale: .92}
+	root := math3d.Scale(math3d.Vec3{X: .92, Y: .92, Z: .92})
+	for range 60 {
+		a.Update(time.Second/60, root, sprint)
+	}
+	phase := a.StepPhase()
+	a.Update(0, root, sprint)
+	if a.StepPhase() != phase {
+		t.Fatal("a zero duration advanced the gait clock")
+	}
+	a.Update(5*time.Second, root, sprint)
+	if delta := math.Mod(1+float64(a.StepPhase()-phase), 1); delta < .4 || delta >= .5 {
+		t.Fatalf("unexpected catch-up of %.4f cycles", delta)
+	}
+
+	sample := func(scale float32, hz int) []float64 {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		root := math3d.Scale(math3d.Vec3{X: scale, Y: scale, Z: scale})
+		var phases []float64
+		for _, speed := range []float32{0, 1, 4, 7.5, 0} {
+			for range hz {
+				a.Update(time.Second/time.Duration(hz), root, toonchar.AnimState{Speed: speed, BodyScale: scale})
+			}
+			phases = append(phases, float64(a.StepPhase()))
+		}
+		return phases
+	}
+	for _, scale := range []float32{.92, 1, 1.08} {
+		reference := sample(scale, 120)
+		for _, hz := range []int{10, 15, 20, 24, 30, 50, 60, 90, 144} {
+			for i, v := range sample(scale, hz) {
+				if d := math.Abs(math.Remainder(v-reference[i], 1)); d > .008 {
+					t.Errorf("scale %g at %d Hz, stage %d: %.4f cycle drift", scale, hz, i, d)
+					break
+				}
+			}
+		}
+	}
+	for _, scale := range []float32{.92, 1, 1.08} {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		st := toonchar.AnimState{Speed: 1, BodyScale: scale}
+		root := math3d.Scale(math3d.Vec3{X: scale, Y: scale, Z: scale})
+		for range 60 {
+			a.Update(time.Second/60, root, st)
+		}
+		start := a.StepPhase()
+		for range 30 {
+			a.Update(time.Second/60, root, st)
+		}
+		cycles := math.Mod(float64(a.StepPhase()-start)+1, 1)
+		if distance := cycles * 1.32 * float64(scale); math.Abs(distance-.5) > .002 {
+			t.Errorf("scale %g: %.4f m of stride for 0.5 m travel", scale, distance)
+		}
+	}
+}
