@@ -16,6 +16,8 @@ import (
 const (
 	// OverworldHalfExtent is half the playable width/depth of the 640m x 640m continent.
 	OverworldHalfExtent float32 = 310.0
+	// PlazaRadius is the radius of the stone paving in metres.
+	PlazaRadius = 14.8
 	// TownSafeRadius is the Sanctuary Town safe plaza radius around (0, 0).
 	TownSafeRadius float32 = 16.5
 
@@ -656,4 +658,42 @@ func clamp01(v float32) float32 {
 func smoothstep(edge0, edge1, x float32) float32 {
 	t := clamp01((x - edge0) / (edge1 - edge0))
 	return t * t * (3 - 2*t)
+}
+
+// Both the relief map and terrain vertices sample these centre lines in world metres.
+var roads = [][][2]float32{
+	{{0, 0}, {-19, -17}, {-59, -25}, {-97, -68}, {-108, -108}, {-158, -145}, {-191, -125}, {-216, -96}, {-234, -102}, {-235, -115}},
+	{{0, 0}, {16, -14}, {39, -32}, {68, -28}, {106, -62}, {119, -88}, {175, -115}},
+	{{106, -62}, {139, -48}, {163, -25}, {201, -18}, {220, -35}, {220, -48}},
+	{{39, -32}, {48, -73}, {31, -111}, {3, -148}, {-9, -187}, {0, -218}},
+	{{0, 0}, {22, 19}, {41, 82}, {69, 105}, {90, 155}, {95, 188}},
+	{{41, 82}, {-8, 111}, {-55, 135}},
+	{{-8, 111}, {4, 151}, {-4, 188}, {-43, 217}, {-65, 210}, {-91, 228}, {-132, 251}, {-168, 247}, {-190, 230}},
+}
+
+// RoadWeight returns the terrain paving mask within four metres of a road centre line.
+func RoadWeight(x, z float32) float32 {
+	best := float32(16)
+	for _, road := range roads {
+		a := road[0]
+		for _, b := range road[1:] {
+			if x >= min(a[0], b[0])-4 && x <= max(a[0], b[0])+4 && z >= min(a[1], b[1])-4 && z <= max(a[1], b[1])+4 {
+				best = min(best, distToSegmentSq(x, z, a[0], a[1], b[0], b[1]))
+			}
+			a = b
+		}
+	}
+	return 1 - best/16
+}
+
+func distToSegmentSq(px, pz, ax, az, bx, bz float32) float32 {
+	abx, abz := bx-ax, bz-az
+	abLenSq := abx*abx + abz*abz
+	if abLenSq <= 1e-6 {
+		dx, dz := px-ax, pz-az
+		return dx*dx + dz*dz
+	}
+	t := clamp01(((px-ax)*abx + (pz-az)*abz) / abLenSq)
+	dx, dz := px-(ax+abx*t), pz-(az+abz*t)
+	return dx*dx + dz*dz
 }

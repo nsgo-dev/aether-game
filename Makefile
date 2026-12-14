@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
+.PHONY: preview-hub build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -17,6 +17,9 @@ FIELD_SCULPT := assets_src/cloud.sculpt.yaml assets_src/ridge.sculpt.yaml
 SCULPT_SRC := $(filter-out $(FIELD_SCULPT),$(sort $(shell find assets_src -name '*.sculpt.yaml')))
 MODEL_OUT := apps/client/assets/models
 WORLD_ZONE_OUT := apps/client/resources/zones/world
+
+preview-hub:
+	go run ./cmd/kilnhub -kiln "$(KILN)" -o bin/hub.png
 
 build-models: build-wardrobe build-field build-sanctuary
 	@for f in $(SCULPT_SRC); do \
