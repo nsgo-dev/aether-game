@@ -970,6 +970,39 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	return a.UpdateOnGround(dt, rootWorld, st, nil)
 }
 
+// Integrate only the gait filters and clock at short intervals. A distant character can accumulate two frames, longer than the spring solver's 80 ms limit.
+func (a *VRMAnimator) advanceGait(dt time.Duration, st AnimState) {
+	if dt <= 0 {
+		return
+	}
+	// Bound catch-up after a stall to less than half a stride at the shortest supported body scale.
+	dt = min(dt, 180*time.Millisecond)
+	scale := st.BodyScale
+	if scale <= 0 {
+		scale = 1
+	}
+	steps := max(1, int(math.Round(dt.Seconds()*120)))
+	step := float32(dt.Seconds() / float64(steps))
+	response := float32(1 - math.Exp(-18*float64(step)))
+	for range steps {
+		a.acceleration += (clampRange((st.Speed-a.speedFilt)*.55, -1, 1) - a.acceleration) * response
+		a.speedFilt += (st.Speed - a.speedFilt) * response
+		targetMove := clamp01((a.speedFilt - 0.12) / 0.55)
+		a.moveBlend += (targetMove - a.moveBlend) * response
+
+		// Measured ankle sweeps during support in the bundled walk, jog and sprint clips, in metres per cycle.
+		if a.moveBlend > .005 {
+			jog := clamp01((a.speedFilt - 1.65) / 2.55)
+			sprint := clamp01((a.speedFilt - 4.2) / 2.35)
+			cadence := min(2.32, a.speedFilt/1.32)
+			cadence += (a.speedFilt/3.72 - cadence) * jog
+			cadence += (a.speedFilt/3.27 - cadence) * sprint
+			a.locoPhase += step * min(2.36, cadence) / scale
+		}
+	}
+	a.locoPhase -= float32(math.Floor(float64(a.locoPhase)))
+}
+
 // UpdateOnGround fits the near player's legs to a world-space height sampler. The renderer supplies a translation, yaw and uniform scale in rootWorld.
 func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st AnimState, height func(x, z float32) float32) []math3d.Mat4 {
 	dtSec := float32(dt.Seconds())
@@ -985,11 +1018,8 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 
 	// Smooth speed and state blends so transitions never pop or twitch.
 	response := float32(1 - math.Exp(-18*float64(dtSec)))
-	a.acceleration += (clampRange((st.Speed-a.speedFilt)*.55, -1, 1) - a.acceleration) * response
 	a.slope += (st.Slope - a.slope) * response
-	a.speedFilt += (st.Speed - a.speedFilt) * response
-	targetMove := clamp01((a.speedFilt - 0.12) / 0.55)
-	a.moveBlend += (targetMove - a.moveBlend) * response
+	a.advanceGait(dt, st)
 
 	targetCast := float32(0)
 	if st.Casting {
@@ -1055,17 +1085,6 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 	}
 
 	a.idleTime += dtSec
-
-	// Measured ankle sweeps during support in the bundled walk, jog and sprint clips, in metres per cycle.
-	if a.moveBlend > .005 {
-		jog := clamp01((a.speedFilt - 1.65) / 2.55)
-		sprint := clamp01((a.speedFilt - 4.2) / 2.35)
-		cadence := min(2.32, a.speedFilt/1.32)
-		cadence += (a.speedFilt/3.72 - cadence) * jog
-		cadence += (a.speedFilt/3.27 - cadence) * sprint
-		a.locoPhase += dtSec * min(2.36, cadence)
-		a.locoPhase -= float32(math.Floor(float64(a.locoPhase)))
-	}
 
 	copy(a.poseBuf.Joints, a.restPose.Joints)
 
