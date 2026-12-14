@@ -8,15 +8,125 @@ import (
 )
 
 type footContact struct {
-	anchor, release math3d.Vec3
-	planted         bool
-	supportY        float32
-	onEdge          bool
+	anchor, release, lastStep math3d.Vec3
+	planted                   bool
+	supportY                  float32
+	twist, stepLift           float32
+	onEdge                    bool
 }
 
 type footSolver struct {
 	contacts   [2]footContact
 	pelvisDrop float32
+	turn       standingTurn
+}
+
+// Keep one foot facing its planted direction while the other catches up with the body.
+type standingTurn struct {
+	ready bool
+	yaw   float32
+	lag   [2]float32
+	swing int
+	phase float32
+}
+
+func (t *standingTurn) advance(root math3d.Mat4, dt, speed, air float32) {
+	if speed > .25 || air > .01 {
+		*t = standingTurn{}
+		return
+	}
+	yaw := float32(math.Atan2(float64(root[8]), float64(root[0])))
+	if !t.ready {
+		*t = standingTurn{ready: true, yaw: yaw, swing: -1}
+		return
+	}
+	delta := float32(math.Remainder(float64(yaw-t.yaw), 2*math.Pi))
+	t.yaw = yaw
+	for i := range t.lag {
+		t.lag[i] = clampRange(t.lag[i]+delta, -.88, .88)
+	}
+	if t.swing < 0 {
+		// Lead with the outside foot, then choose the one furthest behind.
+		i := 0
+		if math.Abs(float64(t.lag[1])) > math.Abs(float64(t.lag[0])) || t.lag[0] == t.lag[1] && delta < 0 {
+			i = 1
+		}
+		if math.Abs(float64(t.lag[i])) < .13 {
+			return
+		}
+		t.swing = i
+	}
+	if dt <= 0 {
+		return
+	}
+	// Even a fast pivot needs distinct lift and landing frames.
+	increment := min(float32(.5), max(dt*5.5, float32(math.Abs(float64(delta)))*2.5))
+	t.phase = min(1, t.phase+increment)
+}
+
+func (contact *footContact) place(foot math3d.Vec3, scale, weight, dt, speed, yawSpeed float32, turn *standingTurn, i int) {
+	stepping := turn.ready && turn.swing == i
+	remain := float32(1)
+	if stepping {
+		u := turn.phase
+		remain = 1 - u*u*(3-2*u)
+	}
+	// The incoming gait can move its raw ankle before the lifted foot has landed. Release from the last world target.
+	if !turn.ready && contact.planted && contact.stepLift > 0 {
+		d := contact.lastStep.Sub(foot)
+		d.Y = 0
+		if d.LenSq() < .26*.26*scale*scale {
+			contact.release = d
+		}
+	}
+	if weight < .72 || speed > 3 || (!turn.ready && (contact.stepLift > .001 || math.Abs(float64(yawSpeed)) > 1.2)) {
+		contact.planted = false
+	} else if !contact.planted && weight > .93 {
+		contact.planted = true
+		contact.anchor = foot.Add(contact.release)
+	}
+	if contact.planted {
+		delta := contact.anchor.Sub(foot).Scale(remain)
+		delta.Y = 0
+		limit := float32(.12)
+		if turn.ready && (turn.swing >= 0 || turn.lag[i] != 0) {
+			limit = .26
+		}
+		if delta.LenSq() > limit*limit*scale*scale {
+			contact.planted = false
+		} else {
+			contact.release = delta
+		}
+	}
+	if !contact.planted {
+		// Fade the last correction on toe-off and turns instead of snapping back to the recorded ankle.
+		contact.release = contact.release.Scale(float32(math.Exp(-26 * float64(dt))))
+	}
+
+	if turn.ready && contact.planted {
+		contact.twist = -turn.lag[i]
+		contact.stepLift = 0
+		if stepping {
+			u := turn.phase
+			contact.twist *= remain
+			contact.lastStep = foot.Add(contact.release)
+			contact.stepLift = .048 * 16 * u * u * (1 - u) * (1 - u)
+			if u >= 1 {
+				contact.anchor = foot
+			}
+		}
+	} else if contact.twist != 0 || contact.stepLift != 0 {
+		// Preserve the current shoe height and heading when a stride interrupts a pivot.
+		decay := float32(math.Exp(-24 * float64(dt)))
+		contact.twist *= decay
+		contact.stepLift *= decay
+		if contact.stepLift < .0001 {
+			contact.stepLift = 0
+		}
+		if math.Abs(float64(contact.twist)) < .001 {
+			contact.twist = 0
+		}
+	}
 }
 
 func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) float32, dt, yawSpeed float32) {
@@ -27,6 +137,7 @@ func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) fl
 		chains[i] = joints[base : base+3]
 		soles[i] = a.bundle.RestWorld[base+2][13]
 	}
+	a.feet.turn.advance(root, dt, a.speedFilt, a.airBlend)
 	a.feet.fit(&joints[VRMHips], chains, soles, root, height, dt, yawSpeed, a.speedFilt, a.airBlend)
 }
 
@@ -61,25 +172,7 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 			continue
 		}
 		foot := root.TransformPoint(l.ankle.Pos)
-		if l.weight < .72 || speed > 3 || math.Abs(float64(yawSpeed)) > 1.2 {
-			contact.planted = false
-		} else if !contact.planted && l.weight > .93 {
-			contact.planted = true
-			contact.anchor = foot.Add(contact.release)
-		}
-		if contact.planted {
-			delta := contact.anchor.Sub(foot)
-			delta.Y = 0
-			if delta.LenSq() > .12*.12*scale*scale {
-				contact.planted = false
-			} else {
-				contact.release = delta
-			}
-		}
-		if !contact.planted {
-			// Fade the last correction on toe-off and turns instead of snapping back to the recorded ankle.
-			contact.release = contact.release.Scale(float32(math.Exp(-26 * float64(dt))))
-		}
+		contact.place(foot, scale, l.weight, dt, speed, yawSpeed, &a.turn, i)
 		foot = foot.Add(contact.release)
 		dx, dz := contact.release.X, contact.release.Z
 		l.target = l.ankle.Pos
@@ -104,7 +197,7 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		clearance := sole*up.Y + max(.065*forward.Y, -.155*forward.Y)
 		center := (left + right) * .5
 		l.target.Y = max(sole, clearance) + center
-		l.rotation = stanceAxisQ(clampRange(pitch, -.54, .54), 0, clampRange(roll, -.39, .39)).Mul(l.ankle.Rot)
+		l.rotation = stanceAxisQ(clampRange(pitch, -.54, .54), 0, clampRange(roll, -.39, .39)).Mul(stanceAxisQ(0, contact.twist, 0)).Mul(l.ankle.Rot)
 		// A step edge breaks the planar slope assumption. Check the actual tilted heel, ball and toe rather than raising both legs on every incline.
 		edge := math.Abs(float64(heel+(toe-heel)*(.065/.22)-center)) > .002
 		if edge {
@@ -127,10 +220,16 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		}
 		contact.onEdge = edge
 		contact.supportY = root[13] + l.target.Y*scale
+		l.target.Y += contact.stepLift
 		reach := l.thigh.Pos.Sub(l.knee.Pos).Len() + l.knee.Pos.Sub(l.ankle.Pos).Len() - .003
 		d := l.target.Sub(l.thigh.Pos)
 		vertical := float32(math.Sqrt(float64(max(0, reach*reach-d.X*d.X-d.Z*d.Z))))
 		drop = max(drop, l.weight*(-d.Y-vertical))
+	}
+	if a.turn.ready && a.turn.phase >= 1 {
+		a.turn.lag[a.turn.swing] = 0
+		a.turn.swing = -1
+		a.turn.phase = 0
 	}
 	// Lower the shared pelvis enough for the downhill leg, then ease back up when the step ends.
 	a.pelvisDrop += (min(.135, drop) - a.pelvisDrop) * float32(1-math.Exp(-24*float64(dt)))

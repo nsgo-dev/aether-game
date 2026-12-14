@@ -1008,3 +1008,111 @@ func TestVRMGaitClock(t *testing.T) {
 		}
 	}
 }
+
+func TestVRMStandingTurn(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Starting a walk halfway through the pivot should not instantly drop the lifted shoe.
+	t.Run("interrupt", func(t *testing.T) {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		flat := func(float32, float32) float32 { return 0 }
+		var last [2]math3d.Vec3
+		for i := -60; i <= 11; i++ {
+			st := toonchar.AnimState{Time: float32(i+60) / 60}
+			if i > 0 {
+				st.YawVel = math.Pi / 2
+			}
+			if i == 11 {
+				st.Speed = 1.5
+			}
+			a.UpdateOnGround(time.Second/60, math3d.RotateY(float32(max(0, i))*math.Pi/120), st, flat)
+			for k, j := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+				p := a.JointWorld(j).TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[j][13], Z: .065})
+				if i == 11 && p.Sub(last[k]).Len() > .03 {
+					t.Errorf("foot %d jumped %.4f m on walk start", k, p.Sub(last[k]).Len())
+				}
+				last[k] = p
+			}
+		}
+	})
+	t.Run("incline", func(t *testing.T) {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		ground := func(x, z float32) float32 { return .16*x - .12*z }
+		for i := -60; i <= 120; i++ {
+			yaw := float32(max(i, 0)) * math.Pi / 120
+			if i > 60 {
+				yaw = math.Pi - yaw
+			}
+			a.UpdateOnGround(time.Second/60, math3d.RotateY(yaw), toonchar.AnimState{Time: float32(i+60) / 60}, ground)
+			if i < 0 {
+				continue
+			}
+			for _, j := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+				for _, z := range []float32{-.065, .065, .155} {
+					p := a.JointWorld(j).TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[j][13], Z: z})
+					if clearance := p.Y - ground(p.X, p.Z); clearance < -.006 {
+						t.Fatalf("foot %d sunk %.4f m into slope at frame %d", j, -clearance, i)
+					}
+				}
+			}
+		}
+	})
+	for _, hz := range []int{20, 60, 120} {
+		for _, rate := range []float32{-2 * math.Pi, -math.Pi / 2, math.Pi / 2, 2 * math.Pi} {
+			a := toonchar.NewVRMAnimator(avatar.Rig)
+			a.SetMocap(lib)
+			dt := time.Second / time.Duration(hz)
+			flat := func(x, z float32) float32 { return 0 }
+			var prev, baseline [2]math3d.Vec3
+			var peaks [2]float32
+			var slip float32
+			for i := -hz; i <= 2*hz; i++ {
+				yaw := float32(3.05) + rate*float32(min(max(i, 0), hz))/float32(hz)
+				velocity := float32(0)
+				if i > 0 && i <= hz {
+					velocity = rate
+				}
+				root := math3d.RotateY(yaw)
+				a.UpdateOnGround(dt, root, toonchar.AnimState{Time: float32(i+hz) / float32(hz), YawVel: velocity}, flat)
+				var motion [2]float32
+				for k, j := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+					p := a.JointWorld(j).TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[j][13], Z: .065})
+					if i == 0 {
+						baseline[k] = p
+					}
+					if i > 0 {
+						peaks[k] = max(peaks[k], p.Y-baseline[k].Y)
+						motion[k] = float32(math.Hypot(float64(p.X-prev[k].X), float64(p.Z-prev[k].Z)))
+						if i == 2*hz && math.Abs(float64(p.Y-baseline[k].Y)) > .01 {
+							t.Errorf("foot %d did not settle: %v", k, p)
+						}
+					}
+					prev[k] = p
+				}
+				if i > 0 && i <= hz {
+					slip += min(motion[0], motion[1])
+				}
+			}
+			t.Logf("%d Hz rad/s %.2f support travel %.5f lifts %v", hz, rate, slip, peaks)
+			if slip > .04 || min(peaks[0], peaks[1]) < .02 {
+				t.Errorf("turn missing support or alternating steps at %d Hz", hz)
+			}
+		}
+	}
+}
