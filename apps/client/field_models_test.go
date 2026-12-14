@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -249,7 +250,7 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"copse", "willow", "grassland", "scrub", "snow_spruce", "flower_cherry", "date_palm", "white_villa", "cypress", "bougainvillea", "oats", "lupine", "petals"} {
-		m := botanicalMesh(name)
+		m := toonchar.BotanicalMesh(name)
 		if len(m.Indices)/3 > 1800 {
 			t.Fatalf("%s exceeds the foliage budget: %d triangles", name, len(m.Indices)/3)
 		}
