@@ -1403,6 +1403,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 		anim.paletteReady = true
 		anim.lastJoints = joints
 	}
+	start := len(r.charDraws)
 	look := r.resolveVRMLook(dev, wear.hairHex, wear.eyeHex)
 	replaceModernClothes := r.vrmWardrobe != nil && len(r.vrmWardrobe.outfitPartsFor(wear.outfitModel)) > 0
 	for i, part := range r.vrmParts {
@@ -1428,7 +1429,83 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 		wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobe, r.vrmWardrobeMats, wear, 0.0014, "world.wardrobe")
 		r.charDraws = appendVRMWardrobeDraws(r.charDraws, r.vrmWardrobe, wMats, anim.palette, wear, shielded, r.matShieldChar)
 	}
+	if len(joints) == toonchar.VRMJointCount && start < len(r.charDraws) {
+		r.vrmRanges = append(r.vrmRanges, vrmDrawRange{start: start, end: len(r.charDraws), joints: joints})
+	}
 	return joints
+}
+
+type vrmDrawRange struct {
+	start, end int
+	joints     []math3d.Mat4
+}
+
+// Draw one layer at a time so different irises stay below their highlights and do not prevent later shared layers from batching. Only the leading consecutive actors can share an instance draw starting at palette slot zero.
+func (r *toonRenderer) packVRMLayers(group []vrmDrawRange) []toonchar.Draw {
+	out := r.vrmScratch[:0]
+	for layer := 0; ; layer++ {
+		start := len(out)
+		for i, actor := range group {
+			if actor.start+layer >= actor.end {
+				continue
+			}
+			d := r.charDraws[actor.start+layer]
+			if i > 0 && len(out) == start+1 {
+				first := &out[start]
+				other := d
+				other.SkinPalette = first.SkinPalette
+				other.VRMInstances = first.VRMInstances
+				if max(first.VRMInstances, 1) == uint32(i) && *first == other {
+					first.VRMInstances = uint32(i + 1)
+					continue
+				}
+			}
+			out = append(out, d)
+		}
+		if len(out) == start {
+			break
+		}
+	}
+	r.vrmScratch = out
+	return out
+}
+
+// Keep the leading actor in slot zero, so its unbatched layers and subsequent distant-LOD frames still read its own pose.
+func (r *toonRenderer) batchVRMCharacters(dev *gpu.Device) error {
+	const stride = toonchar.VRMJointCount
+	const limit = render3d.MaxSkinJoints / stride
+	draws := r.charDraws
+	read, write := 0, 0
+	for i := 0; i < len(r.vrmRanges); {
+		next := i + 1
+		for next < len(r.vrmRanges) && next-i < limit && r.vrmRanges[next].start == r.vrmRanges[next-1].end {
+			next++
+		}
+		group := r.vrmRanges[i:next]
+		i = next
+		if len(group) < 2 {
+			continue
+		}
+		start, end := group[0].start, group[len(group)-1].end
+		packed := r.packVRMLayers(group)
+		if len(packed) == end-start {
+			continue
+		}
+		for j, actor := range group {
+			copy(r.vrmJoints[j*stride:], actor.joints)
+		}
+		if err := draws[start].SkinPalette.Update(dev, r.vrmJoints[:len(group)*stride]); err != nil {
+			return err
+		}
+		write += copy(draws[write:], draws[read:start])
+		write += copy(draws[write:], packed)
+		read = end
+	}
+	if read > 0 {
+		write += copy(draws[write:], draws[read:])
+		r.charDraws = draws[:write]
+	}
+	return nil
 }
 
 func vrmWeaponForClass(classIdx uint8, presetIdx int) string {

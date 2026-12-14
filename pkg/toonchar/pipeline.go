@@ -49,6 +49,8 @@ struct SkinnedToonSceneUniform {
 	face_params: vec4<f32>,
 }
 
+// One VRMJointCount block per instance. Regular meshes always use instance zero.
+const vrm_joint_count: u32 = 25u;
 struct SkinPalette {
 	joints: array<mat4x4<f32>, 128>,
 }
@@ -159,12 +161,13 @@ fn toon_quantize_band(ndl: f32, bands: f32, smoothness: f32) -> f32 {
 }
 
 @vertex
-fn vs_main(in: SkinnedVertexIn) -> SkinnedToonOut {
+fn vs_main(in: SkinnedVertexIn, @builtin(instance_index) instance: u32) -> SkinnedToonOut {
 	var out: SkinnedToonOut;
-	let world = skin_position(in.pos, in.joints, in.weights);
+	let joints = in.joints + vec4<u32>(instance * vrm_joint_count);
+	let world = skin_position(in.pos, joints, in.weights);
 	out.clip = camera.view_proj * vec4<f32>(world, 1.0);
 	out.world_pos = world;
-	out.world_normal = skin_normal(in.normal, in.joints, in.weights);
+	out.world_normal = skin_normal(in.normal, joints, in.weights);
 	out.uv = in.uv;
 	return out;
 }
@@ -297,10 +300,11 @@ struct SkinnedOutlineOut {
 }
 
 @vertex
-fn vs_outline(in: SkinnedVertexIn) -> SkinnedOutlineOut {
+fn vs_outline(in: SkinnedVertexIn, @builtin(instance_index) instance: u32) -> SkinnedOutlineOut {
 	var out: SkinnedOutlineOut;
-	let world_pos = skin_position(in.pos, in.joints, in.weights);
-	let world_n = skin_normal(in.normal, in.joints, in.weights);
+	let joints = in.joints + vec4<u32>(instance * vrm_joint_count);
+	let world_pos = skin_position(in.pos, joints, in.weights);
+	let world_n = skin_normal(in.normal, joints, in.weights);
 	let width = material.rim_outline.w;
 	if (material.flags.y > 0.5) {
 		let base_clip = camera.view_proj * vec4<f32>(world_pos, 1.0);
@@ -341,6 +345,8 @@ type Draw struct {
 	Mesh        *render3d.GPUSkinnedMesh
 	Material    *render3d.GPUToonMaterial
 	SkinPalette *render3d.GPUSkinPalette
+	// VRMInstances uses consecutive VRMJointCount blocks from SkinPalette. Zero keeps the ordinary single-mesh path.
+	VRMInstances uint32
 	// FaceSDF switches the fragment shader to anime face SDF shadow mapping,
 	// reading the SDF threshold texture from Material's RampTexture slot.
 	FaceSDF     bool
@@ -383,6 +389,7 @@ type Renderer struct {
 	staging     []byte
 	slotIndices []int
 	cursor      int
+	drawCalls   int
 }
 
 // NewRenderer creates the skinned toon and outline GPU pipelines scoped to cx.
@@ -533,9 +540,30 @@ func (r *Renderer) Valid() bool {
 	return r != nil && r.toonPipe != nil && r.toonPipe.Valid() && r.outlinePipe != nil && r.outlinePipe.Valid()
 }
 
+// DrawCalls counts both outline and surface commands since Begin.
+func (r *Renderer) DrawCalls() int { return r.drawCalls }
+
+func (r *Renderer) drawMesh(pass *gpu.RenderPass, d *Draw) {
+	if !d.Mesh.Valid() {
+		return
+	}
+	r.drawCalls++
+	if d.VRMInstances <= 1 {
+		d.Mesh.Draw(pass)
+		return
+	}
+	d.Mesh.Bind(pass)
+	if d.Mesh.Indexed() {
+		pass.DrawIndexedInstanced(d.Mesh.IndexCount(), d.VRMInstances, 0, 0, 0)
+	} else {
+		pass.DrawInstanced(d.Mesh.VertexCount(), d.VRMInstances, 0, 0)
+	}
+}
+
 // Begin resets the per-frame dynamic scene slot cursor.
 func (r *Renderer) Begin() {
 	r.cursor = 0
+	r.drawCalls = 0
 }
 
 // Draw submits skinned outline and cel-shaded draws into pass.
@@ -591,6 +619,9 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 
 	for i := range draws {
 		d := &draws[i]
+		if d.VRMInstances > 1 && (d.VRMInstances > render3d.MaxSkinJoints/VRMJointCount || d.Mesh == nil || d.Mesh.JointCount() != VRMJointCount || d.SkinPalette == nil || d.SkinPalette.JointCount() < int(d.VRMInstances)*VRMJointCount) {
+			return fmt.Errorf("toonchar: invalid VRM palette for %d instances", d.VRMInstances)
+		}
 		fwd := d.HeadForward
 		if fwd == (math3d.Vec3{}) {
 			fwd = math3d.Vec3{Z: 1}
@@ -675,7 +706,7 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 			pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
 			lastPal = d.SkinPalette
 		}
-		d.Mesh.Draw(pass)
+		r.drawMesh(pass, d)
 	}
 
 	// Pass 2: skinned cel-shaded surfaces (and face SDF surfaces).
@@ -702,7 +733,7 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 			pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
 			lastPal = d.SkinPalette
 		}
-		d.Mesh.Draw(pass)
+		r.drawMesh(pass, d)
 	}
 	return nil
 }

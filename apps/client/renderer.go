@@ -456,6 +456,9 @@ type toonRenderer struct {
 
 	envDraws               []toonchar.EnvDraw
 	charDraws              []toonchar.Draw
+	vrmRanges              []vrmDrawRange
+	vrmScratch             []toonchar.Draw
+	vrmJoints              [render3d.MaxSkinJoints]math3d.Mat4
 	shadowCasters          []shadowCaster
 	hubStaticProps         []staticProp
 	hubFountainProps       []staticProp
@@ -1749,6 +1752,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 
 	r.envDraws = r.envDraws[:0]
 	r.charDraws = r.charDraws[:0]
+	r.vrmRanges = r.vrmRanges[:0]
 	r.shadowCasters = r.shadowCasters[:0]
 	r.trailPipe.Reset()
 	hasTrails := false
@@ -2967,6 +2971,9 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		},
 	}
 
+	if err := r.batchVRMCharacters(dev); err != nil {
+		return sceneFrame{}, err
+	}
 	// The draw lists are complete: everything after this only encodes them into render passes.
 	r.stats = frameStats{build: time.Since(buildStart)}
 	return sceneFrame{
@@ -3118,7 +3125,7 @@ func (r *toonRenderer) encodeScene(frame *gpu.Frame, sf sceneFrame) error {
 	pass.End()
 
 	useFXAA := r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid()
-	r.stats.draws = sceneDrawCalls(r.envDraws, r.envPipe.AdditiveDrawCalls(), len(r.charDraws), r.stats.draws.shadow, !r.vfxOff, hasTrails, showParticles, r.particles, rs, useFXAA)
+	r.stats.draws = sceneDrawCalls(r.envDraws, r.envPipe.AdditiveDrawCalls(), r.charPipe.DrawCalls(), r.stats.draws.shadow, !r.vfxOff, hasTrails, showParticles, r.particles, rs, useFXAA)
 
 	if useFXAA {
 		if err := r.postStack.ApplyScene(dev, frame, r.fxaaTarget.Texture()); err != nil {
@@ -3159,7 +3166,7 @@ func countEnvDraws(draws []toonchar.EnvDraw, mode toonchar.EnvBlendMode) int {
 	return n
 }
 
-// sceneDrawCalls counts the draw calls of one frame from its finished draw lists: the shadow casters drawn this frame, the environment draws per blend pass after instancing (the additive pass only with VFX on), the character draws, the skybox, the instanced particle batches, the ribbon trails, and one full-screen draw per post stage (composite, bloom, SSAO, FXAA present). A post stage that issues several internal passes is still counted once, so the figure is a lower bound.
+// sceneDrawCalls counts the draw calls of one frame from its finished draw lists: the shadow casters drawn this frame, the environment draws per blend pass after instancing (the additive pass only with VFX on), the character surface and outline commands, the skybox, the instanced particle batches, the ribbon trails, and one full-screen draw per post stage (composite, bloom, SSAO, FXAA present). A post stage that issues several internal passes is still counted once, so the figure is a lower bound.
 func sceneDrawCalls(env []toonchar.EnvDraw, additive, chars, shadow int, vfx, trails, showParticles bool, ps *particleSystem3D, rs renderSettings, fxaa bool) drawCallCounts {
 	d := drawCallCounts{
 		shadow:    shadow,
