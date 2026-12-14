@@ -144,6 +144,9 @@ type peerAnimState struct {
 	facing         float32
 	sampleSpeed    float32
 	movingFrames   uint8
+	gapDT          float32
+	gapSpeed       float32
+	lastCombined   bool
 	lastZone       uint8
 	lastSimMoveSec float32
 	smoothSpeed    float32
@@ -194,6 +197,8 @@ func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, 
 		a.facing, a.lastSimMoveSec = p.Yaw, now
 		a.sampleSpeed, a.smoothSpeed, a.smoothYawVel = 0, 0, 0
 		a.movingFrames = 0
+		a.gapDT = 0
+		a.lastCombined = false
 		a.vrmAnim = nil
 		a.paletteReady = false
 		a.lodAccumDT = 0
@@ -204,10 +209,24 @@ func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, 
 	const continuousFrames = 6
 	const hold = .075
 	if d2 > 0.0005*0.0005 {
+		distance := float32(math.Sqrt(float64(d2)))
 		elapsed := now - a.lastSimMoveSec
-		// Use the observed cadence after a stop. One missing frame can still be a coalesced update.
-		if a.movingFrames == continuousFrames && a.sampleSpeed == 0 && (elapsed > hold || elapsed > 2.5*dt) {
-			elapsed = dt
+		combined := false
+		if a.gapDT > 0 {
+			// Compare a genuine restart with travel spanning the stationary frames. Never include a long idle interval.
+			span := dt + a.gapDT
+			errorDistance := math.Abs(float64(distance - a.gapSpeed*span))
+			combined = a.gapDT <= hold && errorDistance <= float64(.5*a.gapSpeed*a.gapDT)
+			if combined {
+				elapsed = span
+				// Consecutive combined samples indicate a switch back to sparse snapshots.
+				if a.lastCombined {
+					a.movingFrames = 0
+				}
+			} else {
+				elapsed = dt
+				a.steps.tracking = false
+			}
 		} else if elapsed > 1.5*dt || elapsed <= 0 {
 			a.movingFrames = 0
 			if elapsed > hold+dt*.5 || elapsed <= 0 {
@@ -215,10 +234,26 @@ func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, 
 			}
 		}
 		a.movingFrames = min(a.movingFrames+1, continuousFrames)
-		a.sampleSpeed = min(12, float32(math.Sqrt(float64(d2)))/elapsed)
+		a.sampleSpeed = min(12, distance/elapsed)
+		if combined {
+			// Braking already applied the exponential decay. Restore just the missing input for the held time.
+			a.smoothSpeed += a.sampleSpeed * float32(1-math.Exp(-20*float64(a.gapDT)))
+		}
+		a.lastCombined = combined
+		a.gapDT = 0
 		a.lastSimMoveSec = now
 		a.prevX, a.prevZ = p.X, p.Z
 	} else if a.movingFrames == continuousFrames || now-a.lastSimMoveSec > hold {
+		if a.movingFrames == continuousFrames {
+			if a.sampleSpeed > 0 {
+				a.gapSpeed = a.sampleSpeed
+			} else {
+				a.steps.tracking = false
+			}
+			if a.gapDT <= hold {
+				a.gapDT += dt
+			}
+		}
 		a.sampleSpeed = 0
 	}
 	a.prevY = p.Y
