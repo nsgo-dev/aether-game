@@ -35,6 +35,8 @@ type loadConfig struct {
 	rate     int
 
 	hub bool
+	// walk makes bots hold one direction for a stretch, then stop, then reverse, instead of turning every step, so consecutive same-direction inputs and stop overrides reach the server.
+	walk bool
 	// dungeonShare is the fraction of hub-mode bots that send CmdEnterDungeon once seated and spend the rest of the run fighting in their own dungeon instance.
 	dungeonShare float64
 
@@ -143,6 +145,7 @@ func main() {
 	clients := flag.Int("clients", 12, "number of concurrent simulated players")
 	rooms := flag.Int("rooms", 3, "number of tagged dungeon rooms to distribute clients across (ignored with -hub)")
 	hub := flag.Bool("hub", false, "quick-join every client into the open-world hub shards (Room \"\") instead of tagged rooms")
+	walk := flag.Bool("walk", false, "with -hub, bots hold a direction, stop and reverse in a fixed cycle instead of turning every step")
 	dungeonShare := flag.Float64("dungeon-share", 0.3, "with -hub, the fraction of bots that leave the hub for their own dungeon instance once seated")
 	duration := flag.Duration("duration", 10*time.Second, "load test duration")
 	rate := flag.Int("rate", sim.DefaultTickRate, "client input send rate in Hz")
@@ -166,6 +169,7 @@ func main() {
 		duration:      *duration,
 		rate:          *rate,
 		hub:           *hub,
+		walk:          *walk,
 		dungeonShare:  *dungeonShare,
 		authURL:       *authURL,
 		accountPrefix: *accountPrefix,
@@ -408,6 +412,20 @@ func dungeonBot(idx int, share float64) bool {
 	return math.Floor(float64(idx+1)*share) > math.Floor(float64(idx)*share)
 }
 
+// walkStep returns the bot's input for a straight-walk run: 45 steps in one direction, 5 stopped, 10 reversed, repeating, so the server sees consecutive same-direction moves, stop overrides and turns. Even bots walk along X and odd bots along Z so the crowd spread does not funnel into one line.
+func walkStep(step, idx int) (float32, float32) {
+	switch phase := step % 60; {
+	case phase >= 45 && phase < 50:
+		return 0, 0
+	case phase >= 50:
+		return -0.4, 0
+	case idx%2 == 0:
+		return 0.4, 0
+	default:
+		return 0, 0.4
+	}
+}
+
 // maxJoinRetries is how many times a bot repeats a Join the server answered with "login busy" before counting it as refused.
 const maxJoinRetries = 10
 
@@ -616,11 +634,14 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 						nextSend = now.Add(stepDur)
 					}
 					stepNum++
-					ang := float64(stepNum)*0.12 + float64(idx)
-					in := protocol.Input{
-						MoveX:    float32(math.Cos(ang)) * 0.4,
-						MoveZ:    float32(math.Sin(ang)) * 0.4,
-						TargetID: sim.BossEntityID,
+					var in protocol.Input
+					in.TargetID = sim.BossEntityID
+					if cfg.walk {
+						in.MoveX, in.MoveZ = walkStep(stepNum, idx)
+					} else {
+						ang := float64(stepNum)*0.12 + float64(idx)
+						in.MoveX = float32(math.Cos(ang)) * 0.4
+						in.MoveZ = float32(math.Sin(ang)) * 0.4
 					}
 					if stepNum%15 == 0 {
 						in.CastSlot = uint8((stepNum/15)%4 + 1)
