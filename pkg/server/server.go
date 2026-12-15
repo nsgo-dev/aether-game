@@ -822,14 +822,16 @@ func (s *Server) beginJoinVerify(res authResult) {
 	go func() {
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
+		// out, not res: the verifying goroutine may still be reading res when the timer fires.
+		var out authResult
 		select {
-		case r := <-done:
-			res = r
+		case out = <-done:
 		case <-timer.C:
-			res.err = errAuthVerifyTimeout
+			out = res
+			out.err = errAuthVerifyTimeout
 		}
 		s.authMu.Lock()
-		s.authDone = append(s.authDone, res)
+		s.authDone = append(s.authDone, out)
 		s.hasAuth.Store(true)
 		s.authMu.Unlock()
 	}()
