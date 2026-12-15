@@ -210,6 +210,7 @@ type weatherBlend struct {
 	stormFlash       float32
 	// skyExposure scales the skybox panorama: 1 at full day, darker at night (dayLighting).
 	skyExposure float32
+	nightLight  float32
 }
 
 // worldClockSource is where the weather system reads the server's time of day and weather: the live client.Session.
@@ -544,6 +545,7 @@ func composeAtmosphere(base weatherBlend, atmo biomeAtmosphere, dl dayLight) wea
 	out.charAmbIntensity = base.charAmbIntensity * dl.ambientScale
 	out.shadowStrength = base.shadowStrength * (0.5 + 0.5*dl.daylight)
 	out.skyClearColor = scaleCoreColor(base.skyClearColor, mul(atmo.skyTint, dl.skyTint))
+	out.nightLight = 1 - dl.daylight
 	out.skyExposure = max(base.skyExposure, 0.0001) * dl.skyExposure
 	return out
 }

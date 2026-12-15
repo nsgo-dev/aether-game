@@ -248,6 +248,9 @@ func TestComposedWeatherDarkensAtNight(t *testing.T) {
 	base := ws.base
 	day := composeAtmosphere(base, neutralAtmosphere, dayLighting(0.5))
 	night := composeAtmosphere(base, neutralAtmosphere, dayLighting(0))
+	if day.nightLight != 0 || night.nightLight != 1 {
+		t.Fatalf("plaza light strength at noon and midnight: %.2f, %.2f", day.nightLight, night.nightLight)
+	}
 	if night.sunIntensity >= day.sunIntensity*0.5 || night.skyExposure >= day.skyExposure*0.5 {
 		t.Fatalf("night sun %.2f exposure %.2f vs day %.2f / %.2f", night.sunIntensity, night.skyExposure, day.sunIntensity, day.skyExposure)
 	}

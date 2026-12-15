@@ -1419,6 +1419,7 @@ func TestCapturePlazaLighting(t *testing.T) {
 	ws := weatherOn(clock, &now)
 	state.weather = ws
 	zone, wing, biome := state.currentWeatherContext()
+	t.Logf("plaza light anchors: %d torches and %d lamps", len(state.renderer.hubTorchAnchors), len(state.renderer.hubLanternAnchors))
 	for _, scene := range []struct {
 		name  string
 		phase uint16
@@ -1429,7 +1430,11 @@ func TestCapturePlazaLighting(t *testing.T) {
 		{"night", 0, WeatherClear},
 		{"rain", 0, WeatherRain},
 		{"storm", 0, WeatherStorm},
+		{"lamps", 0, WeatherClear},
 	} {
+		if scene.name == "lamps" {
+			state.camDist, state.camPitch, state.camYaw = 6.5, .20, 2.55
+		}
 		clock.view.Phase = scene.phase
 		ws.SetManual(scene.kind)
 		ws.snapTo(scene.kind)
