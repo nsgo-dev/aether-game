@@ -18,6 +18,104 @@ func snapshotAck(t *testing.T, w *World, peer netplay.PeerID) (protocol.InputAck
 	return protocol.InputAckFor(payload, uint32(peer))
 }
 
+func TestMovementBurstSpansAtMostTwoTicks(t *testing.T) {
+	const peer = netplay.PeerID(1)
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
+	p := w.players[peer]
+	z := p.z
+	for seq := uint32(1); seq <= 8; seq++ {
+		w.ApplyInput(peer, protocol.Input{Seq: seq, MoveZ: -1, SnapshotAck: uint64(seq)})
+	}
+	for tick, want := range []uint32{7, 8, 8} {
+		w.Step()
+		ack, ok := snapshotAck(t, w, peer)
+		if !ok || ack.Seq != want {
+			t.Fatalf("tick %d: ack = %+v, want sequence %d", tick, ack, want)
+		}
+		wantZ := z - float32(min(2, tick+1))*ack.Speed/float32(w.tickRate)
+		if diff := p.z - wantZ; diff > 0.001 || diff < -0.001 {
+			t.Fatalf("tick %d: z = %v, want %v", tick, p.z, wantZ)
+		}
+	}
+}
+
+func TestMovementBurstInterrupted(t *testing.T) {
+	const peer = netplay.PeerID(1)
+	for _, tc := range []struct {
+		name string
+		next protocol.Input
+	}{
+		{"stop", protocol.Input{Seq: 3}},
+		{"turn", protocol.Input{Seq: 3, MoveX: 1}},
+		{"reverse", protocol.Input{Seq: 3, MoveZ: 1}},
+		{"change speed", protocol.Input{Seq: 3, MoveZ: -0.5}},
+		{"cast", protocol.Input{Seq: 3, MoveZ: -1, CastSlot: 1}},
+		{"press", protocol.Input{Seq: 3, MoveZ: -1, Flags: protocol.InputFlagUseHP}},
+		{"gap", protocol.Input{Seq: 4, MoveZ: -1}},
+		{"duplicate", protocol.Input{Seq: 2, MoveZ: -1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
+			p := w.players[peer]
+			w.ApplyInput(peer, protocol.Input{Seq: 1, MoveZ: -1})
+			w.ApplyInput(peer, protocol.Input{Seq: 2, MoveZ: -1})
+			w.Step()
+			x, z := p.x, p.z
+			w.ApplyInput(peer, tc.next)
+			w.Step()
+			if p.ackSeq != tc.next.Seq || p.hasInput {
+				t.Fatalf("new command delayed: ack %d, pending %v", p.ackSeq, p.hasInput)
+			}
+			if (tc.next.MoveZ == 0 && p.z != z) || (tc.next.MoveZ > 0 && p.z <= z) || (tc.next.MoveX != 0) != (p.x > x) {
+				t.Fatalf("unexpected movement: (%v,%v) -> (%v,%v)", x, z, p.x, p.z)
+			}
+			x, z = p.x, p.z
+			w.Step()
+			if p.x != x || p.z != z {
+				t.Fatal("movement continued without another input")
+			}
+		})
+	}
+}
+
+func TestMovementBurstInterruptedByRootOrLatePress(t *testing.T) {
+	const peer = netplay.PeerID(1)
+	for _, root := range []bool{false, true} {
+		w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
+		p := w.players[peer]
+		z := p.z
+		w.ApplyInput(peer, protocol.Input{Seq: 2, MoveZ: -1})
+		w.ApplyInput(peer, protocol.Input{Seq: 3, MoveZ: -1})
+		if root {
+			if !w.applyEnemyEffect("attacker", "cc-root", p.sheet, p, false) {
+				t.Fatal("root was not applied")
+			}
+		} else {
+			w.ApplyInput(peer, protocol.Input{Seq: 1, Flags: protocol.InputFlagUseHP})
+		}
+		w.Step()
+		if p.hasInput || p.ackSeq != 3 || (root && p.z != z) || (!root && !p.prevUseHP) {
+			t.Fatalf("root=%v: ack %d, pending %v, z change %v, press %v", root, p.ackSeq, p.hasInput, p.z-z, p.prevUseHP)
+		}
+	}
+}
+
+func TestMovementBurstCannotCrossTeleport(t *testing.T) {
+	const peer = netplay.PeerID(1)
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
+	p := w.players[peer]
+	w.ApplyInput(peer, protocol.Input{Seq: 1, MoveZ: -1})
+	w.ApplyInput(peer, protocol.Input{Seq: 2, MoveZ: -1})
+	w.teleportPlayer(p, p.x+1, p.z, "Arrival")
+	x, z := p.x, p.z
+	for range 2 {
+		w.Step()
+		if p.x != x || p.z != z || p.ackSeq != 2 {
+			t.Fatalf("pre-teleport input carried to arrival: (%v,%v) -> (%v,%v), ack %d", x, z, p.x, p.z, p.ackSeq)
+		}
+	}
+}
+
 func TestDelayedMovementCannotUndoStop(t *testing.T) {
 	const peer = netplay.PeerID(1)
 	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})

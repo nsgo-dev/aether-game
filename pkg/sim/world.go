@@ -134,6 +134,7 @@ type playerState struct {
 	respawnTicks       int
 	pendingInput       protocol.Input
 	hasInput           bool
+	pairedMove         bool                   // the immediately preceding sequence is an identical movement-only input
 	ackSeq             uint32                 // Input.Seq of the newest input the last tick applied, acknowledged in the snapshot (ExtTagInputAck)
 	ackSpeed           float32                // horizontal speed (m/s) the last tick moved this player at
 	ahQuery            *protocol.AuctionQuery // the player's Auction House search; nil = every listing, newest first
@@ -640,7 +641,9 @@ func (p *playerState) discardInput() {
 	if p.hasInput {
 		p.ackSeq = p.pendingInput.Seq
 		p.hasInput = false
+		p.pairedMove = false
 	}
+	p.pendingInput = protocol.Input{}
 	p.ackSpeed = 0
 }
 
@@ -727,7 +730,16 @@ func (w *World) RemovePlayer(peer netplay.PeerID) {
 	w.syncBots()
 }
 
-// ApplyInput queues the latest client input for peer, consumed on the next Step.
+// Consecutive plain moves can arrive in the same tick. Keep at most one extra step, and only when both commands have identical movement and targeting. A stop, turn or action always takes precedence.
+func pairMoves(prev, next protocol.Input) bool {
+	return prev.Seq != 0 && next.Seq != 0 && next.Seq == prev.Seq+1 &&
+		prev.CastSlot == 0 && next.CastSlot == 0 && prev.Flags == 0 && next.Flags == 0 &&
+		prev.TargetID == next.TargetID && prev.AllyTarget == next.AllyTarget && prev.Yaw == next.Yaw &&
+		prev.MoveX == next.MoveX && prev.MoveZ == next.MoveZ &&
+		float32(math.Hypot(float64(next.MoveX), float64(next.MoveZ))) > 0.05
+}
+
+// ApplyInput queues the latest client input for peer. Step consumes at most one move per tick.
 func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 	p, ok := w.players[peer]
 	if !ok || p.isBot {
@@ -745,6 +757,9 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 			p.pendingInput.CastSlot = in.CastSlot
 		}
 		p.pendingInput.Flags |= in.Flags
+		if in.CastSlot != 0 || in.Flags != 0 {
+			p.pairedMove = false
+		}
 		return
 	}
 	if p.hasInput {
@@ -753,6 +768,7 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 		}
 		in.Flags |= p.pendingInput.Flags
 	}
+	p.pairedMove = p.hasInput && pairMoves(p.pendingInput, in)
 	p.pendingInput = in
 	p.hasInput = true
 }
@@ -1131,13 +1147,19 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		}
 	}
 
+	blocked := w.ccBlocksMove(p)
 	var in protocol.Input
 	if p.hasInput {
 		in = p.pendingInput
-		p.hasInput = false
+		p.hasInput = p.pairedMove && !blocked
+		p.pairedMove = false
+		if p.hasInput {
+			// Acknowledge the earlier move now. The latest stays replaceable until the next tick.
+			in.Seq--
+		}
 		p.ackSeq = in.Seq
 	}
-	if w.ccBlocksMove(p) {
+	if blocked {
 		// Stunned or rooted: no movement, jump, glide or dash.
 		in.MoveX, in.MoveZ = 0, 0
 		in.Flags &^= protocol.InputFlagJump | protocol.InputFlagDash | protocol.InputFlagDescend

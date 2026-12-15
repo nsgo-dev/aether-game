@@ -112,6 +112,8 @@ func (w *World) teleportPlayer(p *playerState, x, z float32, label string) {
 	if p == nil {
 		return
 	}
+	// A queued input belongs to the departure point, including any second move from the same network burst.
+	p.discardInput()
 	if w.shard.role == RoleInstance {
 		// Only p leaves the instance; the server places it at the destination in a hub shard.
 		w.exitInstance(p, x, z, label)

@@ -356,6 +356,8 @@ func (r *consRig) worker(k int, rng *rand.Rand, finished *atomic.Int32) {
 				r.beginConnect(i)
 			}
 			w.Step()
+			// Give the background profile load and other rooms delivering mail a turn before spending more of the login budget.
+			runtime.Gosched()
 			continue
 		}
 		p := w.players[consPeer(i)]
