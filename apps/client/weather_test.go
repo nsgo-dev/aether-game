@@ -220,6 +220,28 @@ func TestDayLightingCurve(t *testing.T) {
 	}
 }
 
+func TestNightVisibilityAcrossWeatherAndBiomes(t *testing.T) {
+	ws := newWeatherSystem()
+	luma := func(c [3]float32) float32 { return .2126*c[0] + .7152*c[1] + .0722*c[2] }
+	for _, biome := range world.Biomes {
+		atmo := biomeIdentities[biome.ID].atmo
+		for kind := range weatherPresets {
+			ws.snapTo(WeatherKind(kind))
+			day := composeAtmosphere(ws.base, atmo, dayLighting(.5))
+			night := composeAtmosphere(ws.base, atmo, dayLighting(0))
+			// The day-to-night ratio alone misses storm presets that already start dark. Test the absolute fill incident on a shaded road and a vertical facade.
+			road := luma(night.skyAmbient)
+			wall := (road + luma(night.groundAmbient)) / 2
+			if road < .21 || wall < .17 {
+				t.Errorf("%s weather %d: night fill on road %.3f, wall %.3f", biome.Key, kind, road, wall)
+			}
+			if road >= luma(day.skyAmbient) || night.sunIntensity >= day.sunIntensity*.5 {
+				t.Errorf("%s weather %d: night lost its contrast with day", biome.Key, kind)
+			}
+		}
+	}
+}
+
 // The renderer's blend is the weather preset lit by the time of day: the same weather is darker at night than at noon, sky and sun included.
 func TestComposedWeatherDarkensAtNight(t *testing.T) {
 	ws := newWeatherSystem()

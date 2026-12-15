@@ -498,15 +498,14 @@ func dayLighting(phase float32) dayLight {
 	mix3 := func(a, b [3]float32, t float32) [3]float32 {
 		return [3]float32{a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t}
 	}
-	moonTint := [3]float32{0.62, 0.72, 1.00}
-	// Night stays a readable blue rather than black: the sky ambient and the fog are multiplied by this tint, and a darker one swallowed the town and distant scenery in near-black fog.
-	nightSky := [3]float32{0.46, 0.54, 0.80}
+	moonTint := [3]float32{0.75, 0.84, 1.00}
+	nightSky := [3]float32{0.62, 0.72, 0.95}
 	white := [3]float32{1, 1, 1}
 	return dayLight{
 		lightDir:     src.Norm().Scale(-1),
 		daylight:     d,
-		keyScale:     0.22 + 0.78*d,
-		ambientScale: 0.66 + 0.34*d,
+		keyScale:     0.30 + 0.70*d,
+		ambientScale: 0.90 + 0.10*d,
 		keyTint:      mix3(mix3(moonTint, white, d), [3]float32{1.00, 0.66, 0.42}, twilight*0.55),
 		skyTint:      mix3(mix3(nightSky, white, d), [3]float32{1.00, 0.72, 0.56}, twilight*0.40),
 		skyExposure:  0.30 + 0.70*d,
@@ -526,15 +525,23 @@ func composeAtmosphere(base weatherBlend, atmo biomeAtmosphere, dl dayLight) wea
 	out.sunDir = dl.lightDir
 	out.sunColor = mul(base.sunColor, dl.keyTint)
 	out.sunIntensity = base.sunIntensity * dl.keyScale
-	out.skyAmbient = mul(scale(mul(base.skyAmbient, atmo.ambientTint), dl.ambientScale), dl.skyTint)
-	out.groundAmbient = scale(mul(base.groundAmbient, atmo.ambientTint), dl.ambientScale)
+	// Cloud cover and moonlight both attenuate the same fill. Retain a share of clear-sky bounce at night so their product cannot bury the shaded side of the scene.
+	clear := weatherPresets[WeatherClear]
+	nightBounce := .4 * (1 - dl.daylight)
+	fill := func(light, reference [3]float32) [3]float32 {
+		for i := range light {
+			light[i] += (reference[i] - light[i]) * nightBounce
+		}
+		return scale(mul(light, atmo.ambientTint), dl.ambientScale)
+	}
+	out.skyAmbient = mul(fill(base.skyAmbient, clear.skyAmbient), dl.skyTint)
+	out.groundAmbient = fill(base.groundAmbient, clear.groundAmbient)
 	out.fogColor = mul(mul(base.fogColor, atmo.fogTint), dl.skyTint)
 	out.fogSunColor = mul(base.fogSunColor, dl.keyTint)
 	out.fogDensity = base.fogDensity * atmo.fogDensity
 	out.charKeyColor = mul(base.charKeyColor, dl.keyTint)
 	out.charKeyIntensity = base.charKeyIntensity * dl.keyScale
-	// Characters keep a floor of ambient light so heroes stay readable at night.
-	out.charAmbIntensity = base.charAmbIntensity * max(dl.ambientScale, 0.6)
+	out.charAmbIntensity = base.charAmbIntensity * dl.ambientScale
 	out.shadowStrength = base.shadowStrength * (0.5 + 0.5*dl.daylight)
 	out.skyClearColor = scaleCoreColor(base.skyClearColor, mul(atmo.skyTint, dl.skyTint))
 	out.skyExposure = max(base.skyExposure, 0.0001) * dl.skyExposure
