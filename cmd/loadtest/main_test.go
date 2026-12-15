@@ -123,6 +123,9 @@ func TestLoadtestCapacity50BotsMixedRooms(t *testing.T) {
 	if rep.DeltaSnapshots*2 < rep.TotalSnapshots {
 		t.Fatalf("only %d of %d snapshots were delta-compressed", rep.DeltaSnapshots, rep.TotalSnapshots)
 	}
+	if rep.CombinedAcks == 0 || rep.CombinedAcks <= rep.StandaloneAcks {
+		t.Fatalf("expected most snapshot receipts on inputs, got %d combined and %d standalone", rep.CombinedAcks, rep.StandaloneAcks)
+	}
 	// The crowded hub shard sends at 10 Hz and instances at 30 Hz; a p99 gap of a second means a bot stopped receiving.
 	if rep.SnapshotGaps.P99 > time.Second {
 		t.Fatalf("snapshot inter-arrival p99 %v, want under 1s", rep.SnapshotGaps.P99)
@@ -203,10 +206,16 @@ func TestAckLatencyMeasuresInputToAcknowledgingSnapshot(t *testing.T) {
 		t.Fatalf("%d pending inputs, want the cap %d", len(a.pending), maxPendingInputs)
 	}
 
-	// The transport wrapper notes only Input packets, by their own sequence number.
+	// Both forms of snapshot receipt count, but only inputs are timed.
 	tr := &countingTransport{Transport: sendSink{}, inputs: &ackLatency{}}
-	if err := tr.Send(1, netplay.ChannelUnreliable, protocol.EncodeInput(protocol.Input{Seq: 42})); err != nil {
+	if err := tr.Send(1, netplay.ChannelUnreliable, protocol.EncodeInput(protocol.Input{Seq: 42, SnapshotAck: 20})); err != nil {
 		t.Fatal(err)
+	}
+	if err := tr.Send(1, netplay.ChannelUnreliable, protocol.EncodeSnapshotAck(21)); err != nil {
+		t.Fatal(err)
+	}
+	if tr.combinedAcks.Load() != 1 || tr.standaloneAcks.Load() != 1 {
+		t.Fatal("expected one combined and one standalone receipt")
 	}
 	if err := tr.Send(1, netplay.ChannelReliableOrdered, protocol.EncodeCommand(protocol.Command{Kind: protocol.CmdPickupLoot})); err != nil {
 		t.Fatal(err)
