@@ -58,6 +58,8 @@ func (m *EnvMaterial) Valid() bool {
 
 // EnvSceneAtmosphere configures sunlit Windrise hemisphere lighting and aerial perspective.
 type EnvSceneAtmosphere struct {
+	// PointLights are shared by the environment passes between calls to Begin. They contribute diffuse light without extra shadow passes.
+	PointLights   []render3d.PointLight
 	SunDirection  math3d.Vec3 // direction light travels (from sun toward scene)
 	SunColor      [3]float32
 	SunIntensity  float32
@@ -96,6 +98,7 @@ type EnvRendererOptions struct {
 const (
 	envMatUniformSize   = 5 * 16  // 5 vec4 = 80 bytes
 	envSceneUniformSize = 15 * 16 // 2 mat4 (8 vec4) + 7 vec4 = 240 bytes
+	envPointLightBytes  = 32      // position/inverse range squared and linear intensity
 )
 
 const envWGSL = render3d.CameraWGSL + render3d.ShadowWGSL + `
@@ -111,7 +114,7 @@ struct EnvSceneUniform {
 	model: mat4x4<f32>,
 	normal_mat: mat4x4<f32>,
 	to_light: vec4<f32>,       // xyz=unit dir to sun, w=time
-	light_color: vec4<f32>,    // xyz=sun rgb * intensity
+	light_color: vec4<f32>,    // xyz=sun rgb * intensity, w=point light count
 	ambient_sky: vec4<f32>,    // xyz=upper hemisphere sky fill
 	ambient_ground: vec4<f32>, // xyz=lower hemisphere bounce fill
 	fog_color: vec4<f32>,      // xyz=aerial perspective azure mist, w=density
@@ -126,6 +129,33 @@ struct EnvSceneUniform {
 @group(1) @binding(4) var ramp_samp: sampler;
 
 @group(2) @binding(0) var<uniform> scene: EnvSceneUniform;
+
+struct EnvPointLight {
+	position_inv_range_sq: vec4<f32>,
+	radiance: vec4<f32>,
+}
+struct EnvPointLights {
+	items: array<EnvPointLight, 16>,
+}
+@group(2) @binding(1) var<uniform> local_lights: EnvPointLights;
+
+fn local_irradiance(pos: vec3<f32>, normal: vec3<f32>) -> vec3<f32> {
+	var light = vec3<f32>(0.0);
+	let count = u32(scene.light_color.w);
+	for (var i: u32 = 0u; i < count; i = i + 1u) {
+		let source = local_lights.items[i];
+		let delta = source.position_inv_range_sq.xyz - pos;
+		let d2 = dot(delta, delta);
+		let t = d2 * source.position_inv_range_sq.w;
+		if (t < 1.0) {
+			// Window inverse-square falloff at the light range. A finite core softens highlights on the lamp housing.
+			let fade = 1.0 - t*t;
+			let cosine = max(dot(normal, delta) / sqrt(max(d2, 0.0001)), 0.0);
+			light += source.radiance.rgb * (cosine * fade * fade / (d2 + 0.65));
+		}
+	}
+	return light;
+}
 
 struct VertexIn {
 	@location(0) pos: vec3<f32>,
@@ -347,7 +377,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 		// Hemisphere sky + meadow ground bounce ambient light.
 		let hemi = mix(scene.ambient_ground.rgb, scene.ambient_sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-		let lit_diff = albedo.rgb * (shadow_blend * scene.light_color.rgb * shadow_vis + hemi);
+		let lit_diff = albedo.rgb * (shadow_blend * scene.light_color.rgb * shadow_vis + hemi + local_irradiance(in.world_pos, n));
 
 		// Optional soft stepped specular highlight (masked by directional shadow visibility).
 		var lit_spec = vec3<f32>(0.0);
@@ -407,6 +437,9 @@ type EnvRenderer struct {
 	sceneStride uint32
 	sceneCap    int
 	sceneBuf    *gpu.Buffer
+	lightBuf    *gpu.Buffer
+	lightCount  int
+	lightData   [render3d.MaxPointLights * envPointLightBytes]byte
 	sceneGroup  *gpu.BindGroup
 	staging     []byte
 	slotIndices []int
@@ -449,6 +482,10 @@ func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*
 			Visibility:       gpu.StageVertex | gpu.StageFragment,
 			Type:             gpu.BindingUniform,
 			HasDynamicOffset: true,
+		}, {
+			Binding:    1,
+			Visibility: gpu.StageFragment,
+			Type:       gpu.BindingUniform,
 		}},
 	})
 	if err != nil {
@@ -553,7 +590,16 @@ func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*
 		capSlots = 256
 	}
 
+	// One shared block avoids duplicating the lights in every object's dynamic uniform.
+	lightBuf, err := dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label: label + ".lights", Size: render3d.MaxPointLights * envPointLightBytes,
+		Usage: gpu.UsageUniform | gpu.UsageCopyDst, Retained: opts.Retained,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: light buffer: %w", err)
+	}
 	r := &EnvRenderer{
+		lightBuf:     lightBuf,
 		cx:           cx,
 		label:        label,
 		retained:     opts.Retained,
@@ -730,9 +776,25 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 		atmo.SunColor[2] * atmo.SunIntensity,
 	}
 
+	if start == 0 {
+		r.lightCount = min(len(atmo.PointLights), render3d.MaxPointLights)
+		for i, light := range atmo.PointLights[:r.lightCount] {
+			dst := r.lightData[i*envPointLightBytes:]
+			p, c := light.Position, light.Color.Scale(light.Intensity)
+			var invRangeSq float32
+			if light.Range > 0 {
+				invRangeSq = 1 / (light.Range * light.Range)
+			}
+			putVec4(dst, p.X, p.Y, p.Z, invRangeSq)
+			putVec4(dst[16:], c.X, c.Y, c.Z, 0)
+		}
+		if r.lightCount != 0 {
+			dev.WriteBuffer(r.lightBuf, 0, r.lightData[:r.lightCount*envPointLightBytes])
+		}
+	}
 	var atmoTail [envSceneUniformSize - 128]byte
 	putVec4(atmoTail[0:], toLight.X, toLight.Y, toLight.Z, atmo.Time)
-	putVec4(atmoTail[16:], sunRGB[0], sunRGB[1], sunRGB[2], 1)
+	putVec4(atmoTail[16:], sunRGB[0], sunRGB[1], sunRGB[2], float32(r.lightCount))
 	putVec4(atmoTail[32:], atmo.SkyAmbient[0], atmo.SkyAmbient[1], atmo.SkyAmbient[2], 1)
 	putVec4(atmoTail[48:], atmo.GroundAmbient[0], atmo.GroundAmbient[1], atmo.GroundAmbient[2], 1)
 	putVec4(atmoTail[64:], atmo.FogColor[0], atmo.FogColor[1], atmo.FogColor[2], atmo.FogDensity)
@@ -853,6 +915,10 @@ func (r *EnvRenderer) ensureSceneCapacity(dev *gpu.Device, need int) error {
 			Buffer:  buf,
 			Offset:  0,
 			Size:    envSceneUniformSize,
+		}, {
+			Binding: 1,
+			Buffer:  r.lightBuf,
+			Size:    render3d.MaxPointLights * envPointLightBytes,
 		}},
 	})
 	if err != nil {

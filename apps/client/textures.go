@@ -28,6 +28,7 @@ type proceduralTextureSet struct {
 	portalFrost *image.NRGBA
 	portalGold  *image.NRGBA
 	glowMote    *image.NRGBA
+	lampGlow    *image.NRGBA
 	rainStreak  *image.NRGBA
 }
 
@@ -89,6 +90,7 @@ func cachedProceduralTextures() (*proceduralTextureSet, error) {
 		texCache.portalFrost = texPortalVeil([3]float64{0.46, 0.88, 0.98}, [3]float64{0.82, 0.94, 1.00})
 		texCache.portalGold = texPortalVeil([3]float64{0.96, 0.76, 0.32}, [3]float64{0.98, 0.88, 0.62})
 		texCache.glowMote = texGlowOrb()
+		texCache.lampGlow = texLampGlow()
 		texCache.rainStreak = texRainStreak()
 	})
 	return &texCache, texCacheErr
@@ -344,6 +346,23 @@ func texGlowOrb() *image.NRGBA {
 			r := math.Hypot(nx, ny)
 			glow := math.Pow(clamp01(1-r), 3) + .78*math.Exp(-145*math.Abs(nx*ny))*clamp01(1-r)
 			img.SetNRGBA(x, y, rgba8(1.0, 0.98, 0.90, glow))
+		}
+	}
+	return img
+}
+
+// A warm core and soft outer scatter for the additive sprites on lamps and torch bowls.
+func texLampGlow() *image.NRGBA {
+	const size = 96
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for y := range size {
+		v := (float64(y)+.5)*2/size - 1
+		for x := range size {
+			u := (float64(x)+.5)*2/size - 1
+			r2 := u*u + v*v
+			core := math.Exp(-68 * r2)
+			halo := math.Exp(-5*r2) * clamp01(1-r2)
+			img.SetNRGBA(x, y, rgba8(1, .36+.51*core, .075+.37*core, .25*halo+.74*core))
 		}
 	}
 	return img

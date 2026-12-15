@@ -6,6 +6,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
@@ -75,4 +76,59 @@ func TestStationaryShadows(t *testing.T) {
 	draw(0)
 	r.shadowsOff = false
 	draw(1)
+
+	// Keep the same receiver and shadow map while turning a lamp on, moving it behind the surface, then leaving its range.
+	sf.movingCaster = false
+	base := draw(0)
+	atmo.PointLights = []render3d.PointLight{{Position: math3d.Vec3{Y: 2}, Color: math3d.Vec3{X: 1}, Intensity: 10, Range: 5}}
+	if near := draw(0); near <= base+5 {
+		t.Fatalf("point light did not illuminate the ground: base=%d lit=%d", base, near)
+	}
+	atmo.PointLights[0].Position.Y = -2
+	if below := draw(0); below != base {
+		t.Fatalf("lamp below the ground lit its top face: %d vs %d", below, base)
+	}
+	atmo.PointLights[0].Position.Y = 6
+	if far := draw(0); far != base {
+		t.Fatalf("light escaped its radius: %d vs %d", far, base)
+	}
+	atmo.PointLights[0].Position.Y = 2
+	draw(0)
+	atmo.PointLights = nil
+	if off := draw(0); off != base {
+		t.Fatalf("point light persisted after leaving the scene: %d vs %d", off, base)
+	}
+}
+
+func TestPlazaLightsFadeAndCull(t *testing.T) {
+	var r toonRenderer
+	r.hubTorchAnchors = []math3d.Vec3{{X: 2, Y: 2}}
+	r.hubLanternAnchors = []math3d.Vec3{{Y: 3, Z: 14}}
+	var frustum viewFrustum
+	origin := math3d.Vec3{}
+	eye := math3d.Vec3{X: 2, Y: 1.75, Z: 10}
+	if got := r.plazaLights(origin, eye, frustum, 0, 0); len(got) != 0 || len(r.envDraws) != 0 {
+		t.Fatal("daylight must not submit any lamps or halos")
+	}
+	if got := r.plazaLights(origin, eye, frustum, 0, 1); len(got) != 3 || len(r.envDraws) != 2 {
+		t.Fatalf("got %d lights and %d halos", len(got), len(r.envDraws))
+	}
+	if glow := r.envDraws[0].Transform; glow[12] != eye.X || glow[13] != eye.Y || glow[14] <= 0 {
+		t.Fatal("the glow should sit on the camera side of the flame without drifting off center")
+	}
+	r.envDraws = r.envDraws[:0]
+	r.vfxOff = true
+	if got := r.plazaLights(origin, eye, frustum, 0, 1); len(got) != 3 || len(r.envDraws) != 0 {
+		t.Fatal("disabling effects should keep the lighting and remove halos")
+	}
+	if got := r.plazaLights(math3d.Vec3{X: 40}, eye, frustum, 0, .5); len(got) != 3 || got[1].Intensity <= 0 || got[1].Intensity >= 4.5 {
+		t.Fatal("distant lamps should fade smoothly at dusk")
+	}
+	if got := r.plazaLights(math3d.Vec3{X: 60}, eye, frustum, 0, 1); len(got) != 0 {
+		t.Fatal("distant town lights should be culled")
+	}
+	frustum.planes[0] = [4]float32{1, 0, 0, -7.5}
+	if got := r.plazaLights(origin, eye, frustum, 0, 1); len(got) != 1 || got[0].Position.X != r.hubTorchAnchors[0].X {
+		t.Fatal("keep only the offscreen torch whose light reaches the visible ground")
+	}
 }

@@ -445,6 +445,7 @@ type toonRenderer struct {
 	matGateFrame   *toonchar.EnvMaterial
 	districtGates  [len(world.FastTravelSpots) - world.FirstDistrict]districtGate
 	matGlowMote    *toonchar.EnvMaterial
+	matLampGlow    *toonchar.EnvMaterial
 	matRainStreak  *toonchar.EnvMaterial
 	matRainSplash  *toonchar.EnvMaterial
 	matSnowflake   *toonchar.EnvMaterial
@@ -476,6 +477,7 @@ type toonRenderer struct {
 	hubTorchAnchors        []math3d.Vec3
 	hubSakuraAnchors       []math3d.Vec3
 	hubLanternAnchors      []math3d.Vec3
+	hubLights              [render3d.MaxPointLights]render3d.PointLight
 	hubFrostCrystalAnchors []math3d.Vec3
 	dungeonStaticProps     [3][]staticProp
 	dungeonCanopyProps     []staticProp
@@ -842,6 +844,10 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return err
 	}
+	texLamp, err := uploadSRGB("tex.lamp", texSet.lampGlow)
+	if err != nil {
+		return err
+	}
 	texRainStreak, err := uploadSRGB("tex.rain.streak", texSet.rainStreak)
 	if err != nil {
 		return err
@@ -1041,6 +1047,11 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	if r.matGlowMote, err = makeEnv("env.mote", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{0.85, 0.98, 0.88, 0.78}, BaseTexture: texMote, Emissive: 1.0, FogStrength: 0.3,
+	}); err != nil {
+		return err
+	}
+	if r.matLampGlow, err = makeEnv("env.lamp", toonchar.EnvMaterialDesc{
+		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texLamp, Emissive: 1,
 	}); err != nil {
 		return err
 	}
@@ -2999,6 +3010,9 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		FogStart:      wb.fogStart,
 		Time:          elapsedSec,
 	}
+	if snap.Zone == protocol.ZoneHub && !isCleanVista && !lobbyPreview {
+		atmo.PointLights = r.plazaLights(focus, cam.Pos, frustum, camYaw, wb.nightLight)
+	}
 	if isFrost {
 		atmo.FogColor = [3]float32{
 			min(float32(1), atmo.FogColor[0]*0.45+0.42),
@@ -3050,6 +3064,44 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		hasTrails:     hasTrails,
 		showParticles: showParticles,
 	}, nil
+}
+
+// plazaLights returns the visible light volumes, including sources just outside the camera that still illuminate the ground.
+func (r *toonRenderer) plazaLights(focus, eye math3d.Vec3, frustum viewFrustum, yaw, night float32) []render3d.PointLight {
+	if night <= 0 {
+		return nil
+	}
+	lights := r.hubLights[:0]
+	add := func(p, color math3d.Vec3, radius, intensity, housingRadius float32) {
+		if len(lights) == cap(lights) || !frustum.intersectsSphere(p.X, p.Y, p.Z, radius) {
+			return
+		}
+		fade := night * (1 - smoothstepF(32*32, 48*48, p.Sub(focus).LenSq()))
+		if fade <= 0 {
+			return
+		}
+		lights = append(lights, render3d.PointLight{Position: p, Color: color, Intensity: intensity * fade, Range: radius})
+		if housingRadius > 0 && !r.vfxOff && frustum.intersectsSphere(p.X, p.Y, p.Z, 1.2) {
+			// Keep the glow in front of the opaque housing along the sightline, so its center stays on the flame.
+			center := p.Add(eye.Sub(p).Norm().Scale(housingRadius))
+			size := 1.15 * float32(math.Sqrt(float64(fade)))
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh: r.vDiscMesh, Material: r.matLampGlow, Blend: toonchar.EnvAdditive,
+				Transform: trsYMat4(center.X, center.Y, center.Z, yaw, size, size, 1),
+				Normal:    math3d.Mat4Identity(), HasNormal: true,
+			})
+		}
+	}
+	// Cool light inside the fountain picks out the lip and spray between the two warm bowls.
+	add(math3d.Vec3{Y: 2.4, Z: -3.8}, math3d.Vec3{X: .10, Y: .76, Z: 1}, 5.6, 6.2, 0)
+	for _, p := range r.hubTorchAnchors {
+		p.Y -= .25 // The ember emitter sits above the flame center.
+		add(p, math3d.Vec3{X: 1, Y: .39, Z: .095}, 6.4, 9, .42)
+	}
+	for _, p := range r.hubLanternAnchors {
+		add(p, math3d.Vec3{X: 1, Y: .56, Z: .19}, 7, 10, .23)
+	}
+	return lights
 }
 
 // Reuse a stationary hub shadow map until a nearby caster moves or the
