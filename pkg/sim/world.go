@@ -256,6 +256,7 @@ type World struct {
 	difficulty      uint8
 	encounterTicks  uint64
 	encounterState  uint8
+	pendingVictory  *victorySave
 	resetTicks      int
 	fillBots        bool
 	forceFiveMan    bool
@@ -782,6 +783,15 @@ func (w *World) Step() {
 	dt := float32(1.0 / float64(w.tickRate))
 	peerIDs := w.sortedPeerIDs()
 
+	// Keep mail delivery running above: it can release a hold on the party's save.
+	if w.pendingVictory != nil {
+		for _, p := range w.humanPlayers {
+			p.discardInput()
+		}
+		w.pollVictorySave()
+		return
+	}
+
 	// Check for explicit restart request (room leader only when multiple humans are present).
 	for _, p := range w.humanPlayers {
 		if p.hasInput && p.pendingInput.Flags&protocol.InputFlagRestart != 0 {
@@ -866,9 +876,16 @@ func (w *World) Step() {
 		w.boss.castKind = bossCastNone
 		w.boss.castTicks = 0
 		w.boss.castTotal = 0
+		// A volatile world has no durable commit to await. Keep its simulation independent of background writer scheduling.
+		if w.saves != nil {
+			if _, volatile := w.saves.Inner().(*progression.MemoryStore); !volatile {
+				w.pendingVictory = &victorySave{started: w.tick}
+			}
+		}
 		w.awardVictoryRewards()
 		// Revive after rewards are settled so reward eligibility still sees who died during the fight.
 		w.reviveFallenAfterVictory(peerIDs)
+		w.persistProfilesAtomic(w.humanPlayers...)
 		return
 	}
 	if len(peerIDs) > 0 && w.aliveCount(peerIDs) == 0 {
@@ -2841,6 +2858,10 @@ func (w *World) pickBossTarget(peerIDs []netplay.PeerID) *playerState {
 }
 
 func (w *World) emitEvent(ev protocol.CombatEvent) {
+	if w.pendingVictory != nil && ev.Kind == protocol.EventLootDrop {
+		w.pendingVictory.loot = append(w.pendingVictory.loot, ev)
+		return
+	}
 	if ev.Kind == protocol.EventReaction && ev.SourcePeer != 0 {
 		if sp := w.players[netplay.PeerID(ev.SourcePeer)]; sp != nil && !sp.isBot && sp.profile != nil {
 			sp.profile.Achievements.Stats.TotalReactions++
@@ -3201,7 +3222,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 		Zone:           w.zone,
 		EncounterIndex: w.encounterIdx,
 		Difficulty:     w.difficulty,
-		EncounterState: w.encounterState,
+		EncounterState: w.publishedEncounterState(),
 		EncounterSec:   float32(w.encounterTicks) * invTickRate,
 		IsRaid:         enc.IsRaid,
 		RaidBossIdx:    uint8(enc.RaidBossIdx),

@@ -14,6 +14,97 @@ import (
 
 const rewardTestFightTicks = 600
 
+func TestVictoryWaitsForPartySave(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)
+	store := &batchFailStore{MemoryStore: progression.NewMemoryStore()}
+	q := progression.NewSaveQueue(store)
+	w.SetStore(q)
+	q.Hold(ps[1].name)
+	t.Cleanup(func() {
+		q.Release(ps[1].name)
+		_ = q.Close()
+	})
+	w.encounterTicks = rewardTestFightTicks
+	for _, p := range ps {
+		fullParticipation(p)
+	}
+	_ = w.boss.sheet.SetBase("health", 0)
+	w.Step()
+	if !q.Queued(ps[0].name) || !q.Queued(ps[1].name) {
+		t.Fatal("the whole party must be queued on the kill tick")
+	}
+	leader := ps[0].peerID
+	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdReturnHub})
+	for i := 1; i <= w.tickRate*3; i++ {
+		w.ApplyInput(leader, protocol.Input{Seq: uint32(i), MoveX: 1, Flags: protocol.InputFlagRestart})
+		w.Step()
+		snap := w.Snapshot()
+		if snap.Zone != protocol.ZoneDungeon || snap.EncounterState == protocol.EncounterVictory || snap.Boss.HP != 0 || len(w.DrainProfileUpdates()) != 0 {
+			t.Fatal("published or reset the victory before the party save")
+		}
+		for _, ev := range snap.Events {
+			if ev.Kind == protocol.EventLootDrop {
+				t.Fatal("published loot before the party save")
+			}
+		}
+		if ack, ok := snapshotAck(t, w, leader); !ok || ack.Seq != uint32(i) || ack.Speed != 0 {
+			t.Fatalf("input stalled during settlement: %+v", ack)
+		}
+	}
+	if got := len(w.DrainDirectChats()); got != len(ps) {
+		t.Fatalf("slow save notices = %d, want one per player", got)
+	}
+	if _, ok, err := store.Load(ps[0].name); err != nil || ok {
+		t.Fatalf("partial party write: found=%v err=%v", ok, err)
+	}
+	store.setFail(100)
+	q.Release(ps[1].name)
+	if err := q.Flush(); err == nil {
+		t.Fatal("expected the party batch to fail")
+	}
+	w.Step()
+	if w.Snapshot().EncounterState == protocol.EncounterVictory || len(w.DrainProfileUpdates()) != 0 {
+		t.Fatal("published the victory after a failed write")
+	}
+	store.setFail(0)
+	if err := q.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	w.Step()
+	updates := w.DrainProfileUpdates()
+	loot := make(map[uint32]int)
+	for _, ev := range w.Snapshot().Events {
+		if ev.Kind == protocol.EventLootDrop {
+			loot[ev.SourcePeer]++
+		}
+	}
+	for _, p := range ps {
+		saved, ok, err := store.Load(p.name)
+		if err != nil || !ok || saved.Clears != 1 || updates[p.peerID].LastClear == nil || loot[uint32(p.peerID)] != 1 {
+			t.Fatalf("incomplete settlement for %s: saved=%v clears=%d err=%v", p.name, ok, saved.Clears, err)
+		}
+	}
+	q.Hold(ps[1].name)
+	w.persistProfileNow(ps[1])
+	for range w.tickRate {
+		w.Step()
+		if w.Snapshot().EncounterState != protocol.EncounterVictory {
+			t.Fatal("a later save hid the settlement")
+		}
+	}
+	// Other updates (including achievement unlocks) can legitimately follow a clear.
+	for _, p := range ps {
+		if p.profile.Clears != 1 || p.profile.Gold != int(updates[p.peerID].Gold) || p.profile.XP != int(updates[p.peerID].XP) {
+			t.Fatalf("replayed rewards for %s", p.name)
+		}
+	}
+	for _, ev := range w.Snapshot().Events {
+		if ev.Kind == protocol.EventLootDrop {
+			t.Fatal("replayed loot after the original events expired")
+		}
+	}
+}
+
 // fullParticipation marks p as present, alive and contributing for the whole rewardTestFightTicks fight.
 func fullParticipation(p *playerState) {
 	p.part = encounterParticipation{presentTicks: rewardTestFightTicks, aliveTicks: rewardTestFightTicks}
