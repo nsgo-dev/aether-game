@@ -9,10 +9,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Every Linux job runs on a Cirun GCP Spot VM (nsgo-dev/.cirun) named by the repository variable LINUX_RUNNER, so this repository's own pull requests and pushes take none of the organization's shared hosted runners; the run-id suffix ties each VM to its run. Fork pull requests get no repository variables and fall back to ubuntu-latest. setup-go's cache key includes the runner's ImageOS, which GitHub's image sets and the Cirun VM does not, so a cache built on one never restores on the other (Go's build cache keys packages by directory, and the VM runs as runnerx in another work directory).
 jobs:
   # gofmt -l must print nothing: any listed file fails the job.
   gofmt:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -79,7 +80,7 @@ jobs:
 
   # Statement coverage floors (scripts/coverage-check.sh): 75% for pkg/sim, pkg/protocol, pkg/server, pkg/progression and pkg/auth, 50% for the apps/client logic files. The numbers are printed in the log and in the job summary; any package below its floor fails the job.
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -107,7 +108,7 @@ jobs:
 
   # The release web client (GOOS=js GOARCH=wasm, go tool nsgo build -target web) must stay within 25 MiB gzip for everything the browser downloads before the login screen (scripts/web-size-check.sh).
   web-size:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -131,7 +132,7 @@ jobs:
             goarch: arm64
           - goos: js
             goarch: wasm
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -153,7 +154,7 @@ jobs:
 
   # Every pkg/protocol decoder has a native fuzz target (scripts/fuzz-protocol.sh runs them one by one): 30 s each on main, a short smoke on pull requests.
   protocol-fuzz:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -175,7 +176,7 @@ jobs:
 
   # A real dedicated server binary (CGO_ENABLED=0) on loopback, driven by cmd/loadtest bots over WebSocket; any BREACH fails the job.
   loadtest-smoke:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -187,7 +188,7 @@ jobs:
 
   # The distroless server image: builds, stays under 40 MB, runs as non-root, and exits 0 on SIGTERM (docker stop).
   container:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Build and check the image
@@ -211,7 +212,7 @@ jobs:
             target: package-linux
             artifact: aether-client-linux
             path: dist/packages/linux
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -250,7 +251,7 @@ jobs:
             target: vet-android
           - os: macos-latest
             target: vet-ios
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
