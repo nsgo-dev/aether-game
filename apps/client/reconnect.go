@@ -395,6 +395,7 @@ func (a *clientApp) returnToCharSelect(reason string) {
 
 func init() {
 	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"local.disconnected":       "本地连接已断开，请重新进入世界。",
 		"reconnect.title":          "与服务器的连接已断开",
 		"reconnect.wait":           "%d 秒后进行第 %d 次重连",
 		"reconnect.dialing":        "正在进行第 %d 次重连...",
@@ -409,6 +410,7 @@ func init() {
 		"reconnect.sessionexpired": "与服务器断开连接，且登录已失效，请重新登录",
 	})
 	RegisterLocaleStrings(localeEn, map[string]string{
+		"local.disconnected":       "Local connection lost. Please enter the world again.",
 		"reconnect.title":          "Connection to the server lost",
 		"reconnect.wait":           "Reconnect attempt %[2]d in %[1]d s",
 		"reconnect.dialing":        "Reconnect attempt %d...",

@@ -119,6 +119,8 @@ type staticProp struct {
 	draw      toonchar.EnvDraw
 }
 
+const shadowHalfBox = float32(36.0)
+
 type shadowCaster struct {
 	mesh      *render3d.GPUMesh
 	transform math3d.Mat4
@@ -440,6 +442,8 @@ type toonRenderer struct {
 	matPortalAzure *toonchar.EnvMaterial
 	matPortalFrost *toonchar.EnvMaterial
 	matPortalGold  *toonchar.EnvMaterial
+	matGateFrame   *toonchar.EnvMaterial
+	districtGates  [len(world.FastTravelSpots) - world.FirstDistrict]districtGate
 	matGlowMote    *toonchar.EnvMaterial
 	matRainStreak  *toonchar.EnvMaterial
 	matRainSplash  *toonchar.EnvMaterial
@@ -994,6 +998,31 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texMasonry, ShadowColor: [3]float32{0.60, 0.64, 0.76}, FogStrength: 0.95,
 	}); err != nil {
 		return err
+	}
+	palette, err := uploadSRGB("tex.gate.palette", gateTexture())
+	if err != nil {
+		return err
+	}
+	if r.matGateFrame, err = makeEnv("env.gate.frame", toonchar.EnvMaterialDesc{
+		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: palette, ShadowColor: [3]float32{.62, .68, .81}, FogStrength: .9,
+	}); err != nil {
+		return err
+	}
+	for i := range r.districtGates {
+		gate := &r.districtGates[i]
+		id := world.FastTravelSpots[world.FirstDistrict+i].ID
+		if gate.frame, err = uploadMesh("aether.gate."+id, districtGateMesh(id)); err != nil {
+			return err
+		}
+		veil, err := uploadSRGB("tex.gate."+id, gateVeil(id))
+		if err != nil {
+			return err
+		}
+		if gate.veil, err = makeEnv("env.gate."+id, toonchar.EnvMaterialDesc{
+			BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: veil, Emissive: .8, FogStrength: .45,
+		}); err != nil {
+			return err
+		}
 	}
 	if r.matPortalAzure, err = makeEnv("env.portal.azure", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 0.95}, BaseTexture: texPortalAzure, Emissive: 1.0, FogStrength: 0.5,
@@ -1791,7 +1820,6 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		plazaMat = r.matAstralFloor
 	}
 
-	const shadowHalfBox = float32(36.0)
 	var movingCaster bool
 
 	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky around the player.
@@ -1986,6 +2014,8 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 					})
 				}
 			}
+
+			r.appendDistrictPortals(&frustum, focus, elapsedSec)
 
 			// Animated Domain Gateway veils, energy halos, and floating keystones (stone arches are in hubStaticProps).
 			portalGates := [3]struct {

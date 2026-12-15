@@ -725,9 +725,23 @@ func TestWorldMapZoomPinAndSkillBookModal(t *testing.T) {
 	}
 }
 
+func waitApp(t *testing.T, app *nsgotest.App, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		app.Advance(time.Second / 30)
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestDistrictMapTravel(t *testing.T) {
 	var state *clientApp
+	var ui *core.Scope
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		ui = cx
 		var node core.Node
 		state, node = newApp(cx, appOptions{room: "district-travel", name: "旅行者", startInHub: true, ephemeralSave: true})
 		return node
@@ -754,8 +768,10 @@ func TestDistrictMapTravel(t *testing.T) {
 		if i%2 == 0 {
 			app.Press("id:worldmap-travel-" + spot.ID)
 		} else {
-			sx, sy := state.worldToMapScreen(spot.X, spot.Z, worldMapViewportW, worldMapViewportH)
-			state.handleWorldMapClick(sx, sy)
+			ui.Post(func() {
+				sx, sy := state.worldToMapScreen(spot.X, spot.Z, worldMapViewportW, worldMapViewportH)
+				state.handleWorldMapClick(sx, sy)
+			})
 		}
 		wait(spot.Name, func() bool {
 			if state.worldMapOpen.Get() {

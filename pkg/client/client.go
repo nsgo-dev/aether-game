@@ -178,9 +178,14 @@ func NewSession(tr netplay.Transport, serverPeer netplay.PeerID, opts Options) *
 // Poll drains inbound packets from the transport and updates welcome/snapshot state.
 func (s *Session) Poll() {
 	now := s.now()
+	// The server retains the highest acknowledged tick. Coalesce a backlog into one acknowledgement so resuming a stalled frame cannot flood the connection.
+	var ackTick uint64
 	for {
 		pkt, ok := s.tr.Recv()
 		if !ok {
+			if ackTick != 0 {
+				_ = s.tr.Send(s.serverPeer, netplay.ChannelUnreliable, protocol.EncodeSnapshotAck(ackTick))
+			}
 			return
 		}
 		if len(pkt.Payload) == 0 {
@@ -195,6 +200,7 @@ func (s *Session) Poll() {
 			if w, err := protocol.DecodeWelcome(pkt.Payload); err == nil {
 				s.mu.Lock()
 				if w.RoomID != s.welcome.RoomID {
+					ackTick = 0
 					s.clearRaws()
 					s.interp.reset()
 				}
@@ -221,6 +227,7 @@ func (s *Session) Poll() {
 					s.opts.Room = zt.Tag
 				}
 				s.moving = true
+				ackTick = 0
 				s.hasWelcome = false
 				s.hasSnapshot = false
 				s.clearRaws()
@@ -262,14 +269,13 @@ func (s *Session) Poll() {
 				}
 				payload = raw
 			}
-			var ackTick uint64
 			dst := &s.ring[s.freeIdx]
 			if err := protocol.DecodeSnapshotInto(payload, dst); err == nil {
 				// A late snapshot of a previous room is dropped: its tick numbering is unrelated to the current room's.
 				staleRoom := s.hasWelcome && s.welcome.RoomID != 0 && dst.RoomID != s.welcome.RoomID
 				if !staleRoom {
 					s.keepRaw(dst.Tick, payload)
-					ackTick = dst.Tick
+					ackTick = max(ackTick, dst.Tick)
 				}
 				fresh := !staleRoom && (!s.hasSnapshot || dst.Tick > s.ring[s.curIdx].Tick)
 				if fresh {
@@ -288,10 +294,6 @@ func (s *Session) Poll() {
 				}
 			}
 			s.mu.Unlock()
-			if ackTick != 0 {
-				// The acknowledgement lets the server send the following snapshots as deltas against this one; servers that predate deltas ignore it.
-				_ = s.tr.Send(s.serverPeer, netplay.ChannelUnreliable, protocol.EncodeSnapshotAck(ackTick))
-			}
 		case protocol.MsgProfile:
 			if prof, err := protocol.DecodeProfile(pkt.Payload); err == nil {
 				mergeQuestExt(&prof)

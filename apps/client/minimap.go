@@ -811,6 +811,17 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 			d.SetFillColor(pt.color).Fill()
 		}
 
+		for _, g := range world.DistrictPortals {
+			x, y := toMap(g.X, g.Z)
+			if (x-cx)*(x-cx)+(y-cy)*(y-cy) > rClipSq {
+				continue
+			}
+			size := min(4, max(2, scale*1.8))
+			d.BeginPath().Arc(x, y, size, 0, twoPiF, false).ClosePath()
+			d.SetFillColor(aeDeepSea).Fill()
+			d.SetStrokeColor(core.RGB(districtGateColor(world.FastTravelSpots[g.District].ID))).SetLineWidth(1.5).Stroke()
+		}
+
 		// Forgemaster NPC (amber diamond) and Quest Keeper NPC (emerald diamond).
 		if filters&mmFilterNPCs != 0 {
 			fx, fy := toMap(sim.HubForgeNPCX, sim.HubForgeNPCZ)

@@ -176,6 +176,8 @@ func (c *cameraRig) step(target math3d.Vec3, yaw, pitch, want float32, cw *camer
 	want = clampZoom(want, cw)
 	pitch = clampCamPitch(pitch)
 	dt = min(max(dt, 0), 0.1)
+	// A predicted horizontal position can reach higher ground before the authoritative height arrives.
+	target.Y = max(target.Y, cw.groundAt(target.X, target.Z)+camGroundClearance+0.05)
 
 	off := c.focus.Sub(target)
 	if !c.ready || c.space != space || off.Len() > camSnapDist {

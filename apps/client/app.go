@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -1542,6 +1543,11 @@ func (a *clientApp) stepSession(in protocol.Input) {
 		return
 	}
 	if !isRemote {
+		// A closed loopback endpoint cannot deliver another authoritative snapshot. Stop predicting movement against its last terrain height.
+		if errors.Is(err, netplay.ErrClosed) {
+			a.returnToCharSelect(tr("local.disconnected"))
+			return
+		}
 		if err != nil {
 			a.connLostBanner = fmt.Sprintf("本地会话异常：%v", err)
 		}

@@ -5,10 +5,44 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
-// The session acknowledges every snapshot it decodes, expands deltas against an acknowledged snapshot it still holds, skips a delta whose base it does not hold, and forgets its bases when the server moves it to another room.
+func TestLocalSnapshotBacklogDoesNotDisconnect(t *testing.T) {
+	lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
+	defer lb.Close()
+	peer := lb.Dial()
+	sess := client.NewSession(peer, lb.LocalID(), client.Options{Name: "Traveler"})
+	defer sess.Close()
+	// Ten seconds of snapshots queued while the renderer was stalled.
+	for tick := uint64(1); tick <= 300; tick++ {
+		raw := protocol.EncodeSnapshot(protocol.Snapshot{Tick: tick, RoomID: 7, Zone: protocol.ZoneHub})
+		if err := lb.Send(peer.LocalID(), netplay.ChannelUnreliable, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sess.Poll()
+	guard := server.DefaultGuard()
+	var count int
+	var last uint64
+	for pkt, ok := lb.Recv(); ok; pkt, ok = lb.Recv() {
+		if _, err := guard.Check(pkt.From, pkt); err != nil {
+			t.Fatalf("snapshot backlog disconnected the local player at packet %d: %v", count+1, err)
+		}
+		tick, err := protocol.DecodeSnapshotAck(pkt.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count++
+		last = tick
+	}
+	if count != 1 || last != 300 {
+		t.Fatalf("got %d acknowledgements ending at %d, want only tick 300", count, last)
+	}
+}
+
+// The session acknowledges the newest decoded snapshot, skips deltas whose base it does not hold, and forgets its bases when the server moves it to another room.
 func TestSessionAcksSnapshotsAndDecodesDeltas(t *testing.T) {
 	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
 	srv := hub.AddPeer(1)
@@ -72,6 +106,7 @@ func TestSessionAcksSnapshotsAndDecodesDeltas(t *testing.T) {
 	}
 
 	// After a room move the old room's bases are gone: a delta naming one is skipped.
+	send(protocol.EncodeSnapshot(snapAt(19, 3)))
 	if err := srv.Send(2, netplay.ChannelReliableOrdered, protocol.EncodeZoneTransfer(protocol.ZoneTransfer{Kind: protocol.ZoneTransferToInstance, RoomID: 9})); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +115,9 @@ func TestSessionAcksSnapshotsAndDecodesDeltas(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = sess.Step(protocol.Input{})
-	acks()
+	if got := acks(); len(got) != 0 {
+		t.Fatalf("acknowledged previous room after transfer: %v", got)
+	}
 	inst := snapAt(20, 0)
 	inst.RoomID = 9
 	send(enc.AppendDelta(nil, 10, base, protocol.EncodeSnapshot(inst)))
