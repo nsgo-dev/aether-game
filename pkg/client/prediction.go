@@ -122,8 +122,8 @@ func (p *predictor) reconcile(ack protocol.InputAck, x, z float32, now time.Time
 	p.speed = ack.Speed
 	p.predX, p.predZ = x, z
 	p.prevX, p.prevZ = x, z
-	// Discount only replayed moves, and only by half the estimated loss. A full discount can leave the display trailing the server after release. Fresh input in push always gets a full step.
-	step := p.speed * p.dt * (1 - 0.5*p.mergedFraction)
+	// Discount only replayed moves, and only by 0.4 of the estimated loss. A full discount can leave the display trailing the server after release, while too little brings back the forward correction when a burst is not actually merged. Fresh input in push always gets a full step.
+	step := p.speed * p.dt * (1 - 0.4*p.mergedFraction)
 	for i := max(0, p.n-p.leadTicks()); i < p.n; i++ {
 		m := p.moves[(p.head+i)%maxPendingInputs]
 		p.prevX, p.prevZ = p.predX, p.predZ

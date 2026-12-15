@@ -134,7 +134,9 @@ type playerState struct {
 	respawnTicks       int
 	pendingInput       protocol.Input
 	hasInput           bool
-	pairedMove         bool                   // the immediately preceding sequence is an identical movement-only input
+	pairedMove         bool // the immediately preceding sequence is an identical movement-only input
+	queuedInput        protocol.Input
+	hasQueued          bool                   // a stop waiting to be acknowledged together with the move already queued for the next tick
 	ackSeq             uint32                 // Input.Seq of the newest input the last tick applied, acknowledged in the snapshot (ExtTagInputAck)
 	ackSpeed           float32                // horizontal speed (m/s) the last tick moved this player at
 	ahQuery            *protocol.AuctionQuery // the player's Auction House search; nil = every listing, newest first
@@ -643,7 +645,12 @@ func (p *playerState) discardInput() {
 		p.hasInput = false
 		p.pairedMove = false
 	}
+	if p.hasQueued {
+		p.ackSeq = p.queuedInput.Seq
+		p.hasQueued = false
+	}
 	p.pendingInput = protocol.Input{}
+	p.queuedInput = protocol.Input{}
 	p.ackSpeed = 0
 }
 
@@ -739,6 +746,12 @@ func pairMoves(prev, next protocol.Input) bool {
 		float32(math.Hypot(float64(next.MoveX), float64(next.MoveZ))) > 0.05
 }
 
+// pureStop reports whether an input only stops movement: it carries no direction, action, press, target or facing change.
+func pureStop(in protocol.Input) bool {
+	return in.CastSlot == 0 && in.Flags == 0 && in.TargetID == 0 && in.AllyTarget == 0 && in.Yaw == 0 &&
+		float32(math.Hypot(float64(in.MoveX), float64(in.MoveZ))) <= 0.05
+}
+
 // ApplyInput queues the latest client input for peer. Step consumes at most one move per tick.
 func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 	p, ok := w.players[peer]
@@ -751,7 +764,25 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 		return
 	}
 	w.noteInputActivity(p, in)
+	if in.Seq != 0 && pureStop(in) && p.hasInput {
+		if p.hasQueued && int32(in.Seq-p.queuedInput.Seq) > 0 {
+			p.queuedInput = in
+			return
+		}
+		if !p.hasQueued && !pureStop(p.pendingInput) && int32(in.Seq-p.pendingInput.Seq) > 0 {
+			// A stop arrived while a move was still waiting to be applied (alone or as the second step of a paired burst): keep the move for this tick and acknowledge the stop with it, so no step the client predicted is lost and the stop is not delayed.
+			p.queuedInput = in
+			p.hasQueued = true
+			return
+		}
+	}
 	if in.Seq != 0 && p.hasInput && int32(in.Seq-p.pendingInput.Seq) < 0 {
+		if pureStop(p.pendingInput) && !pureStop(in) {
+			// A stop that overtook the move before it has no direction or action of its own: apply the older input instead, and let the next input or tick end movement. Dropping the older move here loses the last step the player actually sent and shows up as a backward correction when the client reconciles.
+			p.pairedMove = false
+			p.pendingInput = in
+			return
+		}
 		// Inputs travel unreliably and may arrive out of order: an older input than the one already queued keeps its one-shot presses but must not replace the newer movement, or the acknowledged sequence (ExtTagInputAck) would go backwards.
 		if p.pendingInput.CastSlot == 0 {
 			p.pendingInput.CastSlot = in.CastSlot
@@ -768,6 +799,8 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 		}
 		in.Flags |= p.pendingInput.Flags
 	}
+	p.hasQueued = false
+	p.queuedInput = protocol.Input{}
 	p.pairedMove = p.hasInput && pairMoves(p.pendingInput, in)
 	p.pendingInput = in
 	p.hasInput = true
@@ -1151,11 +1184,22 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	var in protocol.Input
 	if p.hasInput {
 		in = p.pendingInput
-		p.hasInput = p.pairedMove && !blocked
-		p.pairedMove = false
-		if p.hasInput {
-			// Acknowledge the earlier move now. The latest stays replaceable until the next tick.
-			in.Seq--
+		paired := p.pairedMove && !blocked
+		switch {
+		case p.hasQueued:
+			// A stop arrived while the pending move still had a step to apply: apply that move now and acknowledge the stop in the same tick, so no step the client predicted is lost and the stop is not delayed.
+			in.Seq = p.queuedInput.Seq
+			p.queuedInput = protocol.Input{}
+			p.hasQueued = false
+			p.hasInput = false
+			p.pairedMove = false
+		default:
+			p.hasInput = paired
+			p.pairedMove = false
+			if paired {
+				// Acknowledge the earlier move now. The latest stays replaceable until the next tick.
+				in.Seq--
+			}
 		}
 		p.ackSeq = in.Seq
 	}
