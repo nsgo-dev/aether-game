@@ -299,6 +299,11 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 	}
 	r.vrmPalette = vpal
 	r.vrmWardrobe = newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, true, 1024, "pd.wardrobe")
+	for i, part := range av.Parts {
+		if part.Role == toonchar.VRMPartSkin && r.vrmMeshes[i] != nil {
+			r.vrmWardrobe.uploadGrip(r.vrmMeshes[i], part.Mesh)
+		}
+	}
 
 	// A bad -avatar file falls back to the default paperdoll model (the 3D world renderer logs the reason).
 	if customAv, _ := loadOptionalAvatar(avatarPath); customAv != nil {
@@ -524,7 +529,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 				continue
 			}
 			draws = append(draws, toonchar.Draw{
-				Mesh:        r.vrmMeshes[i],
+				Mesh:        r.vrmWardrobe.meshForWeapon(r.vrmMeshes[i], wear.weaponKind),
 				Material:    mats[i],
 				SkinPalette: r.vrmPalette,
 				FlatFace:    part.FlatFace,

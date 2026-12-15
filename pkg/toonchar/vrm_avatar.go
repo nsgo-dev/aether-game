@@ -1640,7 +1640,7 @@ func (a *VRMAnimator) applyWeaponStance(
 			setPre(VRMHead, -0.02*idleW, -0.12*idleW, 0)
 			setPre(VRMRightUpperArm, -0.18*idleW+0.26*runW, 0.10*idleW, -0.18-0.10*runW)
 			setPost(VRMRightLowerArm, 0.08*idleW, 0.56*idleW+0.20*runW, 0)
-			setPost(VRMRightHand, -0.06, -0.14*idleW, 0.08)
+			setPost(VRMRightHand, 0.25, 0.56*idleW, 0.08)
 			setPre(VRMLeftUpperArm, -0.10*idleW, 0, 0.10*idleW)
 			setPost(VRMLeftLowerArm, 0, -0.26*idleW, 0)
 
@@ -1653,7 +1653,7 @@ func (a *VRMAnimator) applyWeaponStance(
 			setPre(VRMHead, -0.04*idleW, -0.26*idleW, 0.03*idleW)
 			setPre(VRMRightUpperArm, 0.16*idleW+0.36*runW, -0.10*idleW, -0.34-0.12*runW)
 			setPost(VRMRightLowerArm, -0.10*idleW, 0.28*idleW+0.14*runW, 0)
-			setPost(VRMRightHand, 0.06*idleW, -0.18*idleW, -0.20*idleW)
+			setPost(VRMRightHand, 0.39*idleW, 0.58*idleW, -0.20*idleW)
 			setPre(VRMLeftUpperArm, -0.34*idleW, 0, 0.26*idleW)
 			setPost(VRMLeftLowerArm, 0, -0.58*idleW, 0)
 
@@ -1665,7 +1665,7 @@ func (a *VRMAnimator) applyWeaponStance(
 			setPre(VRMHead, 0.02*idleW, 0.08*idleW, 0)
 			setPre(VRMRightUpperArm, -0.32*idleW-0.16*runW, 0.04*idleW, -0.32-0.06*runW)
 			setPost(VRMRightLowerArm, 0, 0.72*idleW+0.44*runW, 0)
-			setPost(VRMRightHand, 0, -0.44*idleW-0.22*runW, 0.52)
+			setPost(VRMRightHand, -0.69, -0.02*idleW-0.22*runW, 0.52)
 			setPre(VRMLeftUpperArm, -0.14*idleW, 0, 0.10*idleW)
 			setPost(VRMLeftLowerArm, 0, -0.44*idleW, 0)
 
@@ -1676,7 +1676,7 @@ func (a *VRMAnimator) applyWeaponStance(
 			setPre(VRMHead, 0, 0.07*idleW, 0)
 			setPre(VRMRightUpperArm, -0.36*idleW-0.18*runW, 0.06*idleW, -0.28-0.06*runW)
 			setPost(VRMRightLowerArm, -0.08*idleW, 0.92*idleW+0.42*runW, 0)
-			setPost(VRMRightHand, 0.08*idleW, -0.24*idleW, -0.10*idleW)
+			setPost(VRMRightHand, -0.64*idleW, -0.56*idleW, -0.10*idleW)
 			setPre(VRMLeftUpperArm, -0.18*idleW, 0, 0.14*idleW)
 			setPost(VRMLeftLowerArm, 0, -0.52*idleW, 0)
 
@@ -1688,7 +1688,7 @@ func (a *VRMAnimator) applyWeaponStance(
 			setPre(VRMHead, -0.09*idleW, -0.28*idleW, 0)
 			setPre(VRMRightUpperArm, 0.14*idleW+0.28*runW, 0, -0.34-0.10*runW)
 			setPost(VRMRightLowerArm, 0.06*idleW, 0.52*idleW+0.30*runW, 0)
-			setPost(VRMRightHand, -0.08, -0.16*idleW, -0.16)
+			setPost(VRMRightHand, 0.27, 0.56*idleW, -0.16)
 			setPre(VRMLeftUpperArm, -0.46*idleW, 0, 0.26*idleW)
 			setPost(VRMLeftLowerArm, 0, -0.92*idleW, 0)
 
@@ -1701,7 +1701,7 @@ func (a *VRMAnimator) applyWeaponStance(
 			setPre(VRMHead, -0.02*idleW, -0.30*idleW-0.28*draw, 0)
 			setPre(VRMRightUpperArm, -0.52*idleW-0.24*runW-0.52*draw, 0.12*idleW, -0.38-0.18*draw)
 			setPost(VRMRightLowerArm, 0, 0.22*idleW+0.24*runW-0.18*draw, 0)
-			setPost(VRMRightHand, 0, -0.24*idleW-0.14*draw, -0.10)
+			setPost(VRMRightHand, -0.76, 0.28*idleW-0.14*draw, -0.10)
 			setPre(VRMLeftUpperArm, -0.44*idleW-0.36*draw, 0, 0.24*idleW+0.24*draw)
 			setPost(VRMLeftLowerArm, 0, -1.10*idleW-0.42*draw, 0)
 
@@ -1713,7 +1713,7 @@ func (a *VRMAnimator) applyWeaponStance(
 			setPre(VRMHead, -0.02*idleW, -0.15*idleW-0.08*aim, 0)
 			setPre(VRMRightUpperArm, -0.32*idleW-0.20*runW-0.42*aim, 0.06*idleW, -0.26-0.08*aim)
 			setPost(VRMRightLowerArm, 0, 0.48*idleW+0.28*runW-0.14*aim, 0)
-			setPost(VRMRightHand, 0, -0.10*idleW-0.10*aim, -0.08)
+			setPost(VRMRightHand, -0.60, 0.10*idleW-0.10*aim, -0.08)
 			setPre(VRMLeftUpperArm, -0.22*idleW-0.18*aim, 0, 0.16*idleW)
 			setPost(VRMLeftLowerArm, 0, -0.52*idleW-0.22*aim, 0)
 		}
