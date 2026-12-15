@@ -30,6 +30,23 @@ func TestDistrictPortalWalkIn(t *testing.T) {
 	}
 }
 
+func TestDistrictPortalStopsPairedMovement(t *testing.T) {
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{1: "Walker"})
+	p := w.players[1]
+	gate := world.DistrictPortals[0]
+	dest := world.FastTravelSpots[gate.Destination]
+	p.x, p.z = gate.X, gate.Z
+	p.y = world.GroundHeight(w.terrain, p.x, p.z)
+	w.ApplyInput(1, protocol.Input{Seq: 1, MoveZ: -1})
+	w.ApplyInput(1, protocol.Input{Seq: 2, MoveZ: -1})
+	for range 2 {
+		w.Step()
+		if p.x != dest.X || p.z != dest.Z || p.ackSeq != 2 || p.hasInput {
+			t.Fatalf("portal arrival (%v,%v) ack=%d pending=%v, want (%v,%v) and both inputs consumed", p.x, p.z, p.ackSeq, p.hasInput, dest.X, dest.Z)
+		}
+	}
+}
+
 func TestDistrictPortalRoundTrips(t *testing.T) {
 	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{1: "Leader", 2: "Walker"})
 	p, other := w.players[2], w.players[1]

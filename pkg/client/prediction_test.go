@@ -324,7 +324,7 @@ type predictionRun struct {
 	rollback  float64   // farthest backward correction on screen after release
 }
 
-func runPrediction(t *testing.T, base, jitter time.Duration, seed uint64, dropEvery int) predictionRun {
+func runPrediction(t *testing.T, base, jitter time.Duration, seed uint64, dropEvery int, serverPhase time.Duration, snapshotEvery uint64) predictionRun {
 	t.Helper()
 	w, err := sim.NewWorld(1, sim.DefaultTickRate)
 	if err != nil {
@@ -356,7 +356,7 @@ func runPrediction(t *testing.T, base, jitter time.Duration, seed uint64, dropEv
 	var startZ float32
 	var stopX float32
 	moveStart, turnAt, stopAt, end := 1*time.Second, 3*time.Second, 5*time.Second, 7*time.Second
-	nextClient, nextServer := time.Duration(0), 10*time.Millisecond
+	nextClient, nextServer := time.Duration(0), serverPhase
 	for elapsed := time.Duration(0); elapsed < end; elapsed += time.Millisecond {
 		link.now = t0.Add(elapsed)
 		if elapsed >= nextServer {
@@ -383,7 +383,9 @@ func runPrediction(t *testing.T, base, jitter time.Duration, seed uint64, dropEv
 					}
 				}
 			}
-			_ = srv.Send(2, netplay.ChannelUnreliable, protocol.EncodeSnapshot(snap))
+			if snap.Tick%snapshotEvery == 0 {
+				_ = srv.Send(2, netplay.ChannelUnreliable, protocol.EncodeSnapshot(snap))
+			}
 		}
 		if elapsed >= nextClient {
 			nextClient += tick
@@ -479,12 +481,12 @@ func TestPredictionTracksServerUnder150msRTT(t *testing.T) {
 		p95       float64
 	}{
 		{"steady", 0, 0, 0.05},
-		// ±20 ms jitter on a 33 ms tick makes two inputs land in one server tick now and then; the server applies the newer one only, so the prediction is a step or two ahead until the next acknowledgement corrects it smoothly.
+		// ±20 ms jitter on a 33 ms tick can deliver two consecutive moves together.
 		{"jitter", 20 * time.Millisecond, 0, 0.8},
 		{"jitter-and-loss", 20 * time.Millisecond, 10, 0.8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			run := runPrediction(t, 75*time.Millisecond, tc.jitter, 7, tc.dropEvery)
+			run := runPrediction(t, 75*time.Millisecond, tc.jitter, 7, tc.dropEvery, 10*time.Millisecond, 1)
 			t.Logf("maximum display error from 500 ms after release: %.3f m", run.afterStop)
 			if run.afterStop > 0.05 {
 				t.Fatalf("still %.3f m from the server after release", run.afterStop)
@@ -511,21 +513,37 @@ func TestPredictionTracksServerUnder150msRTT(t *testing.T) {
 }
 
 func TestPredictionReleaseAcrossNetworkTimings(t *testing.T) {
-	for _, dropEvery := range []int{0, 10} {
-		var movement, forward, rollback []float64
-		for seed := uint64(1); seed <= 50; seed++ {
-			run := runPrediction(t, 75*time.Millisecond, 20*time.Millisecond, seed, dropEvery)
-			if run.afterStop > 0.05 || run.settled > 0.01 || len(run.predErr) < 60 {
-				t.Fatalf("dropEvery=%d seed=%d: after 500 ms %.3f m, settled %.3f m, samples %d", dropEvery, seed, run.afterStop, run.settled, len(run.predErr))
+	// Check both full-rate snapshots and the 10 Hz cadence of crowded hubs. Vary the phase so bursts can straddle either side of a simulation tick.
+	for _, tc := range []struct {
+		every                 uint64
+		seeds                 int
+		varyPhase             bool
+		maxError, maxRollback float64
+	}{
+		{1, 50, false, 0.4, 0.65},
+		{1, 60, true, 0.4, 0.65},
+		{3, 60, true, 0.6, 0.85},
+	} {
+		for _, dropEvery := range []int{0, 10} {
+			var movement, forward, rollback []float64
+			for seed := uint64(1); seed <= uint64(tc.seeds); seed++ {
+				phase := 10 * time.Millisecond
+				if tc.varyPhase {
+					phase = time.Duration(seed%33) * time.Millisecond
+				}
+				run := runPrediction(t, 75*time.Millisecond, 20*time.Millisecond, seed, dropEvery, phase, tc.every)
+				if run.afterStop > 0.05 || run.settled > 0.01 || len(run.predErr) < 60 {
+					t.Fatalf("every=%d phase=%v dropEvery=%d seed=%d: after 500 ms %.3f m, settled %.3f m, samples %d", tc.every, phase, dropEvery, seed, run.afterStop, run.settled, len(run.predErr))
+				}
+				movement = append(movement, run.predErr...)
+				forward = append(forward, run.forward)
+				rollback = append(rollback, run.rollback)
 			}
-			movement = append(movement, run.predErr...)
-			forward = append(forward, run.forward)
-			rollback = append(rollback, run.rollback)
-		}
-		err, advance, back := percentile(movement, .95), percentile(forward, .95), percentile(rollback, .95)
-		t.Logf("dropEvery=%d p95 movement error %.3f m, forward after release %.3f m, rollback %.3f m", dropEvery, err, advance, back)
-		if err > 0.8 || advance > 0.05 || back > 1 {
-			t.Fatal("excessive prediction error or movement after release")
+			err, advance, back := percentile(movement, .95), percentile(forward, .95), percentile(rollback, .95)
+			t.Logf("every=%d varyPhase=%v dropEvery=%d p95 movement error %.3f m, forward after release %.3f m, rollback %.3f m", tc.every, tc.varyPhase, dropEvery, err, advance, back)
+			if err > tc.maxError || advance > 0.05 || back > tc.maxRollback {
+				t.Fatal("excessive prediction error or movement after release")
+			}
 		}
 	}
 }
