@@ -423,12 +423,23 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 	authenticated := 0
 	if cfg.authURL != "" {
 		api := auth.NewClient(cfg.authURL)
+		// Keep local account setup below the loopback listener backlog. The measured game connections still start together after all accounts are ready.
+		var setupSlots chan struct{}
+		if cfg.srv != nil {
+			setupSlots = make(chan struct{}, 16)
+		}
 		var authErr error
 		var errOnce sync.Once
 		for i := range ids {
+			if setupSlots != nil {
+				setupSlots <- struct{}{}
+			}
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
+				if setupSlots != nil {
+					defer func() { <-setupSlots }()
+				}
 				id, err := loginBot(ctx, api, fmt.Sprintf("%s%d", cfg.accountPrefix, idx), cfg.password, fmt.Sprintf("%s%d", cfg.accountPrefix, idx), uint8(idx%3))
 				if err != nil {
 					errOnce.Do(func() { authErr = err })
