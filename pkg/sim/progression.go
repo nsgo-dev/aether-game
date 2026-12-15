@@ -60,6 +60,9 @@ func (w *World) Zone() uint8 { return w.zone }
 
 // ApplyCommand executes a reliable low-frequency player command (equip, zone travel).
 func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
+	if w.pendingVictory != nil {
+		return
+	}
 	p, ok := w.players[peer]
 	if !ok || p.isBot {
 		return
@@ -1932,6 +1935,39 @@ func (w *World) PendingSaveRetries() int {
 	return n
 }
 
+// victorySave keeps the original party even if a member disconnects while the batch is being written.
+type victorySave struct {
+	started uint64
+	names   []string
+	loot    []protocol.CombatEvent
+}
+
+func (w *World) publishedEncounterState() uint8 {
+	if w.pendingVictory != nil {
+		return protocol.EncounterActive
+	}
+	return w.encounterState
+}
+
+// pollVictorySave publishes the profile, victory state and loot together on a tick boundary. Never wait for the database on the room goroutine.
+func (w *World) pollVictorySave() {
+	v := w.pendingVictory
+	for _, name := range v.names {
+		if failed, _ := w.saves.Failing(name); failed || w.saves.Queued(name) {
+			if w.tick-v.started == uint64(w.secToTicks(2)) {
+				for _, p := range w.humanPlayers {
+					w.pushDirectChat(p.peerID, privateSystemReply(p, "正在保存副本奖励，保存成功后将自动结算。"))
+				}
+			}
+			return
+		}
+	}
+	w.pendingVictory = nil
+	for _, ev := range v.loot {
+		w.emitEvent(ev)
+	}
+}
+
 func (w *World) awardVictoryRewards() {
 	enc := w.currentEncounter()
 	clearSec := float32(w.encounterTicks) / float32(max(1, w.tickRate))
@@ -1945,6 +1981,9 @@ func (w *World) awardVictoryRewards() {
 		p := w.players[id]
 		if p.isBot || p.profile == nil {
 			continue
+		}
+		if w.pendingVictory != nil {
+			w.pendingVictory.names = append(w.pendingVictory.names, p.name)
 		}
 		baseClear := protocol.DungeonClearView{
 			Wing:       w.encounterIdx,
@@ -2097,9 +2136,11 @@ func (w *World) markProfileNotice(peer netplay.PeerID, notice string) {
 	w.markProfileDirty(peer, notice)
 }
 
-// DrainProfileUpdates returns and clears all pending ProfileUpdate payloads for
-// human players whose progression changed since the last drain.
+// DrainProfileUpdates returns and clears pending profile changes, keeping a party's settlement queued until the save succeeds.
 func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate {
+	if w.pendingVictory != nil {
+		return nil
+	}
 	w.reportLostGrants()
 	w.reportCapNotices()
 	if len(w.dirtyProfiles) == 0 {

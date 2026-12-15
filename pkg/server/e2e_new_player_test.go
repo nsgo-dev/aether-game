@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"math"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -289,13 +292,60 @@ func joinRealm(t *testing.T, r *e2eRealm, token string, until time.Time) *e2ePla
 
 // TestE2ENewPlayerToFirstDungeonClear plays a brand-new account through the real auth service, server, simulation and client session: register, create a character, finish the tutorial, accept and turn in quests at their NPCs, clear a Normal 5-player dungeon with AI companions, and relog on a fresh server over the same SQL store to find everything saved. It uses only the client protocol: no admin commands, no test hooks, no direct profile edits.
 func TestE2ENewPlayerToFirstDungeonClear(t *testing.T) {
+	playFirstDungeonClear(t, filepath.Join(t.TempDir(), "realm.db"), nil)
+}
+
+func TestDungeonClearSurvivesProcessExit(t *testing.T) {
+	const dbEnv = "AETHER_TEST_EXIT_ON_CLEAR_DB"
+	const exitAfterClear = 23
+	if path := os.Getenv(dbEnv); path != "" {
+		playFirstDungeonClear(t, path, func(p protocol.ProfileUpdate) {
+			// Bypass normal disconnect, server shutdown and all deferred database flushes.
+			if _, err := os.Stdout.Write(protocol.EncodeProfile(p)); err != nil {
+				t.Fatal(err)
+			}
+			os.Exit(exitAfterClear)
+		})
+		t.Fatal("no settlement received")
+	}
+	path := filepath.Join(t.TempDir(), "realm.db")
+	ctx, cancel := context.WithTimeout(context.Background(), e2eBudget+10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDungeonClearSurvivesProcessExit$")
+	cmd.Env = append(os.Environ(), dbEnv+"="+path)
+	out, err := cmd.Output()
+	if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != exitAfterClear {
+		t.Fatalf("clear subprocess: %v (%s)", err, out)
+	}
+	want, err := protocol.DecodeProfile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realm := startE2ERealm(t, path)
+	login, err := realm.api.Login(ctx, e2eAccount, e2ePassword)
+	if err != nil || len(login.Characters) != 1 {
+		t.Fatalf("relogin after process exit: %v, characters %d", err, len(login.Characters))
+	}
+	again := joinRealm(t, realm, login.Characters[0].JoinToken, time.Now().Add(10*time.Second))
+	got := again.profile()
+	if got.Level != want.Level || got.XP != want.XP || got.Gold != want.Gold || got.Clears != want.Clears || got.WingClears != want.WingClears {
+		t.Fatalf("recovered level/XP/gold/clears %d/%d/%d/%d, acknowledged %d/%d/%d/%d", got.Level, got.XP, got.Gold, got.Clears, want.Level, want.XP, want.Gold, want.Clears)
+	}
+	if !slices.Equal(got.Bag, want.Bag) || got.Equipped != want.Equipped {
+		t.Fatalf("inventory after process exit: got %v %v, acknowledged %v %v", got.Bag, got.Equipped, want.Bag, want.Equipped)
+	}
+	if again.questState("daily-dungeon-run") != protocol.QuestStateReadyClaim {
+		t.Fatal("lost daily dungeon credit after process exit")
+	}
+}
+
+func playFirstDungeonClear(t *testing.T, dbPath string, onClear func(protocol.ProfileUpdate)) {
 	start := time.Now()
 	until := start.Add(e2eBudget)
 	bundle, err := data.Load()
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	dbPath := filepath.Join(t.TempDir(), "realm.db")
 	realm := startE2ERealm(t, dbPath)
 	ctx := context.Background()
 
@@ -602,6 +652,9 @@ func TestE2ENewPlayerToFirstDungeonClear(t *testing.T) {
 		t.Fatalf("the boss kill did not credit daily-dungeon-run: %s", p.state())
 	}
 	loot := cleared.LastClear.Drops
+	if onClear != nil {
+		onClear(cleared)
+	}
 
 	// Back in town, turn in the two dungeon quests at their NPCs.
 	p.command(protocol.CmdReturnHub, 0, 0)
