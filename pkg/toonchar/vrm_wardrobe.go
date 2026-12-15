@@ -457,10 +457,50 @@ func classifyKilnWardrobePart(name string) (WardrobeSlot, WardrobeTintRole, stri
 	}
 }
 
-// LoadKilnWeaponGLB decodes a Kiln / CC0 weapon .glb and binds every multi-material
-// primitive directly to base's VRMRightHand joint by solving exact rest-pose coordinates
-// against Idle_Loop frame 0 so the grip sits cleanly in the palm, blades/axe-heads orient
-// edge-forward (never stabbing sideways into the dress), and every weapon clears wide skirts.
+// Wardrobe handles run along model Y. Map that axis across the palm (rest +/-Z), then let the animated wrist orient the entire hand. Any authored slide is along the handle, never away from the palm.
+func weaponGripMatrix(base *VRMAvatar, kind string) math3d.Mat4 {
+	size, slide := float32(.96), float32(.02)
+	switch kind {
+	case "staff":
+		size, slide = .94, .16
+	case "wand", "hammer":
+		size = .94
+	case "bow", "handbow":
+		size, slide = .92, 0
+	case "dagger":
+		size, slide = .94, 0
+	case "astral":
+		size = .84
+	}
+	// Model +X faces forward (-X along the outstretched fingers).
+	x, y := math3d.Vec3{X: -1}, math3d.Vec3{Z: -1}
+	switch kind {
+	case "staff", "wand", "bow":
+		y.Z = 1
+	case "handbow":
+		// This asset uses +Z for forward.
+		x, y = math3d.Vec3{Y: -1}, math3d.Vec3{Z: 1}
+	}
+	z := x.Cross(y)
+	basis := math3d.Mat4{
+		x.X, x.Y, x.Z, 0,
+		y.X, y.Y, y.Z, 0,
+		z.X, z.Y, z.Z, 0,
+		0, 0, 0, 1,
+	}
+	scale := base.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	s := scale * size
+	return base.Rig.RestWorld[VRMRightHand].
+		Mul(math3d.Translate(rightGrip.Scale(scale))).
+		Mul(basis).
+		Mul(math3d.Scale(math3d.Vec3{X: s, Y: s, Z: s})).
+		Mul(math3d.Translate(math3d.Vec3{Y: slide}))
+}
+
+// LoadKilnWeaponGLB binds each primitive rigidly to the right hand in the same rest space as the wardrobe mesh, independent of the active clip.
 func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPart, error) {
 	if base == nil || base.Rig == nil {
 		return nil, fmt.Errorf("toonchar: LoadKilnWeaponGLB requires a loaded base VRMAvatar")
@@ -471,125 +511,7 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 	}
 	_ = doc.ComputeWorldMatrices()
 
-	// Solve exact rest-space transform from Idle_Loop frame 0 VRMRightHand skin matrix.
-	// Use the true distal palm grip center (5.5cm past the wrist joint along rest -X)
-	// so every weapon handle sits squarely inside the heroine's curled fingers with zero floating!
-	idleJoints := NewVRMAnimator(base.Rig).Update(0, math3d.Mat4Identity(), AnimState{})
-	idleSkin := idleJoints[VRMRightHand]
-	invIdleSkin, ok := idleSkin.Inverse()
-	if !ok {
-		invIdleSkin = math3d.Mat4Identity()
-	}
-	restWristPos := base.Rig.RestWorld[VRMRightHand].TransformPoint(math3d.Vec3{})
-	restPalmPos := restWristPos.Add(math3d.Vec3{X: -0.055 * base.Scale, Y: -0.008 * base.Scale, Z: 0.014 * base.Scale})
-	idlePalmPos := idleSkin.TransformPoint(restPalmPos)
-
-	scale := base.Scale
-	if scale <= 0 {
-		scale = 1
-	}
-
-	// Desired weapon axis (+Y in model space: hilt -> blade tip / staff orb), tight palm nudge in
-	// Idle world space (X < 0 is outward right of hero, Z > 0 is forward), and model-Y grip shift.
-	// All Kiln CAD weapons are authored at 1:1 anime meter scale with grip centered at (0,0,0) and
-	// cutting edge / recurve bow belly on +X (handbow barrel on +Z).
-	var worldAxis math3d.Vec3
-	var worldOffset math3d.Vec3
-	var modelYShift float32
-	weapScale := float32(0.96)
-	switch kind {
-	case "staff":
-		// Upright staff held squarely in palm, gently forward-outward to clear wide skirt & pauldron.
-		worldAxis = math3d.Vec3{X: 0.04, Y: 0.97, Z: 0.24}.Norm()
-		worldOffset = math3d.Vec3{X: -0.028, Y: 0.000, Z: 0.024}
-		modelYShift = 0.16
-		weapScale = 0.94
-	case "wand":
-		// Compact magical wand held gracefully upward-forward right inside the palm.
-		worldAxis = math3d.Vec3{X: -0.20, Y: 0.88, Z: 0.42}.Norm()
-		worldOffset = math3d.Vec3{X: -0.016, Y: 0.000, Z: 0.014}
-		modelYShift = 0.02
-		weapScale = 0.94
-	case "axe1h":
-		// Single-handed crescent battleaxe hanging gracefully downward-outward with blade strictly forward.
-		worldAxis = math3d.Vec3{X: -0.36, Y: -0.84, Z: 0.41}.Norm()
-		worldOffset = math3d.Vec3{X: -0.018, Y: 0.000, Z: 0.016}
-		modelYShift = 0.02
-		weapScale = 0.96
-	case "hammer":
-		// Paladin warhammer hanging cleanly downward-outward from the palm.
-		worldAxis = math3d.Vec3{X: -0.38, Y: -0.82, Z: 0.43}.Norm()
-		worldOffset = math3d.Vec3{X: -0.022, Y: 0.000, Z: 0.018}
-		modelYShift = 0.02
-		weapScale = 0.94
-	case "bow":
-		// Vertical silverwing recurve bow: limbs along ±Y, arched belly on +X (forward), bowstring on -X.
-		worldAxis = math3d.Vec3{X: -0.18, Y: 0.94, Z: 0.29}.Norm()
-		worldOffset = math3d.Vec3{X: -0.040, Y: 0.010, Z: 0.032}
-		modelYShift = 0.0
-		weapScale = 0.92
-	case "handbow":
-		// Compact gilded hand crossbow: barrel along model +Z, bow limbs along model ±X.
-		weapScale = 0.92
-		worldOffset = math3d.Vec3{X: -0.032, Y: 0.012, Z: 0.028}
-		worldAxis = math3d.Vec3{X: -0.28, Y: -0.36, Z: 0.89}.Norm()
-	case "sword":
-		// One-handed knight sword angled gracefully downward-outward from the palm.
-		worldAxis = math3d.Vec3{X: -0.36, Y: -0.84, Z: 0.41}.Norm()
-		worldOffset = math3d.Vec3{X: -0.016, Y: 0.000, Z: 0.014}
-		modelYShift = 0.02
-		weapScale = 0.96
-	case "dagger":
-		worldAxis = math3d.Vec3{X: -0.34, Y: -0.84, Z: 0.42}.Norm()
-		worldOffset = math3d.Vec3{X: -0.014, Y: 0.000, Z: 0.012}
-		modelYShift = 0.00
-		weapScale = 0.94
-	case "astral":
-		// Starfall greatsword: majestic downward-outward anime knight stance.
-		worldAxis = math3d.Vec3{X: -0.38, Y: -0.82, Z: 0.43}.Norm()
-		worldOffset = math3d.Vec3{X: -0.020, Y: 0.000, Z: 0.016}
-		modelYShift = 0.02
-		weapScale = 0.84
-	default:
-		// Frost runeblade and default longswords.
-		worldAxis = math3d.Vec3{X: -0.38, Y: -0.82, Z: 0.43}.Norm()
-		worldOffset = math3d.Vec3{X: -0.018, Y: 0.000, Z: 0.016}
-		modelYShift = 0.02
-		weapScale = 0.96
-	}
-	scale *= weapScale
-
-	var worldX, worldY, worldZ math3d.Vec3
-	if kind == "handbow" {
-		// Crossbow barrel points along model +Z, bow arms along model ±X (tilted slightly to clear dress).
-		worldZ = worldAxis
-		upRef := math3d.Vec3{X: -0.24, Y: 0.97, Z: 0}.Norm()
-		worldX = upRef.Cross(worldZ).Norm()
-		worldY = worldZ.Cross(worldX).Norm()
-	} else {
-		// Project world +Z perpendicular to worldY so model +X (axe cutting edge, recurve bow belly,
-		// wide crossguard) ALWAYS points strictly FORWARD (+Z) whether worldY points up or down,
-		// keeping a strictly right-handed basis (worldZ = worldX × worldY, det = +1).
-		worldY = worldAxis
-		fwdRef := math3d.Vec3{X: 0, Y: 0, Z: 1}
-		if math.Abs(float64(worldY.Dot(fwdRef))) > 0.95 {
-			fwdRef = math3d.Vec3{X: 0, Y: 1, Z: 0}
-		}
-		worldX = fwdRef.Sub(worldY.Scale(fwdRef.Dot(worldY))).Norm()
-		worldZ = worldX.Cross(worldY).Norm()
-	}
-
-	gripOrigin := idlePalmPos.Add(worldOffset)
-	desiredIdle := math3d.Mat4{
-		worldX.X * scale, worldX.Y * scale, worldX.Z * scale, 0,
-		worldY.X * scale, worldY.Y * scale, worldY.Z * scale, 0,
-		worldZ.X * scale, worldZ.Y * scale, worldZ.Z * scale, 0,
-		gripOrigin.X, gripOrigin.Y, gripOrigin.Z, 1,
-	}
-	if modelYShift != 0 {
-		desiredIdle = desiredIdle.Mul(math3d.Translate(math3d.Vec3{Y: modelYShift}))
-	}
-	gripMat := invIdleSkin.Mul(desiredIdle)
+	gripMat := weaponGripMatrix(base, kind)
 
 	// Decode any embedded artist-painted weapon PNG texture once per image index.
 	wImgCache := make(map[int]*image.RGBA)

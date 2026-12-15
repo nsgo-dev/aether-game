@@ -78,6 +78,7 @@ type vrmWardrobeGPUMeshes struct {
 	prefix    string
 
 	outfits     map[string][]vrmWardrobeGPUPart
+	grips       map[*render3d.GPUSkinnedMesh]*render3d.GPUSkinnedMesh
 	accessories []vrmWardrobeGPUPart
 	weapons     map[string][]vrmWeaponGPUPart
 	offhands    map[string][]vrmWeaponGPUPart
@@ -519,6 +520,7 @@ func newVRMWardrobeGPUMeshes(
 		maxTexDim:   maxTexDim,
 		prefix:      prefix,
 		outfits:     make(map[string][]vrmWardrobeGPUPart, 6),
+		grips:       make(map[*render3d.GPUSkinnedMesh]*render3d.GPUSkinnedMesh),
 		accessories: make([]vrmWardrobeGPUPart, 0, len(cpu.accessories)),
 		weapons:     make(map[string][]vrmWeaponGPUPart, 10),
 		offhands:    make(map[string][]vrmWeaponGPUPart, 7),
@@ -553,6 +555,32 @@ func (wm *vrmWardrobeGPUMeshes) uploadSharedTex(label string, src *image.RGBA) *
 	return tex
 }
 
+// The embedded body remains visible while the lobby downloads the selected outfit. Keep a closed hand for each body and share the original materials and palette.
+func (wm *vrmWardrobeGPUMeshes) uploadGrip(open *render3d.GPUSkinnedMesh, src render3d.SkinnedMesh) {
+	if wm == nil {
+		return
+	}
+	posed, ok := wm.cpu.base.RightGripMesh(src)
+	if !ok {
+		return
+	}
+	grip, err := render3d.UploadSkinnedMesh(wm.cx, wm.dev, posed, render3d.MeshUpload{
+		Label: fmt.Sprintf("%s.grip.%d", wm.prefix, len(wm.grips)), Retained: true,
+	})
+	if err == nil {
+		wm.grips[open] = grip
+	}
+}
+
+func (wm *vrmWardrobeGPUMeshes) meshForWeapon(open *render3d.GPUSkinnedMesh, kind string) *render3d.GPUSkinnedMesh {
+	if wm != nil && kind != "" {
+		if grip := wm.grips[open]; grip != nil && len(wm.weaponPartsFor(kind)) > 0 {
+			return grip
+		}
+	}
+	return open
+}
+
 func (wm *vrmWardrobeGPUMeshes) uploadParts(tag string, src []toonchar.KilnWardrobePart) []vrmWardrobeGPUPart {
 	dst := make([]vrmWardrobeGPUPart, 0, len(src))
 	for i, p := range src {
@@ -562,6 +590,9 @@ func (wm *vrmWardrobeGPUMeshes) uploadParts(tag string, src []toonchar.KilnWardr
 		})
 		if err != nil {
 			continue
+		}
+		if p.Name == "outfit_body" {
+			wm.uploadGrip(gm, p.Mesh)
 		}
 		gtex := wm.uploadSharedTex(fmt.Sprintf("%s.%s.tex.%d.%s", wm.prefix, tag, i, p.Name), p.Albedo)
 		dst = append(dst, vrmWardrobeGPUPart{
@@ -774,7 +805,7 @@ func appendVRMWardrobeDraws(
 			continue
 		}
 		dst = append(dst, toonchar.Draw{
-			Mesh:        p.mesh,
+			Mesh:        meshes.meshForWeapon(p.mesh, wear.weaponKind),
 			Material:    pick(mats.outfitMats[i]),
 			SkinPalette: skinPal,
 		})
@@ -841,17 +872,15 @@ func appendVRMWardrobeDraws(
 			SkinPalette: skinPal,
 		})
 	}
-	if wear.weaponKind != "" {
-		for _, wp := range meshes.weaponPartsFor(wear.weaponKind) {
-			if wp.mesh == nil || wp.mat == nil {
-				continue
-			}
-			dst = append(dst, toonchar.Draw{
-				Mesh:        wp.mesh,
-				Material:    pick(wp.mat),
-				SkinPalette: skinPal,
-			})
+	for _, wp := range meshes.weaponPartsFor(wear.weaponKind) {
+		if wp.mesh == nil || wp.mat == nil {
+			continue
 		}
+		dst = append(dst, toonchar.Draw{
+			Mesh:        wp.mesh,
+			Material:    pick(wp.mat),
+			SkinPalette: skinPal,
+		})
 	}
 	if wear.offhandKind != "" {
 		for _, op := range meshes.offhandPartsFor(wear.offhandKind) {
@@ -1232,6 +1261,9 @@ func (r *toonRenderer) setupAeloriaAssets(
 		if err != nil {
 			return fmt.Errorf("upload VRM part %s: %w", part.Name, err)
 		}
+		if part.Role == toonchar.VRMPartSkin {
+			r.vrmWardrobe.uploadGrip(gpuMesh, part.Mesh)
+		}
 		var tex, tintTex *render3d.GPUTexture
 		if part.Albedo != nil {
 			if tex, err = uploadSRGB(fmt.Sprintf("vrm.tex.%d.%s", i, part.Name), part.Albedo); err != nil {
@@ -1410,7 +1442,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 			mat = look.partMats[i]
 		}
 		r.charDraws = append(r.charDraws, toonchar.Draw{
-			Mesh:        part.mesh,
+			Mesh:        r.vrmWardrobe.meshForWeapon(part.mesh, wear.weaponKind),
 			Material:    mat,
 			SkinPalette: anim.palette,
 			FlatFace:    part.flatFace,
