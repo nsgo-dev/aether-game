@@ -11,6 +11,8 @@ const (
 	ExtTagClientVersion uint8 = ExtRangeOpsSocial + 0
 	// ExtTagClientLocale (Join) is the client's display locale ("zh-CN" or "en"), so server-side texts sent at login (the message of the day and the version notes) arrive in the player's language. Payload: the locale string, at most MaxLocaleLen bytes.
 	ExtTagClientLocale uint8 = ExtRangeOpsSocial + 1
+	// ExtTagSnapshotAckOnInput (Welcome) is an empty field advertising support for the optional snapshot tick on MsgInput.
+	ExtTagSnapshotAckOnInput uint8 = ExtRangeOpsSocial + 2
 )
 
 // Protocol versions announced through ExtTagClientVersion.

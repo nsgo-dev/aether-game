@@ -525,6 +525,7 @@ func (s *Server) sendWelcome(peer netplay.PeerID, roomID uint64) {
 		Ext: []protocol.ExtField{
 			{Tag: protocol.ExtTagServerTime, Data: protocol.AppendServerTime(nil, now.UnixMilli())},
 			{Tag: protocol.ExtTagWorldClock, Data: protocol.AppendWorldClock(nil, sim.WorldClockAt(now, s.cfg.DayCycle))},
+			{Tag: protocol.ExtTagSnapshotAckOnInput},
 		},
 	})
 	if err := sendControl(s.Host.Transport, peer, welcome); err == nil {
@@ -1490,6 +1491,9 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					switch pkt.Payload[0] {
 					case protocol.MsgInput:
 						if in, err := protocol.DecodeInput(pkt.Payload); err == nil {
+							if in.SnapshotAck != 0 {
+								snaps.ack(m, in.SnapshotAck)
+							}
 							world.ApplyInput(m, in)
 						}
 					case protocol.MsgCommand:
@@ -1602,7 +1606,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					targets = append(targets, m)
 				}
 			}
-			if len(targets) == 0 || !snapshotDue(kind, len(targets), world.Tick()) {
+			if len(targets) == 0 {
 				return
 			}
 			world.FillSnapshot(&fullSnap)
@@ -1611,7 +1615,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			if kind == roomHub {
 				preview = world.HubPreview
 			}
-			snaps.send(s, &fullSnap, targets, preview)
+			snaps.send(s, kind, &fullSnap, targets, preview)
 			s.snapHist.record(time.Since(stepDone))
 		},
 		OnStop: func() {

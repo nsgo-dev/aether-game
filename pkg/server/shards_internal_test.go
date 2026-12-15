@@ -8,6 +8,38 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
+func TestObserverSnapshotCadence(t *testing.T) {
+	for peer := netplay.PeerID(1); peer <= DefaultHubCapacity; peer++ {
+		count := 0
+		for tick := uint64(1); tick <= 30; tick++ {
+			if !snapshotDue(roomHub, hubAOIMinPlayers, tick, peer) || !snapshotDue(roomInstance, DefaultHubCapacity, tick, peer) || !snapshotDue(roomStandalone, DefaultHubCapacity, tick, peer) {
+				t.Fatal("quiet hubs and dungeon rooms must update every tick")
+			}
+			if snapshotDue(roomHub, DefaultHubCapacity, tick, peer) {
+				count++
+				if !snapshotDue(roomHub, DefaultHubCapacity-1, tick+hubSnapshotEvery, peer) {
+					t.Fatal("a party leaving the hub changed another player's cadence")
+				}
+			}
+		}
+		if count != 10 {
+			t.Fatalf("peer %d got %d updates in 30 ticks", peer, count)
+		}
+	}
+}
+
+func TestSnapshotReceiptCannotJumpPastRoomTick(t *testing.T) {
+	const peer netplay.PeerID = 1
+	ss := newSnapshotSender()
+	ss.lastTick = 4
+	ss.ack(peer, 900)
+	ss.ack(peer, 4)
+	ss.ack(peer, 3)
+	if got := ss.deltas[peer]; got == nil || got.acked != 4 {
+		t.Fatal("an old room's receipt or a reordered input displaced the current base")
+	}
+}
+
 func TestNearestCapperKeepsObserverAndClosestPlayers(t *testing.T) {
 	const n = protocol.MaxPlayers + 8
 	players := make([]protocol.PlayerSnapshot, n)

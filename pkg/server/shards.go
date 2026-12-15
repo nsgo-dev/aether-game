@@ -431,6 +431,7 @@ type snapshotSender struct {
 	buf      []byte
 	shared   []sharedSnapshot // encodings reused by observers with the same run settings, valid while gen matches
 	gen      uint64
+	lastTick uint64
 	deltas   map[netplay.PeerID]*peerDelta
 	denc     protocol.DeltaEncoder
 	dbuf     []byte
@@ -462,13 +463,13 @@ func newSnapshotSender() *snapshotSender {
 // hubSnapshotEvery is the snapshot cadence, in ticks, of a hub shard populated enough for AOI filtering (more than hubAOIMinPlayers observers): 10 Hz at the default 30 Hz tick. Clients interpolate between snapshots, combat events stay in the world for eventTTL ticks so none is skipped, and together with delta compression this keeps a full shard inside the downstream budget (docs/server-runtime.md). Instances and quiet shards keep a snapshot every tick.
 const hubSnapshotEvery = 3
 
-// snapshotDue reports whether a room of kind with observers seated players sends snapshots on world tick.
-func snapshotDue(kind uint8, observers int, tick uint64) bool {
-	return kind != roomHub || observers <= hubAOIMinPlayers || tick%hubSnapshotEvery == 0
+// Spread the per-observer encodes and writes across ticks. A peer's phase stays stable when other players join or leave.
+func snapshotDue(kind uint8, observers int, tick uint64, peer netplay.PeerID) bool {
+	return kind != roomHub || observers <= hubAOIMinPlayers || tick%hubSnapshotEvery == uint64(peer)%hubSnapshotEvery
 }
 
 // send delivers full to every target. Players are filtered by HubAOI in a populated open world and capped to the protocol.MaxPlayers nearest the observer (the observer always included); in a hub shard each observer also sees its own run settings from preview. Combat events are picked per observer (its own first, and in the open world only those near it), and open-world monsters are limited to those near the observer plus every world elite, so protocol.MaxEvents and protocol.MaxAdds apply per view. Observers that end up with identical content share one encoding.
-func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []netplay.PeerID, preview func(netplay.PeerID) (uint8, uint8, uint8, bool)) {
+func (ss *snapshotSender) send(s *Server, kind uint8, full *protocol.Snapshot, targets []netplay.PeerID, preview func(netplay.PeerID) (uint8, uint8, uint8, bool)) {
 	hub := full.Zone == protocol.ZoneHub
 	filter := hub && len(full.Players) > hubAOIMinPlayers
 	if filter {
@@ -479,7 +480,11 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 	pickAdds := hub && len(full.Adds) > 0
 	perPeer := filter || len(full.Players) > protocol.MaxPlayers || pickEvents || pickAdds
 	ss.gen++
+	ss.lastTick = full.Tick
 	for _, m := range targets {
+		if !snapshotDue(kind, len(targets), full.Tick, m) {
+			continue
+		}
 		peerSnap := *full
 		if preview != nil {
 			if d, k, a, ok := preview(m); ok {
@@ -526,7 +531,7 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 // deltaRing is how many recently sent snapshot encodings are kept per observer as delta bases; an acknowledgement older than the ring (a long stall or heavy loss) falls back to a full snapshot.
 const deltaRing = 8
 
-// peerDelta is one observer's delta compression state: the encodings recently sent to it by tick, and the newest tick it acknowledged (protocol.MsgSnapshotAck). capable is set by its first acknowledgement; until then it gets full snapshots only.
+// peerDelta holds the encodings recently sent to one observer and its newest receipt from MsgSnapshotAck or MsgInput. A peer receives full snapshots until its first receipt.
 type peerDelta struct {
 	ticks   [deltaRing]uint64
 	bufs    [deltaRing][]byte
@@ -538,6 +543,10 @@ type peerDelta struct {
 
 // ack records that peer decoded the snapshot of tick.
 func (ss *snapshotSender) ack(peer netplay.PeerID, tick uint64) {
+	// A delayed packet from the previous room must not pin the new room's base to a tick it has never sent.
+	if tick == 0 || tick > ss.lastTick {
+		return
+	}
 	pd := ss.deltas[peer]
 	if pd == nil {
 		pd = &peerDelta{}

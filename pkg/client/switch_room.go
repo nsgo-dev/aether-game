@@ -13,6 +13,7 @@ func (s *Session) SwitchRoom(tag string) {
 	s.hasReject = false
 	s.reject = protocol.JoinReject{}
 	s.hasSnapshot = false
+	s.clearRaws()
 	s.pred.reset()
 	s.interp.reset()
 	// Snapshots the old room already sent are still in flight; drop them until the destination room's Welcome, since that room's ticks start over. Transferring reports this switch with a zero ZoneTransfer.

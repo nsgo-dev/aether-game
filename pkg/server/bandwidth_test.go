@@ -159,11 +159,12 @@ func TestHubShardDownstreamBandwidthBudget(t *testing.T) {
 			profBuf = protocol.EncodeProfileAppend(profBuf[:0], prof)
 			_ = meter.Send(peer, netplay.ChannelReliableOrdered, profBuf)
 		}
-		if !snapshotDue(roomHub, len(peers), w.Tick()) {
-			continue
-		}
 		w.FillSnapshot(&full)
-		snaps.send(s, &full, peers, w.HubPreview)
+		before := meter.snapshots
+		snaps.send(s, roomHub, &full, peers, w.HubPreview)
+		if sent := meter.snapshots - before; sent < players/hubSnapshotEvery || sent > (players+hubSnapshotEvery-1)/hubSnapshotEvery {
+			t.Fatalf("tick %d sent %d snapshots for %d consecutive peer IDs", w.Tick(), sent, players)
+		}
 	}
 
 	seconds := float64(measure) / float64(sim.DefaultTickRate)
