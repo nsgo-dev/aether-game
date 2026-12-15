@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,6 +23,7 @@ var ErrBackupUnsupported = errors.New("progression: online backup is only suppor
 const (
 	BackupFilePrefix = "aether-"
 	BackupFileSuffix = ".db"
+	backupTimeLayout = "20060102T150405.000000000Z"
 )
 
 // BackupTo writes a consistent snapshot of the whole SQLite database to path while the store stays online. It uses VACUUM INTO, which reads the database inside one read transaction (writers keep committing to the WAL meanwhile), writes the copy to a temporary file next to path and renames it into place, so path never holds a partial backup. path must not exist yet.
@@ -61,12 +63,14 @@ type BackupInfo struct {
 
 // BackupFileName is the file name BackupToDir uses for a backup taken at t: sortable by time, unique to the nanosecond.
 func BackupFileName(t time.Time) string {
-	return BackupFilePrefix + t.UTC().Format("20060102T150405.000000000Z") + BackupFileSuffix
+	return BackupFilePrefix + t.UTC().Format(backupTimeLayout) + BackupFileSuffix
 }
 
 // IsBackupFileName reports whether name looks like a file BackupToDir wrote (a plain file name, no directories).
 func IsBackupFileName(name string) bool {
-	return name == filepath.Base(name) && strings.HasPrefix(name, BackupFilePrefix) && strings.HasSuffix(name, BackupFileSuffix) && !strings.ContainsAny(name, `/\`)
+	stamp := strings.TrimSuffix(strings.TrimPrefix(name, BackupFilePrefix), BackupFileSuffix)
+	t, err := time.Parse(backupTimeLayout, stamp)
+	return err == nil && name == BackupFileName(t)
 }
 
 // BackupToDir writes a backup named BackupFileName(now) into dir and then deletes the oldest backups so at most keep remain (keep <= 0 keeps every backup). It returns the new backup's path.
@@ -104,7 +108,7 @@ func ListBackups(dir string) ([]BackupInfo, error) {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil {
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		out = append(out, BackupInfo{Name: e.Name(), Size: info.Size(), ModTime: info.ModTime().UTC()})
@@ -118,8 +122,12 @@ const staleBackupTempAge = time.Hour
 
 // isBackupTempName reports whether name is a temp file BackupTo writes next to a backup (BackupFileName + ".tmp-<nanos>").
 func isBackupTempName(name string) bool {
-	i := strings.LastIndex(name, ".tmp-")
-	return i > 0 && IsBackupFileName(name[:i]) && name == filepath.Base(name)
+	base, suffix, ok := strings.Cut(name, ".tmp-")
+	if !ok || !IsBackupFileName(base) {
+		return false
+	}
+	nanos, err := strconv.ParseInt(suffix, 10, 64)
+	return err == nil && nanos > 0 && strconv.FormatInt(nanos, 10) == suffix
 }
 
 // RemoveStaleBackupTemps deletes backup temp files in dir that were last modified more than staleBackupTempAge before now. BackupTo removes its temp file itself, but a process killed mid-backup (SIGKILL after the stop grace period) leaves it behind, and ListBackups/PruneBackups never see it because it lacks the .db suffix.
@@ -137,7 +145,7 @@ func RemoveStaleBackupTemps(dir string, now time.Time) error {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil || now.Sub(info.ModTime()) < staleBackupTempAge {
+		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) < staleBackupTempAge {
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {

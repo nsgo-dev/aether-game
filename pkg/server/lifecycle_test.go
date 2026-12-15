@@ -1,12 +1,16 @@
 package server_test
 
 import (
+	"context"
+	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/client"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
@@ -188,6 +192,71 @@ func TestDrainRefusesNewLoginsAndBroadcastsToOnlinePlayers(t *testing.T) {
 		next, ok := amber.Snapshot()
 		return ok && next.Tick > snap.Tick
 	}, amber)
+}
+
+func TestQueueOnlineSavesHandlesStalledInstance(t *testing.T) {
+	store := progression.NewMemoryStore()
+	q := progression.NewSaveQueue(store)
+	t.Cleanup(func() { _ = q.Close() })
+	var stall atomic.Bool
+	blocked, resume := make(chan struct{}), make(chan struct{})
+	srv, lb := startTestServer(t, server.Config{Store: q, BeforeStep: func(_ uint64, w *sim.World) {
+		if w.Zone() == protocol.ZoneDungeon && stall.Swap(false) {
+			close(blocked)
+			<-resume
+		}
+	}})
+	unblock := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(unblock)
+	a := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "North"})
+	b := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "South"})
+	defer a.Close()
+	defer b.Close()
+	stepUntil(t, "hub login", func() bool { return a.HasSnapshot() && b.HasSnapshot() }, a, b)
+	enterInstance(t, a, a.RoomID(), a, b)
+	for _, player := range []*client.Session{a, b} {
+		if err := player.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: 6}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stepUntil(t, "both appearances updated", func() bool {
+		for _, player := range []*client.Session{a, b} {
+			snap, ok := player.Snapshot()
+			if !ok || len(snap.Players) != 1 || snap.Players[0].Appearance.HairColor != 6 {
+				return false
+			}
+		}
+		return true
+	}, a, b)
+	stall.Store(true)
+	select {
+	case <-blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("instance never stalled")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	if err := srv.QueueOnlineSaves(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("incomplete checkpoint: %v", err)
+	}
+	check := func(name string) {
+		t.Helper()
+		if err := q.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		saved, ok, err := store.Load(name)
+		if err != nil || !ok || saved.Appearance.HairColor != 6 {
+			t.Fatalf("missing %s update: found=%v color=%d err=%v", name, ok, saved.Appearance.HairColor, err)
+		}
+	}
+	check("South")
+	unblock()
+	retry, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	if err := srv.QueueOnlineSaves(retry); err != nil {
+		t.Fatal(err)
+	}
+	check("North")
 }
 
 // A room whose loop stops ticking (stuck in a step, a store call or a deadlock) is reported by StalledRoom and makes the server unhealthy, which fails /readyz; it recovers once the room ticks again.

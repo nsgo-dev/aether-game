@@ -59,6 +59,7 @@ type adminAPI struct {
 	sql        *progression.SQLStore
 	backupDir  string
 	backupKeep int
+	backupMu   sync.Mutex
 	bundle     *data.Bundle
 	// servers returns the running transports' servers (kick, stats).
 	servers func() []*server.Server
@@ -895,25 +896,49 @@ func (a *adminAPI) handleBackup(w http.ResponseWriter, r *http.Request) {
 		adminFail(w, http.StatusInternalServerError, "backup_failed", err.Error())
 		return
 	}
-	info, _ := os.Stat(path)
-	size := int64(0)
-	if info != nil {
-		size = info.Size()
+	info, err := os.Stat(path)
+	if err != nil {
+		adminFail(w, http.StatusInternalServerError, "backup_failed", err.Error())
+		return
 	}
+	size := info.Size()
 	if !a.record(w, r, "backup", filepath.Base(path), map[string]any{"file": filepath.Base(path), "size": size}) {
 		return
 	}
 	adminJSON(w, http.StatusOK, map[string]any{"file": filepath.Base(path), "size": size})
 }
 
-// takeBackup writes the queued character saves, then snapshots the database into the backup directory and prunes it to backupKeep.
+// takeBackup includes changes still held by live rooms. A failed checkpoint must never rotate out a known good backup.
 func (a *adminAPI) takeBackup(ctx context.Context) (string, error) {
-	if a.saves != nil {
-		if err := a.saves.Flush(); err != nil {
-			a.log().Warn("backup taken while some character saves are still failing", "event", "backup.flush", "err", err)
-		}
+	if !a.backupMu.TryLock() {
+		return "", errors.New("backup already in progress")
 	}
+	defer a.backupMu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	if a.servers != nil {
+		for _, srv := range a.servers() {
+			if err := srv.QueueOnlineSaves(ctx); err != nil {
+				return "", err
+			}
+		}
+	}
+	if a.saves != nil {
+		if err := a.saves.Flush(); err != nil {
+			return "", fmt.Errorf("flush character saves: %w", err)
+		}
+		// Encoding errors can leave a failed character without any queued bytes to flush.
+		if failing := a.saves.Stats().Failing; failing != 0 {
+			return "", fmt.Errorf("cannot back up with %d unresolved character saves", failing)
+		}
+	}
+	if a.hub != nil {
+		if err := a.hub.Social().Flush(); err != nil {
+			return "", fmt.Errorf("flush social registry: %w", err)
+		}
+		if err := a.hub.FlushSanctions(); err != nil {
+			return "", fmt.Errorf("flush sanctions: %w", err)
+		}
+	}
 	return a.sql.BackupToDir(ctx, a.backupDir, a.backupKeep, a.clock())
 }

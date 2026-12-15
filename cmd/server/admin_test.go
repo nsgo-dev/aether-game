@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -386,6 +387,47 @@ func TestAdminUndeleteRestoresASoftDeletedCharacter(t *testing.T) {
 	}
 	if code, out := f.call(http.MethodPost, "/admin/character/undelete", `{"name":"Oops"}`); code != http.StatusNotFound || out["error"] != "not_found" {
 		t.Fatalf("undelete of a live character = %d %v", code, out)
+	}
+}
+
+func TestFailedSavePreservesLastBackup(t *testing.T) {
+	f := newAdminFixture(t)
+	f.api.backupKeep = 1
+	f.character("backup-player", "Haven", 10, 80)
+	path, err := f.api.takeBackup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(f.api.backupDir), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TRIGGER refuse_save BEFORE INSERT ON characters BEGIN SELECT RAISE(FAIL, 'save unavailable'); END"); err != nil {
+		t.Fatal(err)
+	}
+	defer f.saves.Close()
+	snap, ok, err := f.saves.Load("Haven")
+	if err != nil || !ok {
+		t.Fatalf("load Haven: %v %v", ok, err)
+	}
+	snap.Gold = 125
+	f.saves.Enqueue(snap)
+	code, _ := f.call(http.MethodPost, "/admin/backup", "")
+	list, err := progression.ListBackups(f.api.backupDir)
+	if code != http.StatusInternalServerError || err != nil || len(list) != 1 || list[0].Name != filepath.Base(path) {
+		t.Fatalf("failed save must preserve %s: status=%d list=%v err=%v", filepath.Base(path), code, list, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER refuse_save"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := f.api.takeBackup(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := progression.ReadBackupCharacter(context.Background(), next, "Haven")
+	if err != nil || !ok || got.Gold != 125 {
+		t.Fatalf("backup after retry: found=%v gold=%d err=%v", ok, got.Gold, err)
 	}
 }
 

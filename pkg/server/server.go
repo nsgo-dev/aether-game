@@ -161,7 +161,7 @@ type Server struct {
 	seatHolds  map[string]seatHold
 	movedOut   map[netplay.PeerID]uint64
 	// Lifecycle (lifecycle.go): each running room's last tick start for readiness, the shutdown drain that refuses new logins, and the parties waiting for a free instance room under Config.MaxInstanceRooms with the queue notices waiting for their source worlds.
-	roomBeats     map[uint64]*atomic.Int64
+	liveRooms     map[uint64]*liveRoom
 	draining      atomic.Bool
 	instanceQueue []queuedInstance
 	queueNotes    map[uint64][]queueNote
@@ -275,7 +275,7 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		carries:       make(map[string]carryEntry),
 		seatHolds:     make(map[string]seatHold),
 		movedOut:      make(map[netplay.PeerID]uint64),
-		roomBeats:     make(map[uint64]*atomic.Int64),
+		liveRooms:     make(map[uint64]*liveRoom),
 		queueNotes:    make(map[uint64][]queueNote),
 		inputBuckets:  make(map[netplay.PeerID]*peerLimits),
 		motdSent:      make(map[netplay.PeerID]bool),
@@ -1346,7 +1346,8 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		}
 	}
 
-	beat := s.trackRoomBeat(roomID)
+	live := &liveRoom{}
+	live.beat.Store(time.Now().UnixNano())
 	metricsEvery := uint64(max(1, s.cfg.TickRate))
 
 	s.started.Add(1)
@@ -1449,7 +1450,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		Rate: s.cfg.TickRate * max(1, s.cfg.SimSpeed),
 		Update: func(time.Duration) {
 			tickStart := time.Now()
-			beat.Store(tickStart.UnixNano())
+			live.beat.Store(tickStart.UnixNano())
 			if poisoned {
 				return
 			}
@@ -1634,8 +1635,8 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			world.ReleaseMetrics()
 			s.mu.Lock()
 			s.stoppedEpoch[roomID] = epoch
-			if s.roomBeats[roomID] == beat {
-				delete(s.roomBeats, roomID)
+			if s.liveRooms[roomID] == live {
+				delete(s.liveRooms, roomID)
 			}
 			s.mu.Unlock()
 			s.stopped.Add(1)
@@ -1644,6 +1645,18 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			}
 		},
 	}
+	live.match = match
+	live.queueSaves = func() error {
+		for peer := range seated {
+			if !world.QueueProfileSave(peer) {
+				return fmt.Errorf("missing profile for seated peer %d", peer)
+			}
+		}
+		return nil
+	}
+	s.mu.Lock()
+	s.liveRooms[roomID] = live
+	s.mu.Unlock()
 	return match
 }
 

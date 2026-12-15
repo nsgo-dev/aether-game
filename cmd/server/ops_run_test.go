@@ -24,6 +24,97 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
+func TestOnlineBackupRestoresLatestPlayerOnFreshServer(t *testing.T) {
+	dir := t.TempDir()
+	backups := filepath.Join(dir, "backups")
+	start := func(path string) (*wsParty, string, func() error) {
+		t.Helper()
+		store, err := progression.OpenSQLiteStore(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		ws, api, metrics := freeAddr(t), freeAddr(t), freeAddr(t)
+		stop := runUntilStopped(t, runConfig{
+			wsAddr: ws, authAddr: api, metricsAddr: metrics, adminToken: adminTestToken,
+			authSecret: "backup-recovery-test", backupDir: backups, backupKeep: 1, serverCfg: baseServerCfg(store),
+		}, api)
+		return &wsParty{t: t, wsAddr: ws, api: auth.NewClient("http://" + api)}, "http://" + metrics, stop
+	}
+	ctx := context.Background()
+	const account, password, hero = "backup-acct", "recovery-pass", "Aurora"
+	party, base, stop := start(filepath.Join(dir, "aether.db"))
+	reg, err := party.api.Register(ctx, account, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := party.api.CreateCharacter(ctx, reg.Session, auth.CreateCharacterRequest{Name: hero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl := &wsPlayer{name: hero}
+	party.dial(pl, ch.JoinToken)
+	party.players = []*wsPlayer{pl}
+	appearance := func() (protocol.Appearance, bool) {
+		snap, ok := pl.sess.Snapshot()
+		if ok {
+			for _, player := range snap.Players {
+				if player.PeerID == pl.sess.PeerID() {
+					return player.Appearance, true
+				}
+			}
+		}
+		return protocol.Appearance{}, false
+	}
+	party.stepUntil("first login", 10*time.Second, func() bool { _, ok := appearance(); return ok })
+	initial, _ := appearance()
+	want := (initial.HairColor + 1) % 8
+	if err := pl.sess.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: want}); err != nil {
+		t.Fatal(err)
+	}
+	party.stepUntil("appearance change", 10*time.Second, func() bool {
+		ap, ok := appearance()
+		return ok && ap.HairColor == want
+	})
+	// Take the backup while still connected, before the five-second periodic save.
+	code, reply := adminHTTP(t, base, adminTestToken, http.MethodPost, "/admin/backup", "")
+	if code != http.StatusOK {
+		t.Fatalf("online backup: %d %v", code, reply)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(backups, reply["file"].(string)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := filepath.Join(t.TempDir(), "aether.db")
+	if err := os.WriteFile(restored, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fresh, _, _ := start(restored)
+	login, err := fresh.api.Login(ctx, account, password)
+	if err != nil || len(login.Characters) != 1 || login.Characters[0].Profile.Name != hero {
+		t.Fatalf("recovered account: %v, characters=%d", err, len(login.Characters))
+	}
+	recovered := login.Characters[0]
+	if got := recovered.Profile.Appearance.HairColor; got != want {
+		t.Fatalf("backup contains hair color %d, last acknowledged %d", got, want)
+	}
+	// The lobby sends the selected appearance on Join. A default Join would overwrite the restored look.
+	tr, err := netplay.DialWebSocket("ws://"+fresh.wsAddr, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pl.sess = client.NewSession(tr, 1, client.Options{Name: hero, AuthToken: recovered.JoinToken, Appearance: &recovered.Profile.Appearance})
+	t.Cleanup(func() { _ = pl.sess.Close() })
+	fresh.players = []*wsPlayer{pl}
+	fresh.stepUntil("recovered login", 10*time.Second, func() bool { _, ok := appearance(); return ok })
+	if got, _ := appearance(); got.HairColor != want {
+		t.Fatalf("restored hair color %d, last acknowledged %d", got.HairColor, want)
+	}
+}
+
 // adminHTTP sends one admin API request to a running server and decodes its JSON answer.
 func adminHTTP(t *testing.T, base, token, method, path, body string) (int, map[string]any) {
 	t.Helper()

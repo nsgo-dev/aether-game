@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -148,6 +150,15 @@ func normalizedJSON(t *testing.T, v any) string {
 
 // Guilds, friends, blocks, mail, Auction House listings, sanctions, reports, lockouts and leaderboards made on a running server over a SQLite database are equal after the server stops and a new one starts on the same database. Leaderboards are derived: the new server recomputes them from the saved characters at startup, so equality means the inputs survived.
 func TestSocialStateSurvivesServerRestart(t *testing.T) {
+	checkSocialRecovery(t, false)
+}
+
+func TestSocialStateSurvivesOnlineBackup(t *testing.T) {
+	checkSocialRecovery(t, true)
+}
+
+func checkSocialRecovery(t *testing.T, fromBackup bool) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "aether.db")
 	store1, err := progression.OpenSQLiteStore(path)
 	if err != nil {
@@ -164,7 +175,11 @@ func TestSocialStateSurvivesServerRestart(t *testing.T) {
 	hub1 := sim.NewLiveOpsHub()
 	cfg := baseServerCfg(store1)
 	cfg.Ops = hub1
-	stop1 := runUntilStopped(t, runConfig{wsAddr: wsAddr, metricsAddr: metricsAddr, serverCfg: cfg}, metricsAddr)
+	rc := runConfig{wsAddr: wsAddr, metricsAddr: metricsAddr, serverCfg: cfg}
+	if fromBackup {
+		rc.adminToken, rc.backupDir, rc.backupKeep = adminTestToken, t.TempDir(), 1
+	}
+	stop1 := runUntilStopped(t, rc, metricsAddr)
 	soc := hub1.Social()
 
 	// Mail goes through a real client: Dara logs in over WebSocket and mails gold to the offline Cato.
@@ -233,7 +248,21 @@ func TestSocialStateSurvivesServerRestart(t *testing.T) {
 	if err := store1.Save(bren); err != nil {
 		t.Fatal(err)
 	}
-	if err := soc.Flush(); err != nil {
+	if fromBackup {
+		// Only the backup endpoint may drain pending changes here. Shutdown writes to the original database must not help recovery.
+		code, out := adminHTTP(t, "http://"+metricsAddr, rc.adminToken, http.MethodPost, "/admin/backup", "")
+		if code != http.StatusOK {
+			t.Fatalf("online backup: %d %v", code, out)
+		}
+		raw, err := os.ReadFile(filepath.Join(rc.backupDir, out["file"].(string)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path = filepath.Join(t.TempDir(), "aether.db")
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := soc.Flush(); err != nil {
 		t.Fatal(err)
 	}
 	before := captureSocialState(t, hub1, store1)
