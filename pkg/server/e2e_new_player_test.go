@@ -511,14 +511,14 @@ func playFirstDungeonClear(t *testing.T, dbPath string, onClear func(protocol.Pr
 	item := prof.Equipped[slot]
 	p.command(protocol.CmdUnequipSlot, uint8(slot), 0)
 	bagSlot := -1
-	for _, b := range p.profile().Bag {
-		if b.ItemID == item {
-			bagSlot = int(b.Slot)
+	p.waitFor("unequipped "+item+" in the bag", 3*time.Second, func() bool {
+		for _, b := range p.profile().Bag {
+			if b.ItemID == item {
+				bagSlot = int(b.Slot)
+			}
 		}
-	}
-	if bagSlot < 0 {
-		t.Fatalf("unequipped %s is not in the bag: %s", item, p.state())
-	}
+		return bagSlot >= 0
+	})
 	p.command(protocol.CmdEquipBagSlot, uint8(bagSlot), 0)
 	p.waitFor("the equip step", 3*time.Second, func() bool { return p.tutorial().Step == protocol.TutorialStepQuestFromNPC })
 
@@ -550,17 +550,17 @@ func playFirstDungeonClear(t *testing.T, dbPath string, onClear func(protocol.Pr
 	})
 	p.command(protocol.CmdQuestAction, protocol.QuestActClaimBase, protocol.QuestRef(intro))
 	p.command(protocol.CmdQuestAction, protocol.QuestActAcceptBase, protocol.QuestRef(dailyRun))
-	if p.questState("main-01-awakening") != protocol.QuestStateClaimed || p.questState("daily-dungeon-run") != protocol.QuestStateActive {
-		t.Fatalf("intro not turned in or dungeon commission not accepted: %s", p.state())
-	}
+	p.waitFor("main-01-awakening turned in and daily-dungeon-run accepted", 3*time.Second, func() bool {
+		return p.questState("main-01-awakening") == protocol.QuestStateClaimed && p.questState("daily-dungeon-run") == protocol.QuestStateActive
+	})
 
 	// Quest 4: accept the spire quest at the Dungeon Guide, then enter the Aether Spire on Normal; the party fills with AI companions.
 	spire := questIndex(t, bundle, "enter-spire")
 	p.moveToNPC("DungeonGuide")
 	p.command(protocol.CmdQuestAction, protocol.QuestActAcceptBase, protocol.QuestRef(spire))
-	if p.questState("enter-spire") != protocol.QuestStateActive {
-		t.Fatalf("enter-spire not accepted: %s", p.state())
-	}
+	p.waitFor("enter-spire accepted", 3*time.Second, func() bool {
+		return p.questState("enter-spire") == protocol.QuestStateActive
+	})
 	preRun := p.profile()
 	p.command(protocol.CmdInstanceAction, protocol.InstanceActEnterDungeonBase+0*4+data.DiffNormal, 0)
 	p.waitFor("the dungeon instance", 10*time.Second, func() bool { return p.inZone(protocol.ZoneDungeon) })
