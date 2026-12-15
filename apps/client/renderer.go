@@ -37,13 +37,17 @@ func loadOptionalAvatar(path string) (*toonchar.CustomAvatar, error) {
 }
 
 const (
-	plazaRadius    = world.PlazaRadius
-	cameraFOV      = 0.86
-	cameraNear     = 0.15
-	cameraFar      = 380.0
-	cameraDistance = 11.8
-	cameraPitch    = 0.34
-	cameraLift     = 1.42
+	plazaRadius           = world.PlazaRadius
+	cameraFOV             = 0.86
+	cameraNear            = 0.15
+	cameraFar             = 380.0
+	cameraDistance        = 11.8
+	cameraPitch           = 0.34
+	cameraLift            = 1.42
+	lobbyCameraDist       = 2.9
+	lobbyCameraPitch      = 0.06
+	lobbyCloseupDist      = 1.55
+	lobbyCloseupThreshold = 2.35
 )
 
 type terrainChunk struct {
@@ -1688,6 +1692,35 @@ type sceneFrame struct {
 	showParticles bool
 }
 
+// lobbyCameraPose computes the orbit focus, distance and pitch for the
+// character-select and character-create studio views across wide and stacked
+// viewports.
+func lobbyCameraPose(heroPos math3d.Vec3, heroScale, camYaw, camDist float32, vp core.Size) (focus math3d.Vec3, dist, pitch float32) {
+	if camDist > 0 && camDist < lobbyCloseupThreshold {
+		focus = heroPos.Add(math3d.Vec3{Y: 1.44 * heroScale})
+		dist, pitch = camDist, .05
+	} else {
+		focus = heroPos.Add(math3d.Vec3{Y: .85 * heroScale})
+		dist, pitch = lobbyCameraDist, lobbyCameraPitch
+	}
+	// Shift along camera right so rotating the hero keeps it in the
+	// uncovered part of the viewport at either zoom and any pixel scale.
+	if vp.Width > 0 && vp.Height > 0 {
+		half := float32(math.Tan(cameraFOV / 2))
+		if vp.Width < lobbyStackWidth {
+			dist *= 2.25
+			pitch = .30
+			focus.Y -= dist * half * .52
+		} else {
+			offset := dist * half * float32(lobbySheetWidth/vp.Height)
+			sn, cs := math.Sincos(float64(camYaw))
+			focus.X += offset * float32(cs)
+			focus.Z -= offset * float32(sn)
+		}
+	}
+	return focus, dist, pitch
+}
+
 // buildScene does all the CPU work of a frame: it places the camera, culls and fills the draw lists, animates the characters and steps the particles, uploading per-frame buffers to dev without recording any render pass. Its duration is r.stats.build.
 func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, skyseedMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) (sceneFrame, error) {
 	buildStart := time.Now()
@@ -1738,29 +1771,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			camPitch = 0.10
 		}
 	case sceneCharSelect, sceneCharCreate:
-		focus = heroPos.Add(math3d.Vec3{Y: .98 * heroScale})
-		if camDist > 0 && camDist < 2.35 {
-			focus.Y = heroPos.Y + 1.44*heroScale
-			camPitch = .05
-		} else {
-			camDist, camPitch = 3.55, .08
-		}
-		// Shift along camera right so rotating the hero keeps it in the
-		// uncovered part of the viewport at either zoom and any pixel scale.
-		vp := r.lobbyViewport
-		if vp.Width > 0 && vp.Height > 0 {
-			half := float32(math.Tan(cameraFOV / 2))
-			if vp.Width < lobbyStackWidth {
-				camDist *= 2.25
-				camPitch = .30
-				focus.Y -= camDist * half * .52
-			} else {
-				offset := camDist * half * float32(lobbySheetWidth/vp.Height)
-				sn, cs := math.Sincos(float64(camYaw))
-				focus.X += offset * float32(cs)
-				focus.Z -= offset * float32(sn)
-			}
-		}
+		focus, camDist, camPitch = lobbyCameraPose(heroPos, heroScale, camYaw, camDist, r.lobbyViewport)
 	case sceneMap:
 		// High aerial overview looking down across the sparkling sea and 7 floating islands.
 		focus = math3d.Vec3{X: -4, Y: 10, Z: -48}

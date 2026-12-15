@@ -7,9 +7,12 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 const camTestDT = float32(1.0 / 60.0)
@@ -410,4 +413,78 @@ func TestCameraScriptedPathHubAndDungeon(t *testing.T) {
 		t.Fatalf("renderer camera distance %.2f exceeds the zoom limit %.1f (asked for 40)", r.camRig.dist, camZoomMax)
 	}
 	camCheck(t, "renderer", hub, r.camRig.eye, r.camRig.focus, r.camRig.dist)
+}
+
+func TestLobbyCameraFraming(t *testing.T) {
+	project := func(vp core.Size, focus math3d.Vec3, dist, yaw, pitch float32, worldPt math3d.Vec3) (scrX, scrY float32) {
+		cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(vp.Width/vp.Height), cameraNear, cameraFar)
+		orbit := scene3d.NewOrbitController(focus, dist)
+		orbit.SetAngles(yaw, pitch)
+		orbit.Apply(cam)
+		vpMat := cam.ViewProj()
+		clip := vpMat.MulVec4(math3d.Vec4{X: worldPt.X, Y: worldPt.Y, Z: worldPt.Z, W: 1})
+		if clip.W <= 0 {
+			t.Fatalf("point %+v behind camera (w=%.3f)", worldPt, clip.W)
+		}
+		ndcX := clip.X / clip.W
+		ndcY := clip.Y / clip.W
+		return (ndcX + 1) * 0.5, (1 - ndcY) * 0.5
+	}
+
+	viewports := []struct {
+		name     string
+		vp       core.Size
+		maxFootY float32 // bottom clearance: above toolbar on wide screens, above 55% sheet on stacked
+	}{
+		{"desktop", core.Size{Width: 1280, Height: 760}, 0.90},
+		{"compact", core.Size{Width: 844, Height: 390}, 0.89},
+		{"edge-wide", core.Size{Width: 700, Height: 760}, 0.90},
+		{"audit-360p", core.Size{Width: 640, Height: 360}, 0.44},
+		{"phone", core.Size{Width: 390, Height: 844}, 0.44},
+	}
+
+	for _, tc := range viewports {
+		t.Run(tc.name, func(t *testing.T) {
+			for scaleIdx := uint8(0); scaleIdx <= 4; scaleIdx++ {
+				heroScale := toonchar.BodyScaleFactor(scaleIdx)
+				for _, yaw := range []float32{0.16, 1.4, math.Pi, -1.7} {
+					focus, dist, pitch := lobbyCameraPose(math3d.Vec3{}, heroScale, yaw, lobbyCameraDist, tc.vp)
+					headX, headY := project(tc.vp, focus, dist, yaw, pitch, math3d.Vec3{Y: 1.75 * heroScale})
+					// Idle stance places the front foot up to ~0.25 m forward along the camera axis.
+					sn, cs := math.Sincos(float64(yaw))
+					frontFoot := math3d.Vec3{X: 0.25 * heroScale * float32(sn), Z: 0.25 * heroScale * float32(cs)}
+					_, shoeY := project(tc.vp, focus, dist, yaw, pitch, frontFoot)
+
+					if headY <= 0.02 {
+						t.Fatalf("scale=%d yaw=%.2f head too close to top edge: headY=%.3f", scaleIdx, yaw, headY)
+					}
+					if shoeY >= tc.maxFootY {
+						t.Fatalf("scale=%d yaw=%.2f front shoe clipped or behind UI: shoeY=%.3f >= %.2f", scaleIdx, yaw, shoeY, tc.maxFootY)
+					}
+
+					// Wide viewports center the hero in the uncovered left stage at every yaw;
+					// stacked viewports center horizontally at x=0.5.
+					wantX := float32(0.5)
+					if tc.vp.Width >= lobbyStackWidth {
+						wantX = float32(tc.vp.Width-lobbySheetWidth) / float32(2*tc.vp.Width)
+					}
+					if diff := math.Abs(float64(headX - wantX)); diff > 0.02 {
+						t.Fatalf("scale=%d yaw=%.2f hero X=%.3f drifted from stage center %.3f", scaleIdx, yaw, headX, wantX)
+					}
+				}
+			}
+
+			// Close-up mode stays on the head/upper torso target.
+			focus, dist, pitch := lobbyCameraPose(math3d.Vec3{}, 1.0, 0.16, lobbyCloseupDist, tc.vp)
+			if tc.vp.Width >= lobbyStackWidth {
+				if math.Abs(float64(dist-lobbyCloseupDist)) > 1e-4 || math.Abs(float64(pitch-0.05)) > 1e-4 || math.Abs(float64(focus.Y-1.44)) > 1e-4 {
+					t.Fatalf("closeup pose changed unexpectedly: focus=%+v dist=%.3f pitch=%.3f", focus, dist, pitch)
+				}
+			} else {
+				if math.Abs(float64(dist-lobbyCloseupDist*2.25)) > 1e-4 {
+					t.Fatalf("stacked closeup dist=%.3f want %.3f", dist, lobbyCloseupDist*2.25)
+				}
+			}
+		})
+	}
 }

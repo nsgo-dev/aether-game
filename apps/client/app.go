@@ -3558,11 +3558,11 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 									a.renderer.hasLocalEquipped = false
 								}
 								preview := a.previewSnapshot(now)
-								dist := float32(3.55)
+								dist := float32(lobbyCameraDist)
 								if a.lobbyCloseup.Get() {
-									dist = 1.55
+									dist = lobbyCloseupDist
 								}
-								if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.08, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
+								if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, lobbyCameraPitch, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
 									a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 								}
 								return
