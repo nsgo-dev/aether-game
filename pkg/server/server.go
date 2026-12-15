@@ -808,9 +808,8 @@ var errAuthVerifyTimeout = errors.New("join verification timed out")
 func (s *Server) beginJoinVerify(res authResult) {
 	verify, accountChars, timeout := s.cfg.AuthVerify, s.cfg.AccountCharacters, s.cfg.AuthVerifyTimeout
 	done := make(chan authResult, 1)
-	go func() {
+	go func(r authResult) {
 		defer func() { <-s.authSlots }()
-		r := res
 		if verify != nil {
 			r.err = verify(r.name, r.req.AuthToken)
 		}
@@ -818,21 +817,21 @@ func (s *Server) beginJoinVerify(res authResult) {
 			r.alts = accountChars(r.name)
 		}
 		done <- r
-	}()
-	go func() {
+	}(res)
+	go func(out authResult) {
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
 		select {
 		case r := <-done:
-			res = r
+			out = r
 		case <-timer.C:
-			res.err = errAuthVerifyTimeout
+			out.err = errAuthVerifyTimeout
 		}
 		s.authMu.Lock()
-		s.authDone = append(s.authDone, res)
+		s.authDone = append(s.authDone, out)
 		s.hasAuth.Store(true)
 		s.authMu.Unlock()
-	}()
+	}(res)
 }
 
 // dropAuthReservationLocked frees the name lock a pending first-Join verification of peer reserved, unless the peer was admitted under it meanwhile; the caller holds s.mu.
