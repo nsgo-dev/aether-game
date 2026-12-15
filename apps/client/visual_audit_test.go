@@ -1391,6 +1391,64 @@ func TestCaptureRandomDungeonAudit(t *testing.T) {
 	savePNG("04_dungeon_matched_party")
 }
 
+// Capture the same plaza with fixed light and no lightning flashes, independent of the live shard clock.
+func TestCapturePlazaLighting(t *testing.T) {
+	dir := os.Getenv("AETHER_LIGHTING_AUDIT_DIR")
+	if dir == "" {
+		t.Skip("set AETHER_LIGHTING_AUDIT_DIR to capture the plaza lighting")
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	restoreGlobals(t)
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{name: "星澜", room: "plaza-light", classIdx: 2, startInHub: true, ephemeralSave: true})
+		return node
+	}, nsgotest.Size(1280, 760))
+	// The first native frame prepares GPU resources before the loopback server can deliver a snapshot.
+	for range 5 {
+		app.Advance(time.Second / 30)
+	}
+	waitApp(t, app, "town", func() bool {
+		return state.hasSnap && state.lastSnap.Zone == protocol.ZoneHub && state.renderer.frames > 0
+	})
+	now := time.Now()
+	clock := &fakeWorldClock{view: protocol.WorldClockView{DayLengthSec: 2880}, at: now, server: now}
+	ws := weatherOn(clock, &now)
+	state.weather = ws
+	zone, wing, biome := state.currentWeatherContext()
+	for _, scene := range []struct {
+		name  string
+		phase uint16
+		kind  WeatherKind
+	}{
+		{"noon", 32768, WeatherClear},
+		{"dusk", 49152, WeatherClear},
+		{"night", 0, WeatherClear},
+		{"rain", 0, WeatherRain},
+		{"storm", 0, WeatherStorm},
+	} {
+		clock.view.Phase = scene.phase
+		ws.SetManual(scene.kind)
+		ws.snapTo(scene.kind)
+		ws.flashTimer = 60
+		for range 24 {
+			ws.Step(.25, zone, wing, biome)
+		}
+		for range 5 {
+			app.Advance(time.Second / 30)
+		}
+		if ws.dayPhase != clock.view.DayFraction() || state.renderer.weather.stormFlash != 0 {
+			t.Fatalf("unstable lighting for %s", scene.name)
+		}
+		if err := os.WriteFile(filepath.Join(dir, scene.name+".png"), app.CapturePNG(), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestCaptureWeatherVisualAudit(t *testing.T) {
 	outDir := os.Getenv("AETHER_WEATHER_AUDIT_DIR")
 	if outDir == "" {
