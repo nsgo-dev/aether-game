@@ -88,18 +88,6 @@ func startRemoteClientRoom(t *testing.T, wsURL, authURL, room string) (*clientAp
 	return state, app
 }
 
-func waitApp(t *testing.T, app *nsgotest.App, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		app.Advance(time.Second / 30)
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 func TestRemoteRegisterRosterRoomBrowserAndAuthenticatedJoin(t *testing.T) {
 	wsURL, authURL, store := startAccountServer(t)
 	state, app := startRemoteClient(t, wsURL, authURL)

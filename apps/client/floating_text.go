@@ -367,6 +367,18 @@ func buildWorldPlatesInto(dst []worldPlate, snap protocol.Snapshot, localPeer ne
 				hpFrac: -1,
 			})
 		}
+		for _, g := range world.DistrictPortals {
+			dx, dz := g.X-px, g.Z-pz
+			if dx*dx+dz*dz > 25*25 {
+				continue
+			}
+			plates = append(plates, worldPlate{
+				x: g.X, y: world.GroundHeight(terrain, g.X, g.Z) + 4.65, z: g.Z,
+				title:  world.FastTravelSpots[g.Destination].Name,
+				color:  core.RGB(districtGateColor(world.FastTravelSpots[g.District].ID)),
+				hpFrac: -1,
+			})
+		}
 		// Active Overworld World Event overhead beacon nameplate & progress bar.
 		if snap.WorldEvent != nil && snap.WorldEvent.Active {
 			we := snap.WorldEvent

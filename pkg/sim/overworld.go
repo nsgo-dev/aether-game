@@ -303,12 +303,33 @@ func (w *World) nearestAliveWildMob(x, z float32, maxRange float64) *wildMobStat
 	return best
 }
 
+func (w *World) stepDistrictPortal(p *playerState) bool {
+	if p.isBot || p.flying || p.gliding || p.swimming || p.sheet.Value("health") <= 0 {
+		return false
+	}
+	for _, gate := range world.DistrictPortals {
+		dx, dz := p.x-gate.X, p.z-gate.Z
+		if dx*dx+dz*dz > 1 || p.y > world.GroundHeight(w.terrain, gate.X, gate.Z)+2.6 {
+			continue
+		}
+		dest := world.FastTravelSpots[gate.Destination]
+		w.teleportPlayer(p, dest.X, dest.Z, dest.Name)
+		return true
+	}
+	return false
+}
+
 func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 	enteredWing := -1
 	for _, p := range w.humanPlayers {
 		w.stepPlayer(p, peerIDs, dt)
 		w.stepGatherRespawn(p)
 		w.stepTutorialMotion(p)
+
+		// Travel within the overworld is personal, including for non-leaders. Skip interactions at the arrival point until the next tick.
+		if w.stepDistrictPortal(p) {
+			continue
+		}
 
 		// Gale updrafts lift players smoothly upward into Wind-Gliding!
 		for _, wc := range world.WindCurrents {
