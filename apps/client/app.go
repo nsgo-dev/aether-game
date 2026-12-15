@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"runtime"
 	"slices"
@@ -226,6 +227,8 @@ type clientApp struct {
 	lobbyNotice        *core.Signal[string]
 	savedChars         *core.Signal[*savedCharRoster]
 	localStore         progression.Store
+	localSaves         *progression.SaveQueue
+	localSavePending   *core.Signal[bool]
 	saveWarning        *core.Signal[string]
 	lobbyOrbitYaw      float32
 
@@ -617,6 +620,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lobbyNotice:        core.NewSignal(cx, ""),
 		savedChars:         core.NewSignal(cx, &savedCharRoster{items: savedList}),
 		localStore:         localStore,
+		localSavePending:   core.NewSignal(cx, false),
 		saveWarning:        core.NewSignal(cx, saveWarning),
 		touchFrame:         core.NewSignal(cx, uint64(0)),
 		touchShields:       core.NewSignalFunc[[]core.Bounds](cx, nil, equalBounds),
@@ -841,6 +845,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		stopKeys()
 		app.sfx.StopBGM()
 		app.disconnect()
+		if app.localSaves != nil {
+			if err := app.localSaves.Close(); err != nil {
+				log.Printf("aether: local progress still unsaved at shutdown: %v", err)
+			}
+		}
 		if closer, ok := app.localStore.(io.Closer); ok {
 			_ = closer.Close()
 		}
@@ -1210,6 +1219,15 @@ func (a *clientApp) step() {
 		return
 	}
 	if a.inLobby.Get() || a.session == nil {
+		if a.localSavePending.Get() {
+			// The queue retries in the background. Never force a database write on each frame.
+			if stats := a.localSaves.Stats(); stats.Pending == 0 && stats.InFlight == 0 {
+				a.localSavePending.Set(false)
+				if a.entryStage.Get() == entryChars && !a.accountsEnabled() {
+					a.refreshSavedCharacters()
+				}
+			}
+		}
 		if a.inLobby.Get() && a.entryStage.Get() == entryLoading {
 			a.finishWorldLoading()
 		}
