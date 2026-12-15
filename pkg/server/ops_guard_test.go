@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -94,10 +95,14 @@ func TestInputRateLimitDropsCountsAndEscalates(t *testing.T) {
 	rate := server.InputRateFactor * sim.DefaultTickRate
 	base := srv.InputPacketsDropped()
 
-	burst := func(n int) {
+	// final marks the burst that escalates to the kick: the server may kick the peer on the burst's first dropped packet while the rest are still being sent, so a closed transport ends that burst instead of failing the test (the kick itself is asserted below).
+	burst := func(n int, final bool) {
 		raw := protocol.EncodeInput(protocol.Input{})
 		for range n {
 			if err := tr.Send(lb.LocalID(), netplay.ChannelUnreliable, raw); err != nil {
+				if final && errors.Is(err, netplay.ErrClosed) {
+					return
+				}
 				t.Fatalf("send input: %v", err)
 			}
 		}
@@ -106,7 +111,7 @@ func TestInputRateLimitDropsCountsAndEscalates(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	base = srv.InputPacketsDropped()
 	clk.Advance(2 * time.Second)
-	burst(rate + 30)
+	burst(rate+30, false)
 	deadline := time.Now().Add(3 * time.Second)
 	for srv.InputPacketsDropped()-base < 30 && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
@@ -119,10 +124,10 @@ func TestInputRateLimitDropsCountsAndEscalates(t *testing.T) {
 		t.Fatalf("a one-off burst must only drop, got %d strikes", n)
 	}
 	// Keep flooding one burst per (simulated) second. The real-time sleep keeps the transport's own per-second packet guard (DefaultGuard) out of the picture.
-	floodSecond := func() {
+	floodSecond := func(final bool) {
 		time.Sleep(1100 * time.Millisecond)
 		clk.Advance(time.Second)
-		burst(rate + 30)
+		burst(rate+30, final)
 		deadline := time.Now().Add(3 * time.Second)
 		want := srv.InputPacketsDropped() + 30
 		for srv.InputPacketsDropped() < want && time.Now().Before(deadline) {
@@ -131,7 +136,7 @@ func TestInputRateLimitDropsCountsAndEscalates(t *testing.T) {
 	}
 	// The first burst was flooded second 1; the strike comes with second InputStrikeAfterSeconds.
 	for range server.InputStrikeAfterSeconds - 1 {
-		floodSecond()
+		floodSecond(false)
 	}
 	if n := cheatAlerts(ops, sim.DetectorInputRate, sim.CheatActionStrike); n != 1 {
 		t.Fatalf("input-rate strikes after %d flooded seconds = %d, want 1", server.InputStrikeAfterSeconds, n)
@@ -139,7 +144,7 @@ func TestInputRateLimitDropsCountsAndEscalates(t *testing.T) {
 	if !slices.Contains(srv.Host.Transport.Peers(), peer) {
 		t.Fatal("one strike must not kick")
 	}
-	floodSecond()
+	floodSecond(true)
 	waitUntil(t, "the flooding peer to be kicked", func() bool { return !slices.Contains(srv.Host.Transport.Peers(), peer) })
 	if got := srv.InputPacketsDropped() - base; got < 31 {
 		t.Fatalf("dropped %d inputs after the second burst", got)
