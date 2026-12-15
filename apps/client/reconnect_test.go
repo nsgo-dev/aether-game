@@ -10,6 +10,24 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
+func TestLocalTransportClosedStopsStaleWorld(t *testing.T) {
+	restoreGlobals(t)
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: "local-disconnect", name: "Traveler", startInHub: true, ephemeralSave: true})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+	waitApp(t, app, "local snapshot", func() bool { return state.hasSnap })
+	if err := state.session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	app.Advance(time.Second / 15)
+	if state.session != nil || !state.inLobby.Get() || state.entryStage.Get() != entryChars || state.lobbyError.Get() == "" {
+		t.Fatal("closed local session left a playable stale world")
+	}
+}
+
 // The redial schedule is 1, 2, 4, 8, 16 s and then every 30 s, and it keeps going for well over two minutes (the full server seat hold).
 func TestReconnectScheduleBacksOffToThirtySecondsForFiveMinutes(t *testing.T) {
 	sched := reconnectSchedule()

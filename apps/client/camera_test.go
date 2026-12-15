@@ -134,6 +134,17 @@ func TestCameraIgnoresTheBoxThePlayerStandsIn(t *testing.T) {
 	camCheck(t, "archway", cw, eye, player, rig.dist)
 }
 
+func TestCameraKeepsDistanceWhenFocusFallsBelowTerrain(t *testing.T) {
+	cw := &cameraWorld{floorY: 5, maxDist: camZoomMax}
+	var rig cameraRig
+	player := math3d.Vec3{X: -5, Z: -17, Y: 2}
+	eye, focus := rig.step(player, 0, .25, 10, cw, 0, camTestDT)
+	camCheck(t, "stale height", cw, eye, player, rig.dist)
+	if eye.Dist(focus) < 2 {
+		t.Fatalf("camera collapsed at %v looking at %v", eye, focus)
+	}
+}
+
 func TestCameraClimbsOverRisingTerrain(t *testing.T) {
 	terrain := world.OverworldTerrain()
 	cw := &cameraWorld{terrain: terrain, maxDist: camZoomMax}
