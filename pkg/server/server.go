@@ -318,7 +318,7 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	}
 
 	s.Host = &gameserver.Host{
-		Transport:   &pumpTransport{Transport: transport, beat: &s.lastPump, idle: s.onHostIdle},
+		Transport:   &pumpTransport{Transport: transport, beat: &s.lastPump, idle: s.onHostIdle, routeInput: s.routeSeatedInput},
 		Guard:       guard,
 		Rooms:       rooms,
 		Runner:      runner,
@@ -354,8 +354,58 @@ func (s *Server) SaveQueue() *progression.SaveQueue { return s.saves }
 // The same hook runs idle once per drain, right after the peer events and before packet routing. gameserver.Host also offers no way to run server code on its goroutine, and room moves and verified joins must run there to stay serialized with Host.leaveEveryRoom (a move from a match goroutine could re-add a peer that just disconnected to a room the Host already swept). Remove once https://github.com/nsgo-dev/nsgo-game/issues/3907 is fixed.
 type pumpTransport struct {
 	gameserver.Transport
-	beat *atomic.Int64
-	idle func()
+	beat       *atomic.Int64
+	idle       func()
+	routeInput func(netplay.Packet) bool
+}
+
+// Recv runs on the Host goroutine. Return the first packet that needs normal routing before reading any more, so joins, transfers and commands stay ordered with movement.
+func (p *pumpTransport) Recv() (netplay.Packet, bool) {
+	for {
+		pkt, ok := p.Transport.Recv()
+		if !ok || !p.routeInput(pkt) {
+			return pkt, ok
+		}
+	}
+}
+
+// Host.roomOf lists and sorts every room per packet before calling Route. Use the existing seat index for high-rate packets until https://github.com/nsgo-dev/nsgo-game/issues/4021 is resolved.
+func (s *Server) routeSeatedInput(pkt netplay.Packet) bool {
+	if len(pkt.Payload) == 0 || (pkt.Payload[0] != protocol.MsgInput && pkt.Payload[0] != protocol.MsgSnapshotAck) {
+		return false
+	}
+	s.mu.Lock()
+	id, seated := s.seatedIn[pkt.From]
+	s.mu.Unlock()
+	if !seated {
+		return false
+	}
+	// The simulation may still hold the old seat during a move. Fall back before charging the guard, which must see each packet exactly once.
+	room, ok := s.Rooms.Get(id)
+	if !ok || !roomHasMember(room, pkt.From) {
+		return false
+	}
+	h := s.Host
+	if h.Guard != nil {
+		action, err := h.Guard.Check(pkt.From, pkt)
+		if action == gameserver.GuardDisconnect {
+			_ = h.Transport.Kick(pkt.From, err.Error())
+			for _, info := range s.Rooms.List() {
+				s.Rooms.Leave(info.ID, pkt.From)
+			}
+			h.Guard.Reset(pkt.From)
+		}
+		if action != gameserver.GuardAllow {
+			return true
+		}
+	}
+	if h.Route != nil {
+		room = h.Route(room, pkt)
+	}
+	if room != nil {
+		_ = room.Deliver(pkt.From, pkt)
+	}
+	return true
 }
 
 func (p *pumpTransport) NextEvent() (netplay.PeerEvent, bool) {
