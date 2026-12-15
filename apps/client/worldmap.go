@@ -70,10 +70,10 @@ func bakeContinentTerrain() *image.RGBA {
 			}
 
 			bw := world.BiomeWeights(wx, wz)
-			// Base painterly parchment-atlas palette per biome.
-			r := bw[0]*118 + bw[1]*224 + bw[2]*212 + bw[3]*92
-			g := bw[0]*168 + bw[1]*236 + bw[2]*142 + bw[3]*156
-			b := bw[0]*96 + bw[1]*248 + bw[2]*88 + bw[3]*128
+			// Base painterly parchment-atlas palette per biome, desaturated so the four regions read as one map instead of four color blocks.
+			r := bw[0]*132 + bw[1]*228 + bw[2]*208 + bw[3]*106
+			g := bw[0]*172 + bw[1]*236 + bw[2]*154 + bw[3]*158
+			b := bw[0]*112 + bw[1]*246 + bw[2]*104 + bw[3]*140
 
 			garden := clampF32Local(1-(wx*wx+(wz+231)*(wz+231))/1800, 0, 1)
 			r = r*(1-garden) + 247*garden
@@ -113,13 +113,13 @@ func bakeContinentTerrain() *image.RGBA {
 			}
 			if water {
 				depth := clampF32Local((-h)*0.45+0.25, 0.1, 1.0)
-				r = 46*(1-depth) + 20*depth
-				g = 176*(1-depth) + 122*depth
-				b = 208*(1-depth) + 178*depth
+				r = 40*(1-depth) + 18*depth
+				g = 158*(1-depth) + 110*depth
+				b = 196*(1-depth) + 168*depth
 				shade = 0.96
 			} else if shore {
 				// Warm sandy shoreline ring.
-				r, g, b = 216, 204, 152
+				r, g, b = 224, 214, 180
 			}
 
 			// Sanctuary Town pale ivory circular plaza.
@@ -133,16 +133,19 @@ func bakeContinentTerrain() *image.RGBA {
 
 			if !water {
 				u, v := float64(px)/sz, float64(py)/sz
-				grain := float32(.17*(smoothNoise2D(u, v, 79, 83)-.5) + .1*(smoothNoise2D(u, v, 249, 321)-.5))
+				grain := float32(.10*(smoothNoise2D(u, v, 79, 83)-.5) + .06*(smoothNoise2D(u, v, 249, 321)-.5))
 				shade += grain
 				if dTownSq >= 15.5*15.5 {
 					path := world.RoadWeight(wx, wz)
-					if path > .4 {
-						r = r*.16 + 203
-						g = g*.16 + 177
-						b = b*.16 + 111
-					} else if path > 0 {
-						shade *= .78
+					switch {
+					case path > .55:
+						// Warm trodden road surface.
+						r, g, b = 214, 186, 128
+					case path > .40:
+						// Dark packed rim around the road so it reads as a line, not a smear.
+						r, g, b = 104, 86, 60
+					case path > 0:
+						shade *= .84
 					}
 				}
 			}
@@ -151,7 +154,7 @@ func bakeContinentTerrain() *image.RGBA {
 			if !water && dTownSq >= 16.0*16.0 {
 				modH := math.Mod(math.Abs(float64(h)), 3.5)
 				if modH < 0.18 || modH > 3.32 {
-					shade *= 0.87
+					shade *= 0.90
 				}
 			}
 
