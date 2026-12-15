@@ -1140,17 +1140,20 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatal("expected artImageSource to return cached identical *image.RGBA pointer")
 	}
 
-	// Verify profileSig and minimap stay pointer-stable across idle ticks (no 30Hz UI/Canvas thrashing!).
+	// Rebuild from the same session data without polling the live server. Force the minimap comparison on every pass, even when the throttle interval has not elapsed.
+	state.lastMinimapPushAt = time.Time{}
+	state.finishStep()
 	profPtrBefore := state.profileSig.Get()
 	minimapPtrBefore := state.minimap.Get()
+	if profPtrBefore == nil || minimapPtrBefore == nil {
+		t.Fatal("expected profile and minimap before checking idle updates")
+	}
 	for range 10 {
-		app.Advance(time.Second / 30)
-	}
-	if state.profileSig.Get() != profPtrBefore {
-		t.Fatal("expected profileSig to remain unchanged across idle ticks when profile did not change")
-	}
-	if state.minimap.Get() != minimapPtrBefore {
-		t.Fatal("expected minimap signal to remain unchanged across idle ticks when world state did not change")
+		state.lastMinimapPushAt = time.Time{}
+		state.finishStep()
+		if state.profileSig.Get() != profPtrBefore || state.minimap.Get() != minimapPtrBefore {
+			t.Fatal("unchanged profile or minimap was republished during idle ticks")
+		}
 	}
 
 	// Character Window should open left-docked (classic placement), then track 1:1 on drag.
@@ -1293,21 +1296,20 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected potion tooltip hint to mention 双击使用, got %q", got)
 	}
 	app.HoverOut()
+	chatBeforeUse := state.localChatVer
 	app.Press("id:bag-slot-0")
 	app.Press("id:bag-slot-0")
-	sawUseNotice := false
-	for range 60 {
-		app.Advance(time.Second / 30)
-		n := protocol.RenderNotice(state.profileSig.Get().LastNotice)
-		if n == "生命值已满，无需使用" || n == "饮用了生命药剂" {
-			sawUseNotice = true
-			break
+	// A later profile in the same poll can have an empty LastNotice. Check the messages delivered to the player.
+	waitApp(t, app, "potion feedback in system chat", func() bool {
+		lines := state.localSysChat
+		added := min(len(lines), int(state.localChatVer-chatBeforeUse))
+		for _, line := range lines[len(lines)-added:] {
+			if line.text == "生命值已满，无需使用" || line.text == "饮用了生命药剂" {
+				return true
+			}
 		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	if !sawUseNotice {
-		t.Fatalf("expected using potion from Bag to report feedback notice, got %q", state.profileSig.Get().LastNotice)
-	}
+		return false
+	})
 	app.KeyDown("escape")
 	app.Advance(time.Second / 30)
 	app.KeyUp("escape")
@@ -1384,71 +1386,48 @@ func TestMovementStopsCleanlyOnReleaseAndChatTransition(t *testing.T) {
 				return p.X, p.Z
 			}
 		}
+		t.Fatal("authoritative snapshot missing the local player")
 		return 0, 0
 	}
 
-	// 1. Hold W -> player moves; release W -> movement stops completely.
-	x0, z0 := selfPos()
-	app.KeyDown("w")
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		app.Advance(time.Second / 30)
-		x, z := selfPos()
-		if math.Hypot(float64(x-x0), float64(z-z0)) >= 0.25 {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	moveForward := func() {
+		t.Helper()
+		x0, z0 := selfPos()
+		app.KeyDown("w")
+		waitApp(t, app, "forward movement", func() bool {
+			x, z := selfPos()
+			return math.Hypot(float64(x-x0), float64(z-z0)) >= 0.25
+		})
 	}
-	app.KeyUp("w")
-	// Allow 2 server ticks (~70ms) for the zero-input frame to settle on the authoritative server.
-	settleUntil := time.Now().Add(90 * time.Millisecond)
-	for time.Now().Before(settleUntil) {
-		app.Advance(time.Second / 30)
-		time.Sleep(5 * time.Millisecond)
-	}
-	xAfter, zAfter := selfPos()
-	if math.Hypot(float64(xAfter-x0), float64(zAfter-z0)) < 0.2 {
-		t.Fatalf("expected holding W to move player: start=(%.2f,%.2f) after=(%.2f,%.2f)", x0, z0, xAfter, zAfter)
-	}
-	// Advance across 4+ server ticks (~140ms) with no keys held: position must remain stationary.
-	idleUntil := time.Now().Add(140 * time.Millisecond)
-	for time.Now().Before(idleUntil) {
-		app.Advance(time.Second / 30)
-		time.Sleep(5 * time.Millisecond)
-	}
-	xIdle, zIdle := selfPos()
-	if math.Hypot(float64(xIdle-xAfter), float64(zIdle-zAfter)) > 0.05 {
-		t.Fatalf("expected player to stop after releasing W: after=(%.2f,%.2f) idle=(%.2f,%.2f)", xAfter, zAfter, xIdle, zIdle)
+	assertStopped := func(reason string) {
+		t.Helper()
+		// Wait for two authoritative ticks after sending zero input. Wall time alone cannot tell us whether the embedded server has stepped.
+		settled := state.lastSnap.Tick + 2
+		waitApp(t, app, reason+" stop snapshot", func() bool { return state.lastSnap.Tick >= settled })
+		x0, z0 := selfPos()
+		until := state.lastSnap.Tick + 4
+		waitApp(t, app, reason+" idle snapshots", func() bool {
+			x, z := selfPos()
+			if math.Hypot(float64(x-x0), float64(z-z0)) > 0.05 {
+				t.Fatalf("%s: moved from (%.2f,%.2f) to (%.2f,%.2f) after stopping", reason, x0, z0, x, z)
+			}
+			return state.lastSnap.Tick >= until
+		})
 	}
 
-	// 2. Opening chat while holding W resets held movement immediately so the character stops running.
-	app.KeyDown("w")
-	moveUntil := time.Now().Add(80 * time.Millisecond)
-	for time.Now().Before(moveUntil) {
-		app.Advance(time.Second / 30)
-		time.Sleep(5 * time.Millisecond)
-	}
+	moveForward()
+	app.KeyUp("w")
+	app.Advance(time.Second / 30)
+	assertStopped("release W")
+
+	moveForward()
 	app.KeyDown("enter")
 	app.Advance(time.Second / 30)
 	app.KeyUp("enter")
-	chatSettle := time.Now().Add(90 * time.Millisecond)
-	for time.Now().Before(chatSettle) {
-		app.Advance(time.Second / 30)
-		time.Sleep(5 * time.Millisecond)
-	}
 	if !state.chatOpen.Get() {
 		t.Fatal("expected Enter to open chat")
 	}
-	xStop, zStop := selfPos()
-	chatIdle := time.Now().Add(140 * time.Millisecond)
-	for time.Now().Before(chatIdle) {
-		app.Advance(time.Second / 30)
-		time.Sleep(5 * time.Millisecond)
-	}
-	xStop2, zStop2 := selfPos()
-	if math.Hypot(float64(xStop2-xStop), float64(zStop2-zStop)) > 0.05 {
-		t.Fatalf("expected player to stay stopped while chat is open: before=(%.2f,%.2f) after=(%.2f,%.2f)", xStop, zStop, xStop2, zStop2)
-	}
+	assertStopped("chat while holding W")
 	app.KeyUp("w")
 }
 
@@ -1473,6 +1452,20 @@ func TestViewFrustumCullingAccuracy(t *testing.T) {
 	}
 	if f.intersectsSphere(0, 0, -450, 2.0) {
 		t.Fatal("expected point beyond far plane to be culled")
+	}
+}
+
+func TestLocalTitleOpensRosterDirectly(t *testing.T) {
+	restoreGlobals(t)
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{showLobby: true, startAtLauncher: true, ephemeralSave: true})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+	app.Press("id:launcher-start-btn")
+	if state.entryStage.Get() != entryChars || !app.Exists("id:lobby-overlay") || state.remoteMode() {
+		t.Fatal("local start must open the local roster without asking for a server")
 	}
 }
 
@@ -1507,10 +1500,10 @@ func TestEntryFlowLauncherLoginServersAndLoading(t *testing.T) {
 			}
 		}
 	}
-	app.Press("id:launcher-start-btn")
+	app.Press("id:launcher-connect-btn")
 	app.Advance(time.Second / 30)
 	if app.Find("id:screen-login") == nil {
-		t.Fatal("expected Login screen after clicking Start Game")
+		t.Fatal("expected Login screen after choosing to connect to a server")
 	}
 	if got := app.Find("id:login-version").Text; got != "v"+clientBuildVersion {
 		t.Fatalf("login version = %q, want v%s", got, clientBuildVersion)
@@ -1537,16 +1530,15 @@ func TestEntryFlowLauncherLoginServersAndLoading(t *testing.T) {
 	if app.Find("id:lobby-overlay") == nil {
 		t.Fatal("expected 3D Character Lobby after entering active server")
 	}
-	// Trigger loading screen and enter world cleanly.
+	// Cached assets must enter automatically on the next update without a second click.
 	state.beginWorldLoading(true)
-	app.Advance(time.Second / 30)
+	app.Settle()
 	if app.Find("id:screen-loading") == nil {
 		t.Fatal("expected Loading transition screen before entering Hub")
 	}
-	app.Press("id:loading-enter-now")
 	app.Advance(time.Second / 30)
-	if state.inLobby.Get() {
-		t.Fatal("expected clicking Enter Now on Loading screen to connect into Hub")
+	if state.inLobby.Get() || state.session == nil {
+		t.Fatal("cached world required a second confirmation or an artificial delay")
 	}
 }
 

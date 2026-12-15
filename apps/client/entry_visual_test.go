@@ -12,6 +12,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -65,16 +66,35 @@ func TestEntryLayouts(t *testing.T) {
 				capture(name, button)
 				app.Press("id:" + button)
 			}
-			check("title", "launcher-start-btn")
+			capture("title", "launcher-start-btn")
+			app.Press("id:launcher-connect-btn")
 			check("login", "login-submit-btn")
 			check("worlds", "server-enter-btn")
 			app.Press("id:lobby-zoom")
 			check("portrait", "lobby-zoom")
 			check("create", "lobby-save-char")
 			check("roster", "lobby-enter-hub")
-			check("loading", "loading-enter-now")
+			if app.Exists("id:screen-loading") && dir != "" {
+				if err := os.WriteFile(filepath.Join(dir, screen.name+"_loading.png"), app.CapturePNG(), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			waitApp(t, app, "world snapshot", func() bool { return state.hasSnap && app.Exists("id:hud-player-frame") })
 			capture("world", "move-hud-capsule")
+			app.Press("id:move-open-teleport")
+			capture("travel", "teleport-popover")
+			if state.touchControlsActive() || !state.anyModalOpen() {
+				t.Error("travel must take input focus")
+			}
+			panel := app.Find("id:teleport-popover").Bounds()
+			for i := range world.FastTravelSpots {
+				b := app.Find(fmt.Sprintf("id:teleport-ft-%d", i)).Bounds()
+				if !boundsWithin(panel, b, 1) || b.Size.Height < 44 {
+					t.Errorf("destination %d bounds %v in panel %v", i, b, panel)
+				}
+			}
+			app.Press("id:teleport-close")
+			waitApp(t, app, "travel closed", func() bool { return !app.Exists("id:teleport-popover") })
 			if app.Exists("id:party-member-0") {
 				t.Error("solo player duplicated in party list")
 			}
@@ -85,11 +105,27 @@ func TestEntryLayouts(t *testing.T) {
 					t.Error("touch combat controls active over menu")
 				}
 			}
+			before := app.Find("id:dock-bag").Bounds()
+			if state.touch != nil && (before.Size.Width < 44 || before.Size.Height < 44) {
+				t.Errorf("touch bag button too small: %v", before)
+			}
+			app.Hover("id:dock-bag")
+			app.Settle()
+			if after := app.Find("id:dock-bag").Bounds(); before != after {
+				t.Errorf("hover moved bag button from %v to %v", before, after)
+			}
+			app.HoverOut()
 			app.Press("id:dock-bag")
+			if !state.bagOpen.Get() {
+				t.Fatalf("bag press missed at %v, drawer=%t chat=%t modal=%t", before, state.hudDrawer.Get(), state.chatOpen.Get(), state.anyModalOpen())
+			}
 			waitApp(t, app, screen.name+" bag and scrim in place of the drawer", func() bool {
 				return app.Exists("id:bag-modal") && app.Exists("id:window-scrim") && !app.Exists("id:hud-drawer")
 			})
 			capture("inventory", "bag-close")
+			if state.touch != nil && app.Exists("id:item-tooltip") {
+				t.Fatal("opening the touch bag must leave the grid unobscured")
+			}
 			if screen.name == "phone" {
 				first := app.Find("id:bag-slot-0").Bounds()
 				next := app.Find("id:bag-slot-6").Bounds()

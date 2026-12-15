@@ -89,8 +89,17 @@ func (a *clientApp) inputHint(action string) string {
 	return a.keybindDisplay(action)
 }
 
-// pressPrompt words a world prompt "按 <control> <what>" with action's live control (inputHint).
+func (a *clientApp) controlLabel(title, action string) string {
+	if a.touch != nil && !a.gamepadActive() {
+		return title
+	}
+	return title + " " + a.inputHint(action)
+}
+
 func (a *clientApp) pressPrompt(action, what string) string {
+	if a.touch != nil && !a.gamepadActive() {
+		return what
+	}
 	return "按 " + a.inputHint(action) + " " + what
 }
 

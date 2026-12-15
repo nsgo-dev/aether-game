@@ -247,7 +247,7 @@ func TestCaptureFullUIInspection(t *testing.T) {
 	waitFrames(15)
 	savePNG(app, "01_launcher")
 
-	app.Press("id:launcher-start-btn")
+	app.Press("id:launcher-connect-btn")
 	waitFrames(10)
 	savePNG(app, "02_login")
 
@@ -280,11 +280,8 @@ func TestCaptureFullUIInspection(t *testing.T) {
 	}
 
 	app.Press("id:lobby-enter-hub")
-	waitFrames(4)
-	savePNG(app, "06_loading")
-
-	if app.Exists("id:loading-enter-now") {
-		app.Press("id:loading-enter-now")
+	if app.Exists("id:screen-loading") {
+		savePNG(app, "06_loading")
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {

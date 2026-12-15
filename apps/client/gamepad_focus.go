@@ -207,6 +207,9 @@ func (a *clientApp) padNavScope() (scope *core.Ref, key string, ok bool) {
 			return r, id, true
 		}
 	}
+	if a.teleportOpen.Get() {
+		return p.scope("teleport"), "teleport", true
+	}
 	if a.worldMapOpen.Get() {
 		return p.scope("worldmap"), "worldmap", true
 	}

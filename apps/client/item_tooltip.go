@@ -393,6 +393,9 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 			switch {
 			case t.kind == hoverBagEquipSlot:
 				res.hint = "双击或右键卸下 · 拖回背包格卸下"
+				if a.touch != nil {
+					res.hint = "双击卸下 · 拖回背包格卸下"
+				}
 			case a.charTab.Get() == 5:
 				res.hint = "点击选中该部位进行强化 / 附魔 / 镶嵌"
 			default:
@@ -404,6 +407,9 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		} else {
 			g, sh := progression.SalvageYield(def)
 			res.hint = fmt.Sprintf("双击穿戴（右键同效）· 拖至装备栏穿戴 · 分解得 %d金 %d碎片", g, sh)
+			if a.touch != nil {
+				res.hint = fmt.Sprintf("双击穿戴 · 拖至装备栏穿戴 · 分解得 %d金 %d碎片", g, sh)
+			}
 			a.fillEquipComparison(&res, prof, itemID, def.Equip)
 		}
 		if setDef, ok := progression.SetForItem(itemID); ok {

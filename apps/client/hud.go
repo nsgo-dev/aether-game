@@ -7,7 +7,6 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -712,24 +711,26 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 		}
 	}
 
-	microIconBtn := func(testID, tip string, size core.Points, svgFn func() *core.SVG, active func() bool, badgeDot func() bool, onPress func()) core.Node {
+	microIconBtn := func(testID, title, action string, size core.Points, svgFn func() *core.SVG, active func() bool, badgeDot func() bool, onPress func()) core.Node {
+		tip := func() string { return a.controlLabel(title, action) }
+		if a.touch != nil {
+			size = 44
+		}
 		iconSz := size - 15
 		if iconSz < 16 {
 			iconSz = 16
 		}
 		return core.View{
 			TestID: testID,
-			Role:   core.RoleButton, Label: tip,
+			Role:   core.RoleButton, LabelFunc: tip,
 			OnPress: func(core.PressEvent) {
 				onPress()
 			},
 			OnMouseEnter: func(core.MouseEvent) {
-				a.hoveredDock.Set(tip)
+				a.hoveredDock.Set(tip())
 			},
 			OnMouseLeave: func(core.MouseEvent) {
-				if a.hoveredDock.Get() == tip {
-					a.hoveredDock.Set("")
-				}
+				a.hoveredDock.Set("")
 			},
 			StyleFunc: func() core.Style {
 				bg := aeFoam.Faded(.055)
@@ -737,7 +738,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				if active != nil && active() {
 					bg = aeFoam
 					border = aeFoam
-				} else if a.hoveredDock.Get() == tip {
+				} else if a.hoveredDock.Get() == tip() {
 					bg = aeFoam.Faded(.22)
 				}
 				return core.Style{
@@ -755,7 +756,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			Children: []core.Node{
 				core.Icon{
 					SVGFunc: svgFn,
-					Label:   tip,
+					Label:   title,
 					StyleFunc: func() core.Style {
 						col := aeFoam
 						if active != nil && active() {
@@ -2936,74 +2937,6 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					}
 				},
 			},
-			// Quick travel to the original hubs and the five scenic districts.
-			core.Show{
-				When: func() bool { return a.teleportOpen.Get() },
-				Then: func(*core.Scope) core.Node {
-					ftButtons := make([]core.Node, 0, len(world.FastTravelSpots))
-					for i, sp := range world.FastTravelSpots {
-						idx := i
-						spot := sp
-						ftButtons = append(ftButtons, base.Button{
-							TestID: fmt.Sprintf("teleport-ft-%d", idx),
-							OnPress: func(core.PressEvent) {
-								if a.session != nil {
-									_ = a.session.SendCommand(protocol.Command{
-										Kind: protocol.CmdMovementAction,
-										Arg:  protocol.MoveActFastTravelBase + uint8(idx),
-									})
-								}
-								a.teleportOpen.Set(false)
-							},
-							Style: core.Style{
-								Width:        core.Pt(132),
-								Background:   aeCreamAlt,
-								BorderWidth:  1,
-								BorderColor:  aeGoldBorder,
-								CornerRadius: 9,
-								Padding:      core.Symmetric(3, 7),
-								Gap:          1,
-							},
-							Children: []core.Node{
-								core.Text{Content: spot.Name, Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
-								core.Text{Content: spot.Subtitle, Style: core.Style{Color: aeTextSubOnCr, FontSize: 8.5}},
-							},
-						})
-					}
-					return core.View{
-						TestID: "teleport-popover",
-						Style: core.Style{
-							Width:        core.Pt(436),
-							Background:   aeCreamBg,
-							BorderWidth:  1.6,
-							BorderColor:  aeGoldBorder,
-							CornerRadius: 14,
-							Padding:      core.All(10),
-							Gap:          7,
-						},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-								Children: []core.Node{
-									core.Text{Content: "大陆快速传送", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
-									base.Button{
-										TestID:  "teleport-close",
-										OnPress: func(core.PressEvent) { a.teleportOpen.Set(false) },
-										Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 10, Padding: core.Symmetric(2, 7)},
-										Children: []core.Node{
-											core.Text{Content: "关闭", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}},
-										},
-									},
-								},
-							},
-							core.View{
-								Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5},
-								Children: ftButtons,
-							},
-						},
-					}
-				},
-			},
 			// Compact Live Hunter Beast & Combat Summons HUD Control Strip
 			core.Show{
 				When: func() bool {
@@ -3163,139 +3096,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					}
 				},
 			},
-			// Compact Locomotion Capsule (live mode badge + Walk/Fly/AutoRun/Teleport pills)
-			core.View{
-				TestID: "move-hud-capsule",
-				Style: core.Style{
-					Direction:    core.Row,
-					AlignItems:   core.AlignCenter,
-					Background:   aeHudDark,
-					BorderWidth:  1,
-					BorderColor:  aeHudGoldBorder,
-					CornerRadius: 5,
-					Padding:      core.Symmetric(4, 6),
-					Gap:          5,
-				},
-				Children: []core.Node{
-					core.Text{
-						TestID: "move-mode-badge",
-						ContentFunc: func() string {
-							vm := a.hud.Get()
-							switch vm.moveMode {
-							case protocol.MoveModeWalk:
-								return "行走"
-							case protocol.MoveModeSprint:
-								return "疾跑"
-							case protocol.MoveModeJump:
-								return "跳跃"
-							case protocol.MoveModeDoubleJump:
-								return "二段跳"
-							case protocol.MoveModeGlide:
-								return fmt.Sprintf("滑翔 %.0fm", vm.altitude)
-							case protocol.MoveModeSwim:
-								return "游泳"
-							case protocol.MoveModeFly:
-								return fmt.Sprintf("飞行 %.0fm", vm.altitude)
-							case protocol.MoveModeMountGround:
-								return "骑乘"
-							case protocol.MoveModeMountFly:
-								return fmt.Sprintf("御空 %.0fm", vm.altitude)
-							default:
-								if a.walkMode.Get() {
-									return "行走"
-								}
-								return "奔跑"
-							}
-						},
-						StyleFunc: func() core.Style {
-							vm := a.hud.Get()
-							col := aeGoldText
-							switch vm.moveMode {
-							case protocol.MoveModeSwim:
-								col = core.RGB(0x67e8f9)
-							case protocol.MoveModeFly, protocol.MoveModeMountFly:
-								col = core.RGB(0xfef08a)
-							case protocol.MoveModeGlide, protocol.MoveModeDoubleJump:
-								col = core.RGB(0x4ade80)
-							}
-							return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
-						},
-					},
-					core.View{Style: core.Style{Width: core.Pt(1), Height: core.Pt(12), Background: core.RGBA(0xffffff, 0.18)}},
-					base.Button{
-						TestID:  "move-toggle-walk",
-						OnPress: func(core.PressEvent) { a.walkMode.Set(!a.walkMode.Get()) },
-						StyleFunc: func() core.Style {
-							bg := aeFoam.Faded(.08)
-							if a.walkMode.Get() {
-								bg = core.RGBA(0x92400e, 0.92)
-							}
-							return core.Style{Background: bg, CornerRadius: 5, Padding: core.Symmetric(4, 10)}
-						},
-						Children: []core.Node{
-							core.Text{
-								ContentFunc: func() string {
-									if a.walkMode.Get() {
-										return "步行中"
-									}
-									return "步/跑"
-								},
-								Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightSemibold},
-							},
-						},
-					},
-					base.Button{
-						TestID: "move-toggle-fly",
-						OnPress: func(core.PressEvent) {
-							if a.session != nil {
-								_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActToggleFly})
-							}
-						},
-						StyleFunc: func() core.Style {
-							vm := a.hud.Get()
-							bg := aeFoam.Faded(.08)
-							if vm.moveMode == protocol.MoveModeFly || vm.moveMode == protocol.MoveModeMountFly {
-								bg = core.RGBA(0x0369a1, 0.95)
-							}
-							return core.Style{Background: bg, CornerRadius: 5, Padding: core.Symmetric(4, 10)}
-						},
-						Children: []core.Node{
-							core.Text{ContentFunc: func() string { return "飞行 " + a.inputHint("toggle_fly") }, Style: core.Style{Color: aeFoam, FontSize: 11, FontWeight: core.FontWeightBold}},
-						},
-					},
-					base.Button{
-						TestID:  "move-toggle-autorun",
-						OnPress: func(core.PressEvent) { a.autoRun.Set(!a.autoRun.Get()) },
-						StyleFunc: func() core.Style {
-							bg := aeFoam.Faded(.08)
-							if a.autoRun.Get() {
-								bg = core.RGBA(0x065f46, 0.95)
-							}
-							return core.Style{Background: bg, CornerRadius: 5, Padding: core.Symmetric(4, 10)}
-						},
-						Children: []core.Node{
-							core.Text{ContentFunc: func() string { return "自动 " + a.inputHint("toggle_autorun") }, Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightSemibold}},
-						},
-					},
-					base.Button{
-						TestID: "move-open-teleport",
-						OnPress: func(core.PressEvent) {
-							open := !a.teleportOpen.Get()
-							a.closeAllModals()
-							a.teleportOpen.Set(open)
-						},
-						StyleFunc: func() core.Style {
-							bg := aeFoam.Faded(.08)
-							if a.teleportOpen.Get() {
-								bg = core.RGBA(0x5b21b6, 0.95)
-							}
-							return core.Style{Background: bg, CornerRadius: 5, Padding: core.Symmetric(4, 10)}
-						},
-						Children: []core.Node{
-							core.Text{ContentFunc: func() string { return "传送 " + a.inputHint("open_teleport") }, Style: core.Style{Color: aeFoam, FontSize: 11, FontWeight: core.FontWeightBold}},
-						},
-					},
-				}},
+			a.movementBar(),
 			// Built-in UI Plugin: ExtraBar 6-slot Consumables & Profession Gadgets Secondary Bar
 			core.Show{
 				When: func() bool { return a.addonEnabled(AddonExtraBar) || a.actionBarPage.Get() == 1 },
@@ -3369,9 +3170,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						core.View{
 							OnMouseEnter: func(core.MouseEvent) {
 								if a.hud.Get().mountedID > 0 {
-									a.hoveredDock.Set("收起坐骑 Z")
+									a.hoveredDock.Set(a.controlLabel("收起坐骑", "mount"))
 								} else {
-									a.hoveredDock.Set("召唤坐骑 Z")
+									a.hoveredDock.Set(a.controlLabel("召唤坐骑", "mount"))
 								}
 							},
 							OnMouseLeave: func(core.MouseEvent) { a.hoveredDock.Set("") },
@@ -3663,17 +3464,24 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 	},
 	}
 
+	dockInset, serviceGap := core.Points(6), core.Points(4)
+	if a.touch != nil {
+		// Seven 44pt targets fit even in the 320pt content area of a narrow drawer.
+		dockInset, serviceGap = 2, 1
+	}
 	dock := core.View{
 		TestID: "hud-micro-dock",
-		Style:  core.Style{AlignItems: core.AlignCenter, Gap: 4, Background: aeHudDark, BorderColor: aeHudGoldBorder, BorderWidth: 1, CornerRadius: 10, Padding: core.All(6)},
+		Style:  core.Style{AlignItems: core.AlignCenter, Gap: 4, Background: aeHudDark, BorderColor: aeHudGoldBorder, BorderWidth: 1, CornerRadius: 10, Padding: core.All(dockInset)},
 		Children: []core.Node{
 			core.Show{
-				When: func() bool { return a.hoveredDock.Get() != "" },
+				When: func() bool { return a.touch == nil && a.hoveredDock.Get() != "" },
 				Then: func(*core.Scope) core.Node {
 					return core.View{
 						TestID:        "dock-tooltip",
 						PointerEvents: core.PointerEventsNone,
 						Style: core.Style{
+							Position:     core.Absolute,
+							Top:          core.Pt(-28),
 							Background:   aeHudDark,
 							BorderWidth:  1,
 							BorderColor:  aeHudGoldStrong,
@@ -3694,33 +3502,33 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				TestID: "hud-bag-bar",
 				Style:  core.Style{Direction: core.Row, Gap: 4},
 				Children: []core.Node{
-					microIconBtn("dock-char", "角色 C", 36, lucide.User, func() bool { return a.charOpen.Get() }, nil, func() {
+					microIconBtn("dock-char", "角色", "character", 36, lucide.User, func() bool { return a.charOpen.Get() }, nil, func() {
 						open := !a.charOpen.Get()
 						a.closeAllModals()
 						a.charOpen.Set(open)
 					}),
-					microIconBtn("dock-bag", "背包 B", 36, lucide.ShoppingBag, func() bool { return a.bagOpen.Get() }, nil, func() {
+					microIconBtn("dock-bag", "背包", "bag", 36, lucide.ShoppingBag, func() bool { return a.bagOpen.Get() }, nil, func() {
 						open := !a.bagOpen.Get()
 						a.closeAllModals()
 						a.bagTab.Set(0)
 						a.bagOpen.Set(open)
 					}),
-					microIconBtn("dock-skill", "技能书 V", 36, lucide.BookOpen, func() bool { return a.skillOpen.Get() }, nil, func() {
+					microIconBtn("dock-skill", "技能书", "skills", 36, lucide.BookOpen, func() bool { return a.skillOpen.Get() }, nil, func() {
 						open := !a.skillOpen.Get()
 						a.closeAllModals()
 						a.skillOpen.Set(open)
 					}),
-					microIconBtn("dock-talent", "天赋 N", 36, lucide.Sparkles, func() bool { return a.talentOpen.Get() }, func() bool { return a.hud.Get().talentPoints > 0 }, func() {
+					microIconBtn("dock-talent", "天赋", "talents", 36, lucide.Sparkles, func() bool { return a.talentOpen.Get() }, func() bool { return a.hud.Get().talentPoints > 0 }, func() {
 						open := !a.talentOpen.Get()
 						a.closeAllModals()
 						a.talentOpen.Set(open)
 					}),
-					microIconBtn("dock-quest", "任务日志 L", 36, lucide.ScrollText, func() bool { return a.questOpen.Get() }, nil, func() {
+					microIconBtn("dock-quest", "任务日志", "quest_log", 36, lucide.ScrollText, func() bool { return a.questOpen.Get() }, nil, func() {
 						open := !a.questOpen.Get()
 						a.closeAllModals()
 						a.questOpen.Set(open)
 					}),
-					microIconBtn("dock-map", "地图 M", 36, lucide.Map, func() bool { return a.worldMapOpen.Get() }, nil, func() {
+					microIconBtn("dock-map", "地图", "minimap", 36, lucide.Map, func() bool { return a.worldMapOpen.Get() }, nil, func() {
 						open := !a.worldMapOpen.Get()
 						a.closeAllModals()
 						a.worldMapOpen.Set(open)
@@ -3732,7 +3540,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				TestID: "hud-micro-menu",
 				Style:  core.Style{Direction: core.Row, Gap: 4},
 				Children: []core.Node{
-					microIconBtn("dock-social", "社交 O", 36, lucide.Users, func() bool { return a.socialOpen.Get() }, func() bool {
+					microIconBtn("dock-social", "社交", "social", 36, lucide.Users, func() bool { return a.socialOpen.Get() }, func() bool {
 						_ = a.socialVer.Get()
 						return a.unclaimedMailCount() > 0 || a.pendingFriendNotifyCount() > 0
 					}, func() {
@@ -3740,7 +3548,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						a.closeAllModals()
 						a.socialOpen.Set(open)
 					}),
-					microIconBtn("dock-guild", "公会 F", 36, lucide.Flag, func() bool { return a.guildOpen.Get() }, func() bool {
+					microIconBtn("dock-guild", "公会", "guild", 36, lucide.Flag, func() bool { return a.guildOpen.Get() }, func() bool {
 						g := a.activeGuild()
 						return g != nil && !g.CheckedInToday
 					}, func() {
@@ -3748,22 +3556,22 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						a.closeAllModals()
 						a.guildOpen.Set(open)
 					}),
-					microIconBtn("dock-auction", "拍卖行 / 经济 Y", 36, lucide.Gavel, func() bool { return a.auctionOpen.Get() }, func() bool { return a.unclaimedMailCount() > 0 || a.activeTrade() != nil }, func() {
+					microIconBtn("dock-auction", "拍卖行 / 经济", "auction", 36, lucide.Gavel, func() bool { return a.auctionOpen.Get() }, func() bool { return a.unclaimedMailCount() > 0 || a.activeTrade() != nil }, func() {
 						open := !a.auctionOpen.Get()
 						a.closeAllModals()
 						a.auctionOpen.Set(open)
 					}),
-					microIconBtn("dock-lfg", "副本秘境 I", 36, lucide.Shield, func() bool { return a.lfgOpen.Get() || a.activeQueue() != nil }, func() bool { return a.activeQueue() != nil }, func() {
+					microIconBtn("dock-lfg", "副本秘境", "lfg", 36, lucide.Shield, func() bool { return a.lfgOpen.Get() || a.activeQueue() != nil }, func() bool { return a.activeQueue() != nil }, func() {
 						open := !a.lfgOpen.Get()
 						a.closeAllModals()
 						a.lfgOpen.Set(open)
 					}),
-					microIconBtn("dock-shop", "商城与祈愿 U", 36, lucide.Store, func() bool { return a.shopOpen.Get() }, nil, func() {
+					microIconBtn("dock-shop", "商城与祈愿", "shop", 36, lucide.Store, func() bool { return a.shopOpen.Get() }, nil, func() {
 						open := !a.shopOpen.Get()
 						a.closeAllModals()
 						a.shopOpen.Set(open)
 					}),
-					microIconBtn("dock-settings", "设置 Esc", 36, lucide.Settings, func() bool { return a.settingsOpen.Get() }, nil, func() {
+					microIconBtn("dock-settings", "设置", "cancel", 36, lucide.Settings, func() bool { return a.settingsOpen.Get() }, nil, func() {
 						open := !a.settingsOpen.Get()
 						a.closeAllModals()
 						a.settingsOpen.Set(open)
@@ -3772,39 +3580,39 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			},
 			core.View{
 				TestID: "hud-services",
-				Style:  core.Style{Direction: core.Row, Gap: 4},
+				Style:  core.Style{Direction: core.Row, Gap: serviceGap},
 				Children: []core.Node{
-					microIconBtn("hud-prof-btn", "专业 "+a.inputHint("professions"), 30, lucide.Hammer, a.profOpen.Get, nil, func() {
+					microIconBtn("hud-prof-btn", "专业", "professions", 30, lucide.Hammer, a.profOpen.Get, nil, func() {
 						open := !a.profOpen.Get()
 						a.closeAllModals()
 						a.profOpen.Set(open)
 					}),
-					microIconBtn("hud-pet-btn", "宠物 "+a.inputHint("pets"), 30, lucide.PawPrint, a.petOpen.Get, nil, func() {
+					microIconBtn("hud-pet-btn", "宠物", "pets", 30, lucide.PawPrint, a.petOpen.Get, nil, func() {
 						open := !a.petOpen.Get()
 						a.closeAllModals()
 						a.petOpen.Set(open)
 					}),
-					microIconBtn("hud-ach-btn", "成就 F5", 30, lucide.Award, a.achOpen.Get, func() bool { return a.unclaimedAchievementCount() > 0 }, func() {
+					microIconBtn("hud-ach-btn", "成就", "achievements", 30, lucide.Award, a.achOpen.Get, func() bool { return a.unclaimedAchievementCount() > 0 }, func() {
 						open := !a.achOpen.Get()
 						a.closeAllModals()
 						a.achOpen.Set(open)
 					}),
-					microIconBtn("hud-event-btn", "活动 F6", 30, lucide.Calendar, a.eventOpen.Get, func() bool { return a.readyEventRewardCount() > 0 }, func() {
+					microIconBtn("hud-event-btn", "活动", "events", 30, lucide.Calendar, a.eventOpen.Get, func() bool { return a.readyEventRewardCount() > 0 }, func() {
 						open := !a.eventOpen.Get()
 						a.closeAllModals()
 						a.eventOpen.Set(open)
 					}),
-					microIconBtn("hud-addon-btn", "插件 "+a.inputHint("addons"), 30, lucide.Puzzle, a.addonOpen.Get, nil, func() {
+					microIconBtn("hud-addon-btn", "插件", "addons", 30, lucide.Puzzle, a.addonOpen.Get, nil, func() {
 						open := !a.addonOpen.Get()
 						a.closeAllModals()
 						a.addonOpen.Set(open)
 					}),
-					microIconBtn("hud-ops-btn", "运营 "+a.inputHint("ops"), 30, lucide.Megaphone, a.opsOpen.Get, nil, func() {
+					microIconBtn("hud-ops-btn", "运营", "ops", 30, lucide.Megaphone, a.opsOpen.Get, nil, func() {
 						open := !a.opsOpen.Get()
 						a.closeAllModals()
 						a.opsOpen.Set(open)
 					}),
-					microIconBtn("hud-realm-btn", "殿堂 "+a.inputHint("realm"), 30, lucide.Trophy, a.realmOpen.Get, nil, func() {
+					microIconBtn("hud-realm-btn", "殿堂", "realm", 30, lucide.Trophy, a.realmOpen.Get, nil, func() {
 						open := !a.realmOpen.Get()
 						a.closeAllModals()
 						a.realmOpen.Set(open)

@@ -644,7 +644,7 @@ func TestZoneLoaderSurfacesMissingAsset(t *testing.T) {
 	if !strings.Contains(label, "下载失败") || !strings.Contains(label, "pet_fox.glb") {
 		t.Errorf("banner line for the failure is %q", label)
 	}
-	if got := worldLoadingStageLabel(100, st); !strings.Contains(got, "下载失败") || !strings.Contains(got, "简化模型") {
+	if got := worldLoadingStageLabel(st); !strings.Contains(got, "下载失败") || !strings.Contains(got, "简化模型") {
 		t.Errorf("loading screen line for the failure is %q", got)
 	}
 
@@ -702,24 +702,26 @@ func TestReadModelAssetPendingUntilDownloaded(t *testing.T) {
 	}
 }
 
-// The world loading screen's bar waits for the world zone and its label shows the download, then falls back to the staged progress.
+// Entry progress includes preloaded files and remains monotonic when the first zone finishes.
 func TestWorldLoadingBarFollowsTheWorldZone(t *testing.T) {
 	downloading := zoneLoadState{label: "野外怪物与伙伴", started: true, filesDone: 7, filesTotal: 29, bytes: 3 << 20}
-	if got := worldLoadingBarPercent(100, downloading, true); got != downloading.percent() {
-		t.Errorf("bar at staged 100%% while the zone is at %d%%: %d", downloading.percent(), got)
+	landscape := zoneLoadState{started: true, filesDone: 10, filesTotal: 11}
+	if got := worldLoadingBarPercent(landscape, downloading); got != 42 {
+		t.Errorf("17/40 files ready, got %d%%", got)
 	}
-	if got := worldLoadingBarPercent(100, downloading, false); got != 100 {
-		t.Errorf("bar without a renderer to download into: %d, want the staged 100", got)
+	landscape.filesDone++
+	if got := worldLoadingBarPercent(landscape, downloading); got != 45 {
+		t.Errorf("18/40 files ready after landscape, got %d%%", got)
 	}
-	if got := worldLoadingStageLabel(100, downloading); got != "正在下载野外怪物与伙伴 7/29 · 3.0 MB" {
+	if got := worldLoadingStageLabel(downloading); got != "正在下载野外怪物与伙伴 7/29 · 3.0 MB" {
 		t.Errorf("label while downloading: %q", got)
 	}
 	done := downloading
 	done.filesDone = done.filesTotal
-	if got := worldLoadingBarPercent(64, done, true); got != 64 {
-		t.Errorf("bar after the download: %d, want the staged 64", got)
+	if got := worldLoadingBarPercent(landscape, done); got != 100 {
+		t.Errorf("bar after the download: %d, want 100", got)
 	}
-	if got := worldLoadingStageLabel(64, done); got != "同步任务 64%" {
+	if got := worldLoadingStageLabel(done); got != "正在进入世界" {
 		t.Errorf("label after the download: %q", got)
 	}
 }

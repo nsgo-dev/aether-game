@@ -165,6 +165,7 @@ type hudViewModel struct {
 	gliding             bool
 	mountedID           uint8
 	moveMode            uint8
+	moving              bool
 	altitude            float32
 	playerBuffs         []protocol.BuffView
 	bossBuffs           []protocol.BuffView
@@ -389,11 +390,9 @@ type clientApp struct {
 	loginPass         *core.Signal[string]
 	selectedRegionIdx *core.Signal[int]
 	selectedServerIdx *core.Signal[int]
-	loadingProgress   *core.Signal[int]
 	mapSelectedRegion *core.Signal[int]
 	bagFilterCat      *core.Signal[int]
 	loadingToHub      bool
-	loadingTick       int
 
 	guildContrib   int
 	gacha          gachaState
@@ -471,6 +470,7 @@ type clientApp struct {
 	lastHeroX         float32
 	lastHeroZ         float32
 	hasLastHeroPos    bool
+	lastHeroMotion    time.Time
 	lastSnap          protocol.Snapshot
 	hasSnap           bool
 	lastProfile       protocol.ProfileUpdate
@@ -762,7 +762,6 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		loginPass:         core.NewSignal(cx, ""),
 		selectedRegionIdx: core.NewSignal(cx, 0),
 		selectedServerIdx: core.NewSignal(cx, 0),
-		loadingProgress:   core.NewSignal(cx, 18),
 		mapSelectedRegion: core.NewSignal(cx, 1), // Windrise Archipelago (风鸣群岛) default
 		bagFilterCat:      core.NewSignal(cx, 0),
 		gacha:             gachaState{},
@@ -1039,6 +1038,9 @@ func (a *clientApp) dismissTopPanel() bool {
 }
 
 func (a *clientApp) anyModalOpen() bool {
+	if a.teleportOpen.Get() {
+		return true
+	}
 	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.combatUI.logOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.petOpen.Get() || a.achOpen.Get() || a.eventOpen.Get() || a.addonOpen.Get() || a.opsOpen.Get() || a.realmOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() || a.help.open.Get() || a.pad.menuOpen.Get() || a.inspectSig.Get() != nil {
 		return true
 	}
@@ -1184,7 +1186,7 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 		}
 	}
 	if a.inLobby.Get() && a.entryStage.Get() == entryLauncher && !ev.Modifiers.Platform && (ev.Key == "Enter" || ev.Code == "Enter") {
-		a.entryStage.Set(entryLogin)
+		a.startFromTitle()
 		return true
 	}
 	if a.inLobby.Get() || a.chatOpen.Get() || ev.Modifiers.Platform {
@@ -1209,16 +1211,7 @@ func (a *clientApp) step() {
 	}
 	if a.inLobby.Get() || a.session == nil {
 		if a.inLobby.Get() && a.entryStage.Get() == entryLoading {
-			a.loadingTick++
-			if a.loadingTick%4 == 0 {
-				next := a.loadingProgress.Get() + 8
-				if next >= 100 {
-					a.loadingProgress.Set(100)
-					a.finishWorldLoading()
-				} else {
-					a.loadingProgress.Set(next)
-				}
-			}
+			a.finishWorldLoading()
 		}
 		return
 	}
@@ -1228,6 +1221,17 @@ func (a *clientApp) step() {
 			a.cancelChat()
 		}
 		a.stepSession(protocol.Input{Yaw: a.camYaw, TargetID: 0, AllyTarget: uint32(a.allyTarget)})
+		a.finishStep()
+		return
+	}
+
+	if a.teleportOpen.Get() || a.actions.JustPressed("open_teleport") {
+		if a.actions.JustPressed("cancel") {
+			a.handleCancel(true)
+		} else if a.actions.JustPressed("open_teleport") {
+			a.toggleTravel()
+		}
+		a.stepSession(protocol.Input{Yaw: a.camYaw, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
 		return
 	}
@@ -1444,11 +1448,6 @@ func (a *clientApp) step() {
 	}
 	if a.actions.JustPressed("toggle_walk") {
 		a.walkMode.Set(!a.walkMode.Get())
-	}
-	if a.actions.JustPressed("open_teleport") {
-		open := !a.teleportOpen.Get()
-		a.closeAllModals()
-		a.teleportOpen.Set(open)
 	}
 	if a.actions.JustPressed("auto_equip") {
 		a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip}))
@@ -2474,6 +2473,7 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.gliding != b.gliding ||
 		a.mountedID != b.mountedID ||
 		a.moveMode != b.moveMode ||
+		a.moving != b.moving ||
 		int(a.altitude) != int(b.altitude) ||
 		len(a.partyMembers) != len(b.partyMembers) ||
 		len(a.playerBuffs) != len(b.playerBuffs) ||
@@ -2991,14 +2991,20 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 					vm.altitude = alt
 				}
 			}
-			// Detect instant teleportation (>15m jump in one frame) and trigger 3D warp arrival particles!
+			// Ground mode covers both idle and running. Use observed travel, allowing for repeated snapshots between server updates.
 			if a.hasLastHeroPos {
 				tdx, tdz := p.X-a.lastHeroX, p.Z-a.lastHeroZ
-				if tdx*tdx+tdz*tdz > 15.0*15.0 {
+				distSq := tdx*tdx + tdz*tdz
+				switch {
+				case distSq > 15*15:
+					a.lastHeroMotion = time.Time{}
 					if a.renderer.particles != nil && !a.renderer.vfxOff {
 						a.renderer.particles.SpawnTeleportWarp(math3d.Vec3{X: p.X, Y: p.Y + 0.5, Z: p.Z})
 					}
+				case distSq > .000001:
+					a.lastHeroMotion = nowHUD
 				}
+				vm.moving = nowHUD.Sub(a.lastHeroMotion) < 100*time.Millisecond
 			}
 			a.lastHeroX = p.X
 			a.lastHeroZ = p.Z
@@ -3673,7 +3679,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			// Separate floating windows from the live world without stealing dock input.
 			core.Show{
 				When: func() bool {
-					if a.inLobby.Get() || a.worldMapOpen.Get() {
+					if a.inLobby.Get() || a.worldMapOpen.Get() || a.teleportOpen.Get() {
 						return false
 					}
 					if st := a.dlgState.Get(); st != nil && st.open {

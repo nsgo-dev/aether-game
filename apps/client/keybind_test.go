@@ -163,6 +163,26 @@ func TestManualMovementOverridesAutoRun(t *testing.T) {
 	app.KeyUp("m")
 	check("after map", 0, 0)
 	startRun()
+	app.KeyDown("t")
+	check("open travel", 0, 0)
+	app.KeyUp("t")
+	if !state.teleportOpen.Get() || state.autoRun.Get() {
+		t.Fatal("travel should stop autorun")
+	}
+	app.KeyDown("b")
+	check("travel blocks bag shortcut", 0, 0)
+	app.KeyUp("b")
+	if state.bagOpen.Get() || !state.teleportOpen.Get() {
+		t.Fatal("bag shortcut escaped travel")
+	}
+	app.KeyDown("escape")
+	check("close travel", 0, 0)
+	app.KeyUp("escape")
+	check("after travel", 0, 0)
+	if state.anyModalOpen() {
+		t.Fatal("escape should close travel without opening settings")
+	}
+	startRun()
 	app.KeyDown("enter")
 	check("chat", 0, 0)
 	if !state.chatOpen.Get() || state.autoRun.Get() {
@@ -176,6 +196,17 @@ func TestManualMovementOverridesAutoRun(t *testing.T) {
 	if state.chatOpen.Get() || state.anyModalOpen() {
 		t.Fatalf("escape: chat=%v modal=%v settings=%v", state.chatOpen.Get(), state.anyModalOpen(), state.settingsOpen.Get())
 	}
+	app.KeyDown("w")
+	check("hold forward before chat", 0, -1)
+	app.KeyDown("enter")
+	check("interrupt held forward", 0, 0)
+	app.KeyUp("enter")
+	check("keep stopped in chat", 0, 0)
+	app.KeyUp("w")
+	app.KeyDown("escape")
+	check("return to world", 0, 0)
+	app.KeyUp("escape")
+	check("remain stopped after chat", 0, 0)
 	startRun()
 	app.SetEnvironment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, Lifecycle: core.LifecycleInactive})
 	app.Settle()
@@ -255,6 +286,9 @@ func TestDefaultKeysFireOnlyOneAction(t *testing.T) {
 		t.Fatalf("skill1 must not take reserved Space, got %q", state.keybindKey("skill1"))
 	}
 	state.rebindAction("guild", "r")
+	if got := state.controlLabel("公会", "guild"); got != "公会 R" {
+		t.Fatalf("guild tooltip did not follow rebind: %q", got)
+	}
 	if state.keybindKey("guild") != "r" || state.keybindKey("restart") != "]" {
 		t.Fatalf("expected guild/restart swap, got guild=%q restart=%q", state.keybindKey("guild"), state.keybindKey("restart"))
 	}

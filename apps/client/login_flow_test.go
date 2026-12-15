@@ -101,7 +101,7 @@ func TestLoginScreenShowsServerMOTDAndFollowsUpdates(t *testing.T) {
 func TestLoginScreenHasNoNewsForLocalRealm(t *testing.T) {
 	restoreGlobals(t)
 	_, app := startRemoteClient(t, "", "")
-	app.Press("id:launcher-start-btn")
+	app.Press("id:launcher-connect-btn")
 	app.Advance(time.Second / 30)
 	if app.Exists("id:login-news") {
 		t.Fatal("the local realm must not show a news card")
