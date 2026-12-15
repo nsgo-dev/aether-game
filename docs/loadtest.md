@@ -35,7 +35,7 @@ go run ./cmd/loadtest -ws ws://host:8443 -hub -clients 200 -duration 120s -metri
 | `-max-tick-p99` | 20ms | Fail when the room tick p99 exceeds it (0 disables) |
 | `-max-snapshot-p99` | 250ms | Fail when the snapshot latency p99 exceeds it (0 disables) |
 | `-max-disconnects` | 0 | Fail when more seated bots than this disconnect unexpectedly |
-| `-stall-after` | 5s | A seated bot that hears nothing from the server for this long counts as disconnected |
+| `-stall-after` | 5s | A seated bot counts as disconnected after this long without fresh snapshots or progress on acknowledged inputs |
 | `-auth-url`, `-account-prefix`, `-password` | none, `loadbot`, `loadbot-password` | Log every bot into its own account on a remote server with `-auth-secret` (`-local` uses its own account service and the prefix and password) |
 
 All account logins finish before the run starts. Local runs allow up to 16 concurrent account setups and then up to 16 concurrent WebSocket handshakes during warm-up to avoid overflowing the loopback listener backlog. Each successful connection stays open while the remaining bots connect. Remote runs start all connection attempts together. A failed dial counts as an error.
@@ -49,7 +49,7 @@ A bot that receives "login busy" (`JoinRejectRateLimited`) retries its Join afte
 - **Snapshot latency** p50/p95/p99/max: for every Input a bot sends inside the measured window, the wall time from sending it to the arrival of the first snapshot whose input acknowledgement (`ExtTagInputAck`, the sequence number of the newest input the server applied before the snapshot) covers it. It is the end-to-end delay a player sees between pressing a key and the server's answer: the trip to the server, the wait for the next room tick and for the room's next snapshot send, and the trip back. Inputs sent while the bot is being moved between rooms, or in a room that does not acknowledge it (more players than `MaxInputAcks`), are not counted. Bots send inputs at `-rate` and drain their connection every 5 ms in between, so arrivals are timed to 5 ms.
 - **Snapshots**: count, bytes, how many arrived delta-compressed, and the inter-arrival time between new snapshots per bot (p50/p95/p99/max), timed to the same 5 ms poll. Crowded hub shards send at 10 Hz (100 ms) and instances at 30 Hz.
 - **Server room tick** p50/p95/p99/max and snapshot fan-out p99. With `-local` these cover exactly the measured window (the first 5 s, or a quarter of a shorter run, are warm-up). With `-metrics-url` they cover the server's lifetime.
-- **Unexpected disconnects**: a seated bot whose send fails, or which hears nothing from the server for `-stall-after`.
+- **Unexpected disconnects** include send failures and seated bots waiting longer than `-stall-after` for a fresh world snapshot or for outstanding inputs to advance on servers that acknowledge them. Chat, duplicate snapshots and packets from the previous room do not reset the timer.
 - **Save queue** reports the sampled peak of pending characters and failed writes. Both local modes time the interval from the last client closing to the server releasing all player seats and finishing all pending and in-flight writes. More pending characters than bots, failed writes, or a drain time over 10 seconds fail the local run.
 - **Room mix**: live hub, instance and standalone rooms, and how many bots ended the run inside an instance. Fewer dungeon bots in instances than requested is a breach.
 

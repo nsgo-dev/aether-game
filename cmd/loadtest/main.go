@@ -61,7 +61,7 @@ type capacityLimits struct {
 	maxTickP99     time.Duration // server room tick p99; 0 disables
 	maxSnapshotP99 time.Duration // end-to-end snapshot latency p99 (input sent to the first snapshot acknowledging it); 0 disables
 	maxDisconnects int64         // unexpected disconnects (send errors or a silent server) of seated bots
-	stallAfter     time.Duration // a seated bot that hears nothing from the server for this long counts as disconnected
+	stallAfter     time.Duration // how long a seated bot can wait for world or input progress
 	saveDrain      time.Duration // after the bots leave, the save queue must drain within this long (in-process server only)
 }
 
@@ -150,7 +150,7 @@ func main() {
 	maxTickP99 := flag.Duration("max-tick-p99", defaultLimits.maxTickP99, "fail when the server room tick p99 exceeds this (0 disables)")
 	maxSnapshotP99 := flag.Duration("max-snapshot-p99", defaultLimits.maxSnapshotP99, "fail when the snapshot latency p99 (input sent to the first snapshot acknowledging it) exceeds this (0 disables)")
 	maxDisconnects := flag.Int64("max-disconnects", defaultLimits.maxDisconnects, "fail when more seated bots than this disconnect unexpectedly")
-	stallAfter := flag.Duration("stall-after", defaultLimits.stallAfter, "a seated bot that hears nothing from the server for this long counts as disconnected")
+	stallAfter := flag.Duration("stall-after", defaultLimits.stallAfter, "count a seated bot as disconnected after this long without fresh world or input progress")
 	authURL := flag.String("auth-url", "", "account API base URL (for example http://127.0.0.1:8445) of a server with -auth-secret; empty joins anonymously. The API throttles logins per client IP, so raise its limit or expect slow logins for many clients")
 	accountPrefix := flag.String("account-prefix", "loadbot", "account and character name prefix with -auth-url; client i uses <prefix><i>")
 	password := flag.String("password", "loadbot-password", "password of every load-test account with -auth-url (at least 8 bytes)")
@@ -659,7 +659,7 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 						}
 					}
 				}
-				if countedConn && !disconnected && now.Sub(sess.LastRecvTime()) > cfg.limits.stallAfter {
+				if countedConn && !disconnected && sess.WorldStalled(now, cfg.limits.stallAfter, cfg.limits.stallAfter) {
 					disconnected = true
 					disconnects.Add(1)
 				}

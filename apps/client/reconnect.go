@@ -16,9 +16,9 @@ const (
 	reconnectMaxDelay  = 30 * time.Second
 	// reconnectWindow is how long the client keeps redialing after the connection dropped: the server holds the seat, instance, party slot and HP/cooldowns for sim.DefaultSeatHold (5 minutes), so retrying for that long resumes the same session.
 	reconnectWindow = 5 * time.Minute
-	// reconnectStaleAfter is how long a seated remote session may go without any inbound packet before it is treated as dropped.
+	// reconnectStaleAfter bounds a seated player's wait for fresh snapshots and input progress.
 	reconnectStaleAfter = 8 * time.Second
-	// reconnectJoinTimeout bounds how long a reconnected transport may wait for its first snapshot before the attempt counts as failed.
+	// reconnectJoinTimeout covers the first snapshot after a join, room transfer or redial.
 	reconnectJoinTimeout = 10 * time.Second
 )
 
@@ -33,15 +33,14 @@ type reconnectState struct {
 	serverPeer netplay.PeerID
 	opts       client.Options
 
-	active     bool
-	lostAt     time.Time // when the connection dropped; redials stop reconnectWindow later
-	phase      int       // reconnectPhase* shown on the overlay
-	attempts   int       // attempts since the last session that reached its first snapshot
-	nextAt     time.Time // earliest time for the next redial
-	retryAt    time.Time // pending same-connection RetryJoin after a "name already online" reject
-	attachedAt time.Time // when the current reconnect session was attached or last re-sent its Join
-	dial       chan dialResult
-	refresh    chan tokenRefresh // in-flight join-token refresh from the account service
+	active   bool
+	lostAt   time.Time // when the connection dropped; redials stop reconnectWindow later
+	phase    int       // reconnectPhase* shown on the overlay
+	attempts int       // attempts since the last session that reached its first snapshot
+	nextAt   time.Time // earliest time for the next redial
+	retryAt  time.Time // pending same-connection RetryJoin after a "name already online" reject
+	dial     chan dialResult
+	refresh  chan tokenRefresh // in-flight join-token refresh from the account service
 }
 
 // tokenRefresh is the account service's answer to a roster request made before a redial.
@@ -164,7 +163,6 @@ func (a *clientApp) stepReconnect(now time.Time) {
 				return
 			}
 			a.startSession(res.tr, r.serverPeer, r.opts)
-			r.attachedAt = now
 			r.phase = reconnectPhaseRejoin
 			a.setReconnectStatus(now)
 		default:
@@ -263,7 +261,6 @@ func (a *clientApp) handleJoinReject(rej protocol.JoinReject, now time.Time) {
 		}
 		r.retryAt = time.Time{}
 		r.attempts++
-		r.attachedAt = now
 		a.session.RetryJoin()
 		return
 	}

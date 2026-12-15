@@ -11,8 +11,9 @@ import (
 const InterpolationDelay = 100 * time.Millisecond
 
 const (
-	// maxPendingInputs bounds the unacknowledged inputs kept for replay (about two seconds at 30 Hz); older ones are dropped, so a stalled server ends up showing the authoritative position.
-	maxPendingInputs = 64
+	// Retain sequence history independently of the much shorter distance we can safely predict without server feedback.
+	maxPendingInputs  = 64
+	maxPredictionLead = 300 * time.Millisecond
 	// interpFrames is how many snapshots the interpolation buffer keeps (400 ms at 30 Hz).
 	interpFrames = 12
 	// correctionTau is the time constant (seconds) of the exponential decay that blends a reconciliation error away instead of snapping the local player.
@@ -29,20 +30,22 @@ type pendingMove struct {
 	dx, dz float32
 }
 
-// predictor predicts the local player's horizontal position from the server's input acknowledgements (protocol.ExtTagInputAck): authoritative position at the last acknowledged input, plus every input sent since, each moved at the acknowledged speed for one tick. Vertical motion (jumps, glides, terrain) stays authoritative.
+// predictor projects recent unacknowledged horizontal moves from the last server position. Vertical motion stays authoritative.
 type predictor struct {
-	moves      [maxPendingInputs]pendingMove
-	head, n    int
-	active     bool // the server acknowledges this player's inputs
-	speed      float32
-	dt         float32
-	predX      float32 // predicted position after every pending input
-	predZ      float32
-	prevX      float32 // predicted position before the newest pending input, for blending between input ticks
-	prevZ      float32
-	stepAt     time.Time
-	errX, errZ float32 // reconciliation error still being blended away, as of errAt
-	errAt      time.Time
+	moves          [maxPendingInputs]pendingMove
+	head, n        int
+	active         bool // the server acknowledges this player's inputs
+	ackSeq         uint32
+	mergedFraction float32
+	speed          float32
+	dt             float32
+	predX          float32 // predicted position after the bounded replay
+	predZ          float32
+	prevX          float32 // predicted position before the newest pending input, for blending between input ticks
+	prevZ          float32
+	stepAt         time.Time
+	errX, errZ     float32 // reconciliation error still being blended away, as of errAt
+	errAt          time.Time
 }
 
 func (p *predictor) reset() { *p = predictor{} }
@@ -65,7 +68,15 @@ func moveDir(mx, mz float32) (float32, float32) {
 
 func finite32(v float32) bool { return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0) }
 
-// push records the input seq just sent and advances the prediction by it.
+// leadTicks bounds both incremental motion and replay, even after the input history wraps.
+func (p *predictor) leadTicks() int {
+	if p.dt <= 0 {
+		return 0
+	}
+	return min(maxPendingInputs-1, max(1, int(math.Round(maxPredictionLead.Seconds()/float64(p.dt)))))
+}
+
+// push continues recording stops and turns during an outage, but freezes movement once the prediction budget is spent.
 func (p *predictor) push(seq uint32, mx, mz float32, dt float32, now time.Time) {
 	dx, dz := moveDir(mx, mz)
 	if p.n == maxPendingInputs {
@@ -75,7 +86,7 @@ func (p *predictor) push(seq uint32, mx, mz float32, dt float32, now time.Time) 
 	p.moves[(p.head+p.n)%maxPendingInputs] = pendingMove{seq: seq, dx: dx, dz: dz}
 	p.n++
 	p.dt = dt
-	if !p.active {
+	if !p.active || p.n > p.leadTicks() {
 		return
 	}
 	p.prevX, p.prevZ = p.predX, p.predZ
@@ -84,7 +95,18 @@ func (p *predictor) push(seq uint32, mx, mz float32, dt float32, now time.Time) 
 	p.stepAt = now
 }
 
-// reconcile rebases the prediction on the authoritative position (x, z) the server reported after applying input ack.Seq: acknowledged inputs are dropped, the rest replayed, and the jump between the old and the new prediction is kept as an error that decays over correctionTau.
+// observeReceipts estimates skipped inputs over roughly 16 commands. A room applies at most one movement per tick, so a sequence advance larger than the elapsed ticks proves that some moves were skipped or merged.
+func (p *predictor) observeReceipts(seq uint32, elapsed uint64) {
+	count := int32(seq - p.ackSeq)
+	if !p.active || count <= 0 || int(count) > min(p.n, p.leadTicks()) || elapsed == 0 || elapsed > uint64(p.leadTicks()) {
+		return
+	}
+	skipped := float32(max(0, int(count)-int(elapsed))) / float32(count)
+	weight := min(1, float32(count)/16)
+	p.mergedFraction = min(0.35, p.mergedFraction+weight*(skipped-p.mergedFraction))
+}
+
+// reconcile drops acknowledged inputs and replays only the newest window. This keeps recent turns and stops ahead of movement sent before a network stall.
 func (p *predictor) reconcile(ack protocol.InputAck, x, z float32, now time.Time) {
 	var oldX, oldZ float32
 	wasActive := p.active
@@ -96,14 +118,17 @@ func (p *predictor) reconcile(ack protocol.InputAck, x, z float32, now time.Time
 		p.n--
 	}
 	p.active = true
+	p.ackSeq = ack.Seq
 	p.speed = ack.Speed
 	p.predX, p.predZ = x, z
 	p.prevX, p.prevZ = x, z
-	for i := range p.n {
+	// Discount only replayed moves, and only by half the estimated loss. A full discount can leave the display trailing the server after release. Fresh input in push always gets a full step.
+	step := p.speed * p.dt * (1 - 0.5*p.mergedFraction)
+	for i := max(0, p.n-p.leadTicks()); i < p.n; i++ {
 		m := p.moves[(p.head+i)%maxPendingInputs]
 		p.prevX, p.prevZ = p.predX, p.predZ
-		p.predX += m.dx * p.speed * p.dt
-		p.predZ += m.dz * p.speed * p.dt
+		p.predX += m.dx * step
+		p.predZ += m.dz * step
 	}
 	p.errX, p.errZ = 0, 0
 	p.errAt = now
@@ -135,7 +160,7 @@ func (p *predictor) display(now time.Time) (float32, float32) {
 
 // yaw reports the facing of the newest pending input that moves the player (the server turns the player toward its move direction).
 func (p *predictor) yaw() (float32, bool) {
-	for i := p.n - 1; i >= 0; i-- {
+	for i, start := p.n-1, max(0, p.n-p.leadTicks()); i >= start; i-- {
 		m := p.moves[(p.head+i)%maxPendingInputs]
 		if m.dx != 0 || m.dz != 0 {
 			return float32(math.Atan2(float64(m.dx), float64(m.dz))), true

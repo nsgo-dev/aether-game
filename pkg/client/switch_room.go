@@ -13,6 +13,7 @@ func (s *Session) SwitchRoom(tag string) {
 	s.hasReject = false
 	s.reject = protocol.JoinReject{}
 	s.hasSnapshot = false
+	s.worldProgressAt = s.now()
 	s.clearRaws()
 	s.pred.reset()
 	s.interp.reset()

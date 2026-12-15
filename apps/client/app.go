@@ -1540,16 +1540,7 @@ func (a *clientApp) stepSession(in protocol.Input) {
 		a.connLostBanner = ""
 	}
 	isRemote := a.reconnect.url != ""
-	stale := false
-	if isRemote {
-		if hasSnapshot {
-			if last := a.session.LastRecvTime(); !last.IsZero() && now.Sub(last) > reconnectStaleAfter {
-				stale = true
-			}
-		} else if a.reconnect.active && now.Sub(a.reconnect.attachedAt) > reconnectJoinTimeout {
-			stale = true
-		}
-	}
+	stale := isRemote && a.session.WorldStalled(now, reconnectJoinTimeout, reconnectStaleAfter)
 	if err == nil && !stale {
 		if !a.reconnect.active {
 			a.connLostBanner = ""

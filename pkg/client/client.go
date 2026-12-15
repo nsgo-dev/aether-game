@@ -60,6 +60,7 @@ type Session struct {
 	ackOnInput         bool
 	pendingSnapshotAck uint64
 	lastInputAt        time.Time
+	worldProgressAt    time.Time
 	// pred predicts the local player's position from the inputs the server has not acknowledged yet; interp buffers snapshot positions to draw everything else InterpolationDelay behind the server.
 	pred   predictor
 	interp interpBuffer
@@ -122,6 +123,7 @@ func (s *Session) reconcileOwn(snap *protocol.Snapshot, now time.Time) {
 	}
 	for i := range snap.Players {
 		if snap.Players[i].PeerID == own {
+			s.pred.observeReceipts(ack.Seq, snap.Tick-s.ring[s.curIdx].Tick)
 			s.pred.reconcile(ack, snap.Players[i].X, snap.Players[i].Z, now)
 			return
 		}
@@ -243,6 +245,7 @@ func (s *Session) poll(sendingInput bool) {
 				s.moving = true
 				s.hasWelcome = false
 				s.hasSnapshot = false
+				s.worldProgressAt = now
 				s.clearRaws()
 				s.pred.reset()
 				s.interp.reset()
@@ -293,7 +296,13 @@ func (s *Session) poll(sendingInput bool) {
 				fresh := !staleRoom && (!s.hasSnapshot || dst.Tick > s.ring[s.curIdx].Tick)
 				if fresh {
 					s.interp.record(dst, now, s.tickDur())
+					pending := s.pred.active && s.pred.n > 0
+					previous := s.pred.ackSeq
 					s.reconcileOwn(dst, now)
+					// Older servers only send ticks. When input receipts are available, a live downlink alone cannot prove the server is receiving our moves.
+					if !pending || !s.pred.active || newer(s.pred.ackSeq, previous) {
+						s.worldProgressAt = now
+					}
 					s.noteWorldClock(dst.Ext, now)
 				}
 				switch {
@@ -349,6 +358,7 @@ func (s *Session) Step(in protocol.Input) error {
 	s.mu.Lock()
 	if !s.joinSent {
 		s.joinSent = true
+		s.worldProgressAt = s.now()
 		ap := protocol.DefaultAppearance(s.opts.Class)
 		if s.opts.Appearance != nil {
 			ap = s.opts.Appearance.Normalize()
@@ -395,6 +405,17 @@ func (s *Session) recordSendErr(err error) {
 	s.lastErr = err
 	s.sendErrs++
 	s.mu.Unlock()
+}
+
+// WorldStalled reports a join or transfer missing its first snapshot, or a seated player no longer receiving fresh world updates. Chat and duplicate packets do not extend either deadline.
+func (s *Session) WorldStalled(now time.Time, joinTimeout, playTimeout time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	limit := joinTimeout
+	if s.hasSnapshot {
+		limit = playTimeout
+	}
+	return !s.worldProgressAt.IsZero() && now.Sub(s.worldProgressAt) > limit
 }
 
 // LastRecvTime reports the timestamp of the most recent inbound packet received from the server.
@@ -599,7 +620,7 @@ func (s *Session) InterpolatedSnapshot(now time.Time) (protocol.Snapshot, bool) 
 
 // InterpolatedSnapshotInto fills dst with a render copy of the latest snapshot, reusing dst's slice backing arrays for zero steady-state allocations on 60 Hz render frames.
 //
-// Entities other than the local player are drawn InterpolationDelay behind the server: each snapshot's tick is mapped to local time through the fastest delivery seen, and positions are blended between the two buffered snapshots around that render time, so jitter and an occasional lost snapshot do not make them stutter. The local player is drawn at its predicted position: the authoritative position at the newest input the server acknowledged, plus every input sent since, with reconciliation errors blended away over about 100 ms. Against a server that does not acknowledge inputs it is interpolated like everyone else.
+// Remote entities are interpolated InterpolationDelay behind the server using buffered snapshots. The local player projects recent unacknowledged moves for at most maxPredictionLead and blends out corrections over about 100 ms. Servers without input receipts use interpolation for every player.
 func (s *Session) InterpolatedSnapshotInto(dst *protocol.Snapshot, now time.Time) bool {
 	if dst == nil {
 		return false
