@@ -3623,71 +3623,6 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 	}
 
 	return a.layoutHUD(cx, compact, center, player, target, notices, radar, chat, actions, skills, dock, []core.Node{
-		// Full-screen Death / Wipe Respawn Overlay
-		core.Show{
-			When: func() bool {
-				vm := a.hud.Get()
-				return vm.connected && vm.selfMaxHP > 0 && (vm.selfHP <= 0 || vm.encounterState == protocol.EncounterWipe)
-			},
-			Then: func(*core.Scope) core.Node {
-				return core.View{
-					TestID: "death-overlay",
-					Style: core.Style{
-						Position:       core.Absolute,
-						Top:            core.Pt(0),
-						Right:          core.Pt(0),
-						Bottom:         core.Pt(0),
-						Left:           core.Pt(0),
-						Background:     core.RGBA(0x280c14, 0.62),
-						JustifyContent: core.JustifyCenter,
-						AlignItems:     core.AlignCenter,
-						Gap:            14,
-					},
-					Children: []core.Node{
-						core.Text{
-							ContentFunc: func() string {
-								if a.hud.Get().encounterState == protocol.EncounterWipe {
-									return "团队灭团"
-								}
-								return "你已阵亡"
-							},
-							Style: core.Style{Color: core.RGB(0xfecaca), FontSize: 34, FontWeight: core.FontWeightBold},
-						},
-						core.Text{
-							Content: "灵魂正在圣殿复苏，点击下方按钮立即重新挑战或返回主城。",
-							Style:   core.Style{Color: core.RGB(0xf1f5f9), FontSize: 13},
-						},
-						core.View{
-							Style: core.Style{Direction: core.Row, Gap: 12},
-							Children: []core.Node{
-								base.Button{
-									TestID: "death-respawn-btn",
-									OnPress: func(core.PressEvent) {
-										a.pendingRestart = true
-									},
-									Style: core.Style{Background: core.RGB(0xd97706), BorderWidth: 1.2, BorderColor: aeBrass, CornerRadius: 5, Padding: core.Symmetric(10, 24)},
-									Children: []core.Node{
-										core.Text{Content: "重新挑战 / 复活", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 13.5, FontWeight: core.FontWeightBold}},
-									},
-								},
-								base.Button{
-									TestID: "death-hub-btn",
-									OnPress: func(core.PressEvent) {
-										if a.session != nil {
-											_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
-										}
-									},
-									Style: core.Style{Background: core.RGB(0x1f1933), BorderWidth: 1, BorderColor: core.RGB(0x6e54b5), CornerRadius: 5, Padding: core.Symmetric(10, 20)},
-									Children: []core.Node{
-										core.Text{Content: "返回圣殿主城", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 13, FontWeight: core.FontWeightSemibold}},
-									},
-								},
-							},
-						},
-					},
-				}
-			},
-		},
 		// Full-screen Dungeon Victory / Clear Settlement Overlay
 		core.Show{
 			When: func() bool {
@@ -4131,89 +4066,86 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 						},
 					},
 
-					// Action buttons
-					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 10},
-						Children: []core.Node{
-							base.Button{
-								TestID: "victory-retry-btn",
-								OnPress: func(core.PressEvent) {
-									a.victoryDismissed.Set(true)
-									a.pendingRestart = true
-								},
-								Style: core.Style{
-									Background:   core.RGB(0x1e293b),
-									BorderWidth:  1.2,
-									BorderColor:  core.RGB(0x64748b),
-									CornerRadius: 999,
-									Padding:      core.Symmetric(9, 18),
-								},
+					// The server owns room leadership and victory lockouts.
+					core.Show{
+						When: func() bool { return a.hud.Get().selfCombatFlags&protocol.CombatFlagAwaitLeader == 0 },
+						Else: func(*core.Scope) core.Node {
+							return core.Text{ContentFunc: func() string { return a.tr("victory.leader") }, Style: core.Style{Color: aeFoam, FontSize: 14}}
+						},
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								Style: core.Style{Direction: core.Row, Gap: 10},
 								Children: []core.Node{
-									core.Text{Content: "再次挑战", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightBold}},
-								},
-							},
-							base.Button{
-								TestID: "victory-next-btn",
-								OnPress: func(core.PressEvent) {
-									wing, diff, _, _, _, _, _ := clearInfo()
-									nw, nd, _ := nextTarget(wing, diff)
-									a.enterSelectedDungeon(nw, nd)
-								},
-								Style: core.Style{
-									Background:   aeGold,
-									BorderWidth:  1.4,
-									BorderColor:  aeGoldDarkText,
-									CornerRadius: 999,
-									Padding:      core.Symmetric(9, 20),
-								},
-								Children: []core.Node{
-									core.Text{
-										ContentFunc: func() string {
-											wing, diff, _, _, _, _, _ := clearInfo()
-											_, _, label := nextTarget(wing, diff)
-											return label
+									core.Show{
+										When: func() bool { return a.hud.Get().selfCombatFlags&protocol.CombatFlagRetryLocked == 0 },
+										Then: func(*core.Scope) core.Node {
+											return navyPillBtn("victory-retry-btn", a.tr("death.retry"), func() { a.pendingRestart = true })
 										},
-										Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold},
+									},
+									base.Button{
+										TestID: "victory-next-btn",
+										OnPress: func(core.PressEvent) {
+											wing, diff, _, _, _, _, _ := clearInfo()
+											nw, nd, _ := nextTarget(wing, diff)
+											a.enterSelectedDungeon(nw, nd)
+										},
+										Style: core.Style{
+											Background:   aeGold,
+											BorderWidth:  1.4,
+											BorderColor:  aeGoldDarkText,
+											CornerRadius: 999,
+											Padding:      core.Symmetric(9, 20),
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													wing, diff, _, _, _, _, _ := clearInfo()
+													_, _, label := nextTarget(wing, diff)
+													return label
+												},
+												Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold},
+											},
+										},
+									},
+									base.Button{
+										TestID: "victory-requeue-random-btn",
+										OnPress: func(core.PressEvent) {
+											_, diff, _, _, _, _, _ := clearInfo()
+											a.victoryDismissed.Set(true)
+											a.startDungeonQueue(lfgSelectRandom, diff)
+										},
+										Style: core.Style{
+											Background:   core.RGB(0x5b21b6),
+											BorderWidth:  1.2,
+											BorderColor:  core.RGB(0xc4b5fd),
+											CornerRadius: 999,
+											Padding:      core.Symmetric(9, 16),
+										},
+										Children: []core.Node{
+											core.Text{Content: "再排随机", Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 13, FontWeight: core.FontWeightBold}},
+										},
+									},
+									base.Button{
+										TestID: "victory-hub-btn",
+										OnPress: func(core.PressEvent) {
+											a.victoryDismissed.Set(false)
+											if a.session != nil {
+												_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
+											}
+										},
+										Style: core.Style{
+											Background:   core.RGB(0x1f1933),
+											BorderWidth:  1.2,
+											BorderColor:  core.RGB(0x8b5cf6),
+											CornerRadius: 999,
+											Padding:      core.Symmetric(9, 18),
+										},
+										Children: []core.Node{
+											core.Text{Content: "返回主城", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 13, FontWeight: core.FontWeightBold}},
+										},
 									},
 								},
-							},
-							base.Button{
-								TestID: "victory-requeue-random-btn",
-								OnPress: func(core.PressEvent) {
-									_, diff, _, _, _, _, _ := clearInfo()
-									a.victoryDismissed.Set(true)
-									a.startDungeonQueue(lfgSelectRandom, diff)
-								},
-								Style: core.Style{
-									Background:   core.RGB(0x5b21b6),
-									BorderWidth:  1.2,
-									BorderColor:  core.RGB(0xc4b5fd),
-									CornerRadius: 999,
-									Padding:      core.Symmetric(9, 16),
-								},
-								Children: []core.Node{
-									core.Text{Content: "再排随机", Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 13, FontWeight: core.FontWeightBold}},
-								},
-							},
-							base.Button{
-								TestID: "victory-hub-btn",
-								OnPress: func(core.PressEvent) {
-									a.victoryDismissed.Set(false)
-									if a.session != nil {
-										_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
-									}
-								},
-								Style: core.Style{
-									Background:   core.RGB(0x1f1933),
-									BorderWidth:  1.2,
-									BorderColor:  core.RGB(0x8b5cf6),
-									CornerRadius: 999,
-									Padding:      core.Symmetric(9, 18),
-								},
-								Children: []core.Node{
-									core.Text{Content: "返回主城", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 13, FontWeight: core.FontWeightBold}},
-								},
-							},
+							}
 						},
 					},
 				},

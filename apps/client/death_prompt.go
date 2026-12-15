@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 )
 
 // ingestCombatRulesExt reads the server-computed character stats and the death state from a profile update's extension block.
@@ -88,7 +89,7 @@ func (a *clientApp) deathPrompt() core.Node {
 			TestID:  testID,
 			Ref:     ref,
 			OnPress: func(core.PressEvent) { onPress() },
-			Style:   core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(7, 18), AlignItems: core.AlignCenter},
+			Style:   core.Style{Background: aeBrass, CornerRadius: 6, Padding: core.Symmetric(0, 20), Height: core.Pt(44), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FocusVisible: &core.Style{OutlineColor: aeFoam, OutlineWidth: 2, OutlineOffset: 3}},
 			Children: []core.Node{
 				core.Text{ContentFunc: func() string { return a.tr(key) }, Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold}},
 			},
@@ -104,42 +105,80 @@ func (a *clientApp) deathPrompt() core.Node {
 		Gap:          8,
 		AlignItems:   core.AlignCenter,
 	}
-	// A full-width strip under the top HUD centres the prompts; only the panels themselves take clicks.
+	wipe := func() bool { return a.hud.Get().encounterState == protocol.EncounterWipe }
+	blocked := func(flag uint8) bool { return a.hud.Get().selfCombatFlags&flag != 0 }
 	return core.View{
 		PointerEvents: core.PointerEventsBoxNone,
-		Style:         core.Style{Position: core.Absolute, Top: core.Pt(150), Left: core.Pt(0), Right: core.Pt(0), AlignItems: core.AlignCenter, Gap: 10},
+		Style:         aeFill(),
 		Children: []core.Node{
 			core.Show{
-				When: func() bool { _ = a.hud.Get(); return a.localDead() },
+				When: func() bool {
+					vm := a.hud.Get()
+					return vm.connected && vm.selfMaxHP > 0 && (vm.selfHP <= 0 || wipe())
+				},
 				Then: func(*core.Scope) core.Node {
+					cover := aeFill()
+					cover.JustifyContent, cover.AlignItems = core.JustifyCenter, core.AlignCenter
+					cover.Background = aeDeepSea.Faded(.52)
 					st := panel
-					return core.View{
-						Ref:    a.pad.scope("death"),
-						TestID: "death-prompt",
-						Style:  st,
-						Children: []core.Node{
-							core.Text{
-								ContentFunc: func() string { return a.tr("death.title") },
-								Style:       core.Style{Color: aeRed300, FontSize: 16, FontWeight: core.FontWeightBold},
-							},
-							core.Text{
-								TestID: "death-detail",
-								ContentFunc: func() string {
-									_ = a.hud.Get()
-									ds := a.combatUI.death.Get()
-									if a.lastSnap.Zone == protocol.ZoneDungeon {
-										return a.tr("death.dungeon")
-									}
-									if left := countdownLeft(ds.AutoReleaseSec, a.combatUI.deathAt, a.serverNow()); ds.Dead && left > 0 {
-										return a.tr("death.auto", left)
-									}
-									return a.tr("death.world")
+					st.Background, st.BorderColor = aeDeepSea.Faded(.98), aeBrass.Faded(.68)
+					st.Padding, st.Gap = core.Symmetric(22, 18), 14
+					return core.View{TestID: "death-overlay", Style: cover, Children: []core.Node{
+						core.View{
+							Ref:    a.pad.scope("death"),
+							TestID: "death-prompt",
+							Style:  st,
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										if wipe() {
+											return a.tr("death.wipe")
+										}
+										return a.tr("death.title")
+									},
+									Style: core.Style{FontFamily: aeDisplayFace, Color: aePaper, FontSize: 24, FontWeight: core.FontWeightBold, LetterSpacing: 1},
 								},
-								Style: core.Style{Color: aeSlate200, FontSize: 12},
+								core.Text{
+									TestID: "death-detail",
+									ContentFunc: func() string {
+										switch {
+										case wipe():
+											return a.tr("death.regroup")
+										case blocked(protocol.CombatFlagReleaseBlocked):
+											return a.tr("death.boss")
+										case a.hud.Get().zone == protocol.ZoneDungeon:
+											return a.tr("death.dungeon")
+										}
+										ds := a.combatUI.death.Get()
+										if left := countdownLeft(ds.AutoReleaseSec, a.combatUI.deathAt, a.serverNow()); ds.Dead && left > 0 {
+											return a.tr("death.auto", left)
+										}
+										return a.tr("death.world")
+									},
+									Style: core.Style{Color: aeFoam, FontSize: 13},
+								},
+								core.Show{
+									When: func() bool { return !wipe() && !blocked(protocol.CombatFlagReleaseBlocked) },
+									Then: func(*core.Scope) core.Node {
+										return btn("death-release", "death.release", a.pad.entry("death"), func() { a.sendCombatAction(protocol.CombatActRelease) })
+									},
+								},
+								core.Show{
+									When: func() bool { return wipe() && !blocked(protocol.CombatFlagAwaitLeader) },
+									Then: func(*core.Scope) core.Node {
+										return core.View{Style: core.Style{Direction: core.Row, Gap: 16, AlignItems: core.AlignCenter}, Children: []core.Node{
+											btn("death-respawn-btn", "death.retry", a.pad.entry("death"), func() { a.pendingRestart = true }),
+											aeTextButton("death-hub-btn", a.tr("death.hub"), lucide.ArrowLeft(), func() {
+												if a.session != nil {
+													a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub}))
+												}
+											}),
+										}}
+									},
+								},
 							},
-							btn("death-release", "death.release", a.pad.entry("death"), func() { a.sendCombatAction(protocol.CombatActRelease) }),
 						},
-					}
+					}}
 				},
 			},
 			core.Show{
@@ -147,6 +186,8 @@ func (a *clientApp) deathPrompt() core.Node {
 				Then: func(*core.Scope) core.Node {
 					st := panel
 					st.BorderColor = aeAmber200.Faded(0.8)
+					st.Position, st.Top = core.Absolute, core.Pt(150)
+					st.AlignSelf = core.AlignCenter
 					return core.View{
 						TestID: "resurrect-prompt",
 						Style:  st,
@@ -176,7 +217,13 @@ func init() {
 		"death.title":     "你已阵亡",
 		"death.world":     "释放灵魂后将在最近的已解锁传送锚点复活，并获得一段时间的虚弱",
 		"death.auto":      "%d 秒后自动释放灵魂，复活于最近的已解锁传送锚点",
-		"death.dungeon":   "释放灵魂后将在副本入口复活；首领战斗进行中无法释放，可等待队友复活",
+		"death.dungeon":   "可在副本入口复活，或等待队友救援。",
+		"death.boss":      "首领战仍在进行，请等待队友救援或战斗结束。",
+		"death.wipe":      "全队倒下",
+		"death.regroup":   "队伍即将在副本入口重新集结。",
+		"death.retry":     "重新挑战",
+		"death.hub":       "返回主城",
+		"victory.leader":  "等待队长选择下一步",
 		"death.release":   "释放灵魂",
 		"death.res.ready": "%s 已阵亡，可以施放复活",
 		"death.res.cd":    "%s 已阵亡 · 复活冷却 %d 秒",
@@ -186,7 +233,13 @@ func init() {
 		"death.title":     "You died",
 		"death.world":     "Release to return at the nearest unlocked waypoint, weakened for a while",
 		"death.auto":      "Releasing automatically in %d s to the nearest unlocked waypoint",
-		"death.dungeon":   "Release to return at the dungeon entrance; not during a boss fight, but an ally can resurrect you",
+		"death.dungeon":   "Return to the entrance or wait for an ally to revive you.",
+		"death.boss":      "Wait for an ally to revive you or for the boss fight to end.",
+		"death.wipe":      "Party defeated",
+		"death.regroup":   "Your party will regroup at the entrance shortly.",
+		"death.retry":     "Retry",
+		"death.hub":       "Return to town",
+		"victory.leader":  "Waiting for the leader to choose the next step",
 		"death.release":   "Release Spirit",
 		"death.res.ready": "%s is dead and can be resurrected",
 		"death.res.cd":    "%s is dead · resurrection ready in %d s",

@@ -1564,6 +1564,7 @@ func (w *World) returnToHub() {
 	ids := w.sortedPeerIDs()
 	for idx, id := range ids {
 		p := w.players[id]
+		p.discardInput()
 		p.caster.Reset()
 		p.hasActiveCD = false
 		p.threat = 0

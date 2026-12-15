@@ -66,20 +66,24 @@ func scriptedInput(w *World, tick int) protocol.Input {
 	}
 	dx, dz := fx-p.x, fz-p.z
 	dist := float32(math.Hypot(float64(dx), float64(dz)))
+	dodge := w.boss.castKind == bossCastSolarNova && w.boss.castTotal > 0 && w.boss.castMech != nil &&
+		math.Hypot(float64(p.x-w.boss.telegraphX), float64(p.z-w.boss.telegraphZ)) < w.boss.castMech.Radius+0.9
 	switch {
-	case w.boss.castKind == bossCastSolarNova && w.boss.castTotal > 0 && w.boss.castMech != nil &&
-		math.Hypot(float64(p.x-w.boss.telegraphX), float64(p.z-w.boss.telegraphZ)) < w.boss.castMech.Radius+0.9:
+	case dodge:
 		in.MoveX, in.MoveZ = p.x-w.boss.telegraphX, p.z-w.boss.telegraphZ
 		if in.MoveX == 0 && in.MoveZ == 0 {
 			in.MoveX = 1
 		}
-		return in
 	case dist > 12:
 		in.MoveX, in.MoveZ = dx, dz
 	case dist < 6:
 		in.MoveX, in.MoveZ = -dx, -dz
 	}
-	if tick%15 == 0 {
+	// Match the client's unit movement stick even when a target is many meters away.
+	if length := float32(math.Hypot(float64(in.MoveX), float64(in.MoveZ))); length > 1 {
+		in.MoveX, in.MoveZ = in.MoveX/length, in.MoveZ/length
+	}
+	if !dodge && tick%15 == 0 {
 		in.CastSlot = uint8(tick/15%2 + 1)
 	}
 	return in
@@ -89,6 +93,10 @@ func scriptedInput(w *World, tick int) protocol.Input {
 func runScriptedWing(t *testing.T, seed uint64, wing uint8) wingRunResult {
 	t.Helper()
 	w := newWingRunWorld(t, seed, wing)
+	return playScriptedWing(w)
+}
+
+func playScriptedWing(w *World) wingRunResult {
 	route := w.wingRoute()
 	res := wingRunResult{packs: route.PackCount(), bosses: route.BossCount()}
 	for _, p := range w.players {
@@ -120,7 +128,8 @@ func TestEveryNormalWingClearsWithAIParty(t *testing.T) {
 		enc := b.EncounterByIndex(wing)
 		t.Run(enc.ID, func(t *testing.T) {
 			t.Parallel()
-			res := runScriptedWing(t, 7001+uint64(wing), wing)
+			w := newWingRunWorld(t, 7001+uint64(wing), wing)
+			res := playScriptedWing(w)
 			if res.companions != 4 {
 				t.Fatalf("party has %d AI companions, want 4 filling tank, healer and two damage seats", res.companions)
 			}
@@ -132,6 +141,21 @@ func TestEveryNormalWingClearsWithAIParty(t *testing.T) {
 			}
 			if res.packs < data.MinWingPacks || res.bosses < data.MinWingBosses {
 				t.Fatalf("route has %d packs and %d bosses, want at least %d and %d", res.packs, res.bosses, data.MinWingPacks, data.MinWingBosses)
+			}
+			// Read the server's actual reward message through the client wire codec, then leave without paying out again.
+			update := w.DrainProfileUpdates()[scriptedPeer]
+			paid, err := protocol.DecodeProfile(protocol.EncodeProfile(update))
+			if err != nil || paid.LastClear == nil {
+				t.Fatalf("missing clear on the wire: %v", err)
+			}
+			clear := paid.LastClear
+			if clear.Wing != wing || clear.Difficulty != data.DiffNormal || clear.GoldGained == 0 || clear.XPGained == 0 || len(clear.Drops) == 0 || paid.WingClears[wing][data.DiffNormal] != 1 {
+				t.Fatalf("incomplete settlement for wing %d: %+v, clears=%v", wing, clear, paid.WingClears)
+			}
+			w.ApplyCommand(scriptedPeer, protocol.Command{Kind: protocol.CmdReturnHub})
+			back := w.DrainProfileUpdates()[scriptedPeer]
+			if w.zone != protocol.ZoneHub || back.LastClear != nil || back.Gold != paid.Gold || back.WingClears != paid.WingClears {
+				t.Fatalf("wing %d exit: zone=%d clear=%v gold=%d -> %d clears=%v -> %v notice=%q", wing, w.zone, back.LastClear != nil, paid.Gold, back.Gold, paid.WingClears, back.WingClears, back.LastNotice)
 			}
 		})
 	}

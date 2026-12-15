@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/nsgo/core"
@@ -139,8 +140,102 @@ func TestEntryLayouts(t *testing.T) {
 	}
 }
 
-// Start fresh at each size. A slow GPU readback in one session should
-// never affect another session's room transfer or combat clock.
+// Drive the fight to a wipe on the authoritative simulation, then present the same wire snapshot to the desktop and touch clients.
+func TestDungeonWipeActions(t *testing.T) {
+	dir := os.Getenv("AETHER_WIPE_AUDIT_DIR")
+	for _, screen := range []struct {
+		name string
+		w, h core.Points
+	}{{"desktop", 1280, 760}, {"compact", 844, 390}, {"phone", 390, 844}} {
+		t.Run(screen.name, func(t *testing.T) {
+			restoreGlobals(t)
+			opts := []nsgotest.Option{nsgotest.Size(screen.w, screen.h)}
+			if dir == "" {
+				opts = append(opts, nsgotest.NoGPU())
+			}
+			var state *clientApp
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				var node core.Node
+				state, node = newApp(cx, appOptions{room: "wipe", name: "星澜", classIdx: 2, ephemeralSave: true, touchControls: screen.w < 900})
+				return node
+			}, opts...)
+			waitApp(t, app, "dungeon snapshot", func() bool { return state.hasSnap && state.lastSnap.Zone == protocol.ZoneDungeon })
+			self := state.session.PeerID()
+			w, err := sim.NewWorld(752, sim.DefaultTickRate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.AddPlayer(self, "星澜", 2); err != nil {
+				t.Fatal(err)
+			}
+			var snap protocol.Snapshot
+			for range 180 * sim.DefaultTickRate {
+				w.Step()
+				w.FillSnapshot(&snap)
+				if snap.EncounterState == protocol.EncounterWipe {
+					break
+				}
+			}
+			if snap.EncounterState != protocol.EncounterWipe {
+				t.Fatal("the unassisted player did not wipe")
+			}
+			present := func() {
+				t.Helper()
+				frame, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(snap))
+				if err != nil {
+					t.Fatal(err)
+				}
+				app.Post(func() {
+					state.lastSnap = frame
+					vm := state.buildHUDModel(frame)
+					state.hud.Set(&vm)
+				})
+				app.Settle()
+			}
+			present()
+			if dir != "" {
+				if err := os.WriteFile(filepath.Join(dir, screen.name+".png"), app.CapturePNG(), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if app.Exists("id:death-release") || !app.Exists("id:death-respawn-btn") || !app.Exists("id:death-hub-btn") {
+				t.Error("wipe must offer a single decision without individual release")
+			}
+			for _, id := range []string{"death-respawn-btn", "death-hub-btn"} {
+				if b := app.Find("id:" + id); b == nil || !boundsWithin(core.Bounds{Size: core.Size{Width: screen.w, Height: screen.h}}, b.Bounds(), 1) {
+					t.Errorf("missing or clipped %s", id)
+				}
+			}
+			for _, flags := range []uint8{protocol.CombatFlagAwaitLeader, protocol.CombatFlagReleaseBlocked, 0} {
+				if flags != protocol.CombatFlagAwaitLeader {
+					snap.EncounterState = protocol.EncounterActive
+				}
+				for i := range snap.Players {
+					if snap.Players[i].PeerID == self {
+						snap.Players[i].CombatFlags = flags
+					}
+				}
+				present()
+				if !app.Exists("id:death-prompt") || app.Exists("id:death-release") != (flags == 0) || app.Exists("id:death-respawn-btn") || app.Exists("id:death-hub-btn") {
+					t.Fatalf("unexpected recovery actions for combat flags %d", flags)
+				}
+			}
+			for range 5 * sim.DefaultTickRate {
+				w.Step()
+				w.FillSnapshot(&snap)
+				if snap.EncounterState == protocol.EncounterActive {
+					break
+				}
+			}
+			present()
+			if snap.EncounterState != protocol.EncounterActive || app.Exists("id:death-prompt") || app.Exists("id:death-overlay") {
+				t.Fatal("death UI persisted after the encounter reset")
+			}
+		})
+	}
+}
+
+// Start fresh at each size. A slow GPU readback in one session should never affect another session's room transfer or combat clock.
 func TestCaptureDungeonUI(t *testing.T) {
 	dir := os.Getenv("AETHER_UI_AUDIT_DIR")
 	if dir != "" {

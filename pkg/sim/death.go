@@ -117,7 +117,7 @@ func (w *World) nearestUnlockedWaypoint(p *playerState) int {
 
 // releaseSpirit brings a dead player back at the respawn point of the zone: the nearest unlocked waypoint in the open world (the town graveyard when none is unlocked), the instance entrance in a dungeon or raid. Releasing costs the death debuff and grants respawn protection. It reports whether p was released.
 func (w *World) releaseSpirit(p *playerState) bool {
-	if !p.isDead() {
+	if !p.isDead() || w.encounterState == protocol.EncounterWipe {
 		return false
 	}
 	switch w.zone {

@@ -55,6 +55,47 @@ func TestReleaseSpiritRespawnsAtTheNearestUnlockedWaypoint(t *testing.T) {
 	}
 }
 
+func TestDungeonRecoveryActionsFollowTheServer(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)
+	leader, member := ps[0], ps[1]
+	flags := func(p *playerState) uint8 {
+		t.Helper()
+		snap, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(w.Snapshot()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pl := range snap.Players {
+			if pl.PeerID == p.peerID {
+				return pl.CombatFlags
+			}
+		}
+		t.Fatal("missing player in snapshot")
+		return 0
+	}
+	kill(member)
+	if flags(member)&protocol.CombatFlagReleaseBlocked != 0 {
+		t.Fatal("individual release should be available before a pull")
+	}
+	w.boss.targetPeer = leader.peerID
+	if flags(member)&protocol.CombatFlagReleaseBlocked == 0 {
+		t.Fatal("an engaged boss must block individual release")
+	}
+	kill(leader)
+	w.Step()
+	if w.encounterState != protocol.EncounterWipe || flags(leader)&protocol.CombatFlagAwaitLeader != 0 || flags(member)&protocol.CombatFlagAwaitLeader == 0 {
+		t.Fatal("wipe actions should belong to the leader only")
+	}
+	w.ApplyCommand(member.peerID, protocol.Command{Kind: protocol.CmdCombatAction, Arg: protocol.CombatActRelease})
+	if !member.isDead() || hasEffect(member, w.rules.Death.CostEffect) {
+		t.Fatal("a late release during a wipe must not revive or penalize the player")
+	}
+	w.ApplyInput(leader.peerID, protocol.Input{Seq: 4, Flags: protocol.InputFlagRestart})
+	w.Step()
+	if member.isDead() || flags(member)&(protocol.CombatFlagAwaitLeader|protocol.CombatFlagReleaseBlocked) != 0 {
+		t.Fatal("reset did not restore the member's play state")
+	}
+}
+
 // Dungeon deaths release to the instance entrance, but not while the boss fight is on.
 func TestDungeonReleaseRespawnsAtTheEntranceOutsideBossFights(t *testing.T) {
 	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)

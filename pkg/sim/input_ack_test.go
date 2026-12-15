@@ -18,7 +18,6 @@ func snapshotAck(t *testing.T, w *World, peer netplay.PeerID) (protocol.InputAck
 	return protocol.InputAckFor(payload, uint32(peer))
 }
 
-// TestSnapshotAcknowledgesAppliedInputs checks the input acknowledgement the client reconciles its prediction against: the newest applied sequence and the move speed, nothing before the first input, zero speed while rooted, and an out-of-order older input never moving the acknowledgement backwards.
 func TestDelayedMovementCannotUndoStop(t *testing.T) {
 	const peer = netplay.PeerID(1)
 	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
@@ -37,6 +36,41 @@ func TestDelayedMovementCannotUndoStop(t *testing.T) {
 	}
 }
 
+func TestSettlementConsumesInputsBeforeRetry(t *testing.T) {
+	for _, state := range []uint8{protocol.EncounterWipe, protocol.EncounterVictory} {
+		w, ps := newEncounterTestWorld(t, 0, 0, 2)
+		p := ps[0]
+		w.encounterState = state
+		w.ApplyInput(p.peerID, protocol.Input{Seq: 10, MoveX: 1, CastSlot: 1})
+		w.Step()
+		if ack, ok := snapshotAck(t, w, p.peerID); !ok || ack.Seq != 10 || ack.Speed != 0 {
+			t.Errorf("state %d did not consume the ignored input: ack=%+v ok=%v", state, ack, ok)
+		}
+		w.ApplyInput(p.peerID, protocol.Input{Seq: 11, MoveX: -1, CastSlot: 2, Flags: protocol.InputFlagRestart})
+		w.Step()
+		x, z := p.x, p.z
+		if ack, ok := snapshotAck(t, w, p.peerID); !ok || ack.Seq != 11 || ack.Speed != 0 || p.hasInput {
+			t.Errorf("state %d carried a pending action through restart: ack=%+v pending=%v", state, ack, p.hasInput)
+		}
+		w.Step()
+		if w.encounterState != protocol.EncounterActive || p.x != x || p.z != z || p.gcdTicks != 0 {
+			t.Errorf("state %d replayed movement or a cast after retry", state)
+		}
+	}
+}
+
+func TestHubRestartDoesNotResetPlayers(t *testing.T) {
+	w, p := hubTestWorld(t, 0, 45, 30)
+	x, z := p.x, p.z
+	kill(p)
+	w.ApplyInput(p.peerID, protocol.Input{Seq: 1, Flags: protocol.InputFlagRestart})
+	w.Step()
+	if !p.isDead() || p.x != x || p.z != z {
+		t.Fatal("a dungeon restart moved or revived a fallen player in the open world")
+	}
+}
+
+// TestSnapshotAcknowledgesAppliedInputs checks the input acknowledgement the client reconciles its prediction against: the newest applied sequence and the move speed, nothing before the first input, zero speed while rooted, and an out-of-order older input never moving the acknowledgement backwards.
 func TestSnapshotAcknowledgesAppliedInputs(t *testing.T) {
 	w, err := NewWorld(77, DefaultTickRate)
 	if err != nil {

@@ -264,6 +264,9 @@ func TestKeystoneTimerTracksTheScaledEnrage(t *testing.T) {
 func TestRetryRefusedOnLockedBossAndSettledKeystone(t *testing.T) {
 	const leader netplay.PeerID = 1
 	restart := func(w *World) {
+		if w.Snapshot().Players[0].CombatFlags&protocol.CombatFlagRetryLocked == 0 {
+			t.Fatal("the settlement must tell the leader that retry is locked")
+		}
 		w.ApplyInput(leader, protocol.Input{Flags: protocol.InputFlagRestart})
 		w.Step()
 	}
