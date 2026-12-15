@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"os"
@@ -123,8 +124,8 @@ type loadReport struct {
 	Disconnects    int64 // seated bots that saw a send error or a silent server
 	InstanceBots   int   // bots seated in a dungeon instance at the end of the window
 	Rooms          server.RoomCounts
-	SavePeak       int    // highest pending count sampled during gameplay and logout
-	SaveFailures   uint64 // failed save-queue writes during the run
+	SavePeak       int    // local peak during gameplay and logout, or the pending gauge from a single remote scrape
+	SaveFailures   uint64 // local failures during the run, or the remote server's cumulative counter
 	SaveDrained    bool   // all players left and their writes drained within limits.saveDrain (in-process server only)
 	SaveDrainTime  time.Duration
 	SaveAvailable  bool
@@ -194,7 +195,7 @@ func main() {
 	}
 }
 
-func printReport(w *os.File, rep loadReport, cfg loadConfig) {
+func printReport(w io.Writer, rep loadReport, cfg loadConfig) {
 	fmt.Fprintf(w, "loadtest complete: connected=%d/%d snapshots=%d (min/client=%d, avg-interval=%.1fms) snapshot-bytes=%d (per-peer=%.0f, avg-snapshot=%.0f, deltas=%d) profiles=%d errors=%d\n",
 		rep.ClientsConnected, cfg.clients, rep.TotalSnapshots, rep.MinClientSnaps, rep.AvgSnapshotMs, rep.SnapshotBytes, rep.BytesPerPeer, rep.AvgSnapshotBytes, rep.DeltaSnapshots, rep.TotalProfiles, rep.Errors)
 	fmt.Fprintf(w, "snapshot latency (input sent to the first snapshot acknowledging it): n=%d p50=%v p95=%v p99=%v max=%v\n", rep.SnapshotLatency.Count, rep.SnapshotLatency.P50, rep.SnapshotLatency.P95, rep.SnapshotLatency.P99, rep.SnapshotLatency.Max)
@@ -213,12 +214,18 @@ func printReport(w *os.File, rep loadReport, cfg loadConfig) {
 		fmt.Fprintf(w, "bots logged in through the account API with join tokens: %d\n", rep.AuthenticatedBots)
 	}
 	if rep.TickSource != "" {
-		fmt.Fprintf(w, "server room tick (%s): n=%d p50=%v p95=%v p99=%v max=%v; snapshot fan-out p99=%v\n", rep.TickSource, rep.Tick.Count, rep.Tick.P50, rep.Tick.P95, rep.Tick.P99, rep.Tick.Max, rep.Fanout.P99)
+		fmt.Fprintf(w, "server room tick (%s): n=%d p50=%v p95=%v p99=%v", rep.TickSource, rep.Tick.Count, rep.Tick.P50, rep.Tick.P95, rep.Tick.P99)
+		if rep.TickSource == "in-process" {
+			fmt.Fprintf(w, " max=%v", rep.Tick.Max)
+		}
+		fmt.Fprintf(w, "; snapshot fan-out p99=%v\n", rep.Fanout.P99)
 	} else {
 		fmt.Fprintf(w, "server room tick: unavailable (use -local or -metrics-url)\n")
 	}
 	fmt.Fprintf(w, "rooms: hub=%d instance=%d standalone=%d; bots in instances=%d; disconnects=%d\n", rep.Rooms.Hub, rep.Rooms.Instance, rep.Rooms.Standalone, rep.InstanceBots, rep.Disconnects)
-	if rep.SaveAvailable {
+	if rep.SaveAvailable && rep.TickSource != "in-process" {
+		fmt.Fprintf(w, "save queue (metrics): pending=%d failures total=%d\n", rep.SavePeak, rep.SaveFailures)
+	} else if rep.SaveAvailable {
 		fmt.Fprintf(w, "save queue: peak pending=%d failures=%d drained=%v\n", rep.SavePeak, rep.SaveFailures, rep.SaveDrained)
 		if rep.SaveDrainTime > 0 {
 			fmt.Fprintf(w, "logout and save drain: %v\n", rep.SaveDrainTime)
