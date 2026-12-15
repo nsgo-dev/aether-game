@@ -99,6 +99,11 @@ type loadReport struct {
 	BytesPerPeer     float64
 	AvgSnapshotBytes float64
 	DeltaSnapshots   int64 // snapshot packets that arrived delta-compressed
+	CombinedAcks     int64
+	StandaloneAcks   int64
+	DialErrors       int64
+	StepErrors       int64
+	CommandErrors    int64
 	Errors           int64
 
 	// SnapshotGaps is the wall time between consecutive new snapshots seen by each bot inside the measured window, timed to the bot's poll interval.
@@ -187,6 +192,10 @@ func printReport(w *os.File, rep loadReport, cfg loadConfig) {
 		rep.ClientsConnected, cfg.clients, rep.TotalSnapshots, rep.MinClientSnaps, rep.AvgSnapshotMs, rep.SnapshotBytes, rep.BytesPerPeer, rep.AvgSnapshotBytes, rep.DeltaSnapshots, rep.TotalProfiles, rep.Errors)
 	fmt.Fprintf(w, "snapshot latency (input sent to the first snapshot acknowledging it): n=%d p50=%v p95=%v p99=%v max=%v\n", rep.SnapshotLatency.Count, rep.SnapshotLatency.P50, rep.SnapshotLatency.P95, rep.SnapshotLatency.P99, rep.SnapshotLatency.Max)
 	fmt.Fprintf(w, "snapshot inter-arrival: n=%d p50=%v p95=%v p99=%v max=%v\n", rep.SnapshotGaps.Count, rep.SnapshotGaps.P50, rep.SnapshotGaps.P95, rep.SnapshotGaps.P99, rep.SnapshotGaps.Max)
+	fmt.Fprintf(w, "snapshot receipts: on-input=%d standalone=%d\n", rep.CombinedAcks, rep.StandaloneAcks)
+	if rep.Errors != 0 {
+		fmt.Fprintf(w, "transport errors: dial=%d step=%d command=%d\n", rep.DialErrors, rep.StepErrors, rep.CommandErrors)
+	}
 	if rep.JoinRejects > 0 {
 		fmt.Fprintf(w, "join rejected: %d bots (first %s)\n", rep.JoinRejects, rep.FirstReject)
 	}
@@ -214,21 +223,34 @@ func printReport(w *os.File, rep loadReport, cfg loadConfig) {
 // countingTransport counts the bytes of every snapshot packet (full or delta-compressed) a session receives, and records when each Input leaves the bot (by sequence number) for the snapshot latency.
 type countingTransport struct {
 	netplay.Transport
-	snapshotBytes atomic.Int64
-	snapshots     atomic.Int64
-	deltas        atomic.Int64
-	inputs        *ackLatency
+	snapshotBytes  atomic.Int64
+	snapshots      atomic.Int64
+	deltas         atomic.Int64
+	combinedAcks   atomic.Int64
+	standaloneAcks atomic.Int64
+	inputs         *ackLatency
 }
 
 // Send forwards to the wrapped transport and, for an Input it sent, notes the input's sequence number and send time.
 func (c *countingTransport) Send(to netplay.PeerID, ch netplay.Channel, payload []byte) error {
 	err := c.Transport.Send(to, ch, payload)
-	if err == nil && c.inputs != nil && len(payload) > 0 && payload[0] == protocol.MsgInput {
+	if err != nil || len(payload) == 0 {
+		return err
+	}
+	switch payload[0] {
+	case protocol.MsgSnapshotAck:
+		c.standaloneAcks.Add(1)
+	case protocol.MsgInput:
 		if in, derr := protocol.DecodeInput(payload); derr == nil {
-			c.inputs.sent(in.Seq, time.Now())
+			if c.inputs != nil {
+				c.inputs.sent(in.Seq, time.Now())
+			}
+			if in.SnapshotAck != 0 {
+				c.combinedAcks.Add(1)
+			}
 		}
 	}
-	return err
+	return nil
 }
 
 // maxPendingInputs bounds the inputs ackLatency waits on; in a room larger than protocol.MaxInputAcks a bot may never be acknowledged, and its oldest inputs are dropped instead of piling up.
@@ -396,24 +418,34 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 	}
 
 	var (
-		wg            sync.WaitGroup
-		connected     atomic.Int64
-		totalSnaps    atomic.Int64
-		totalProfiles atomic.Int64
-		snapBytes     atomic.Int64
-		snapPackets   atomic.Int64
-		deltaPackets  atomic.Int64
-		errCount      atomic.Int64
-		disconnects   atomic.Int64
-		inInstance    atomic.Int64
-		clientSnaps   = make([]int64, cfg.clients)
-		clientGaps    = make([][]time.Duration, cfg.clients)
-		clientLatency = make([][]time.Duration, cfg.clients)
-		joinRejects   atomic.Int64
-		joinRetries   atomic.Int64
-		rejectOnce    sync.Once
-		firstReject   string
+		wg             sync.WaitGroup
+		connected      atomic.Int64
+		totalSnaps     atomic.Int64
+		totalProfiles  atomic.Int64
+		snapBytes      atomic.Int64
+		snapPackets    atomic.Int64
+		deltaPackets   atomic.Int64
+		combinedAcks   atomic.Int64
+		standaloneAcks atomic.Int64
+		dialErrors     atomic.Int64
+		stepErrors     atomic.Int64
+		commandErrors  atomic.Int64
+		disconnects    atomic.Int64
+		inInstance     atomic.Int64
+		clientSnaps    = make([]int64, cfg.clients)
+		clientGaps     = make([][]time.Duration, cfg.clients)
+		clientLatency  = make([][]time.Duration, cfg.clients)
+		joinRejects    atomic.Int64
+		joinRetries    atomic.Int64
+		rejectOnce     sync.Once
+		firstReject    string
 	)
+
+	// Bound only local handshakes so a burst of loopback connects cannot exhaust the listener backlog. All bots still play concurrently. Remote runs keep the original connection burst.
+	var setupSlots chan struct{}
+	if cfg.srv != nil {
+		setupSlots = make(chan struct{}, 16)
+	}
 
 	// Logins finish before the measured window starts, so bcrypt and API throttling do not eat into the snapshot stats.
 	ids := make([]botIdentity, cfg.clients)
@@ -423,11 +455,6 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 	authenticated := 0
 	if cfg.authURL != "" {
 		api := auth.NewClient(cfg.authURL)
-		// Keep local account setup below the loopback listener backlog. The measured game connections still start together after all accounts are ready.
-		var setupSlots chan struct{}
-		if cfg.srv != nil {
-			setupSlots = make(chan struct{}, 16)
-		}
 		var authErr error
 		var errOnce sync.Once
 		for i := range ids {
@@ -475,13 +502,19 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 	}()
 
 	for i := range cfg.clients {
+		if setupSlots != nil {
+			setupSlots <- struct{}{}
+		}
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
 
 			ws, err := netplay.DialWebSocket(cfg.wsURL, nil)
+			if setupSlots != nil {
+				<-setupSlots
+			}
 			if err != nil {
-				errCount.Add(1)
+				dialErrors.Add(1)
 				return
 			}
 			lat := &ackLatency{from: windowStart}
@@ -490,6 +523,8 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 				snapBytes.Add(tr.snapshotBytes.Load())
 				snapPackets.Add(tr.snapshots.Load())
 				deltaPackets.Add(tr.deltas.Load())
+				combinedAcks.Add(tr.combinedAcks.Load())
+				standaloneAcks.Add(tr.standaloneAcks.Load())
 				clientLatency[idx] = lat.result()
 			}()
 			roomTag := fmt.Sprintf("load-%d", idx%cfg.rooms)
@@ -561,7 +596,7 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 						in.CastSlot = uint8((stepNum/15)%4 + 1)
 					}
 					if err := sess.Step(in); err != nil {
-						errCount.Add(1)
+						stepErrors.Add(1)
 						if countedConn && !disconnected {
 							disconnected = true
 							disconnects.Add(1)
@@ -644,7 +679,7 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 					if _, moving := sess.Transferring(); !moving {
 						lastEnter = now
 						if err := sess.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
-							errCount.Add(1)
+							commandErrors.Add(1)
 						}
 					}
 				}
@@ -696,7 +731,12 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 	rep.AvgSnapshotMs = avgMs
 	rep.SnapshotBytes = snapBytes.Load()
 	rep.DeltaSnapshots = deltaPackets.Load()
-	rep.Errors = errCount.Load()
+	rep.CombinedAcks = combinedAcks.Load()
+	rep.StandaloneAcks = standaloneAcks.Load()
+	rep.DialErrors = dialErrors.Load()
+	rep.StepErrors = stepErrors.Load()
+	rep.CommandErrors = commandErrors.Load()
+	rep.Errors = rep.DialErrors + rep.StepErrors + rep.CommandErrors
 	rep.Disconnects = disconnects.Load()
 	rep.InstanceBots = int(inInstance.Load())
 	rep.SnapshotGaps = summarize(allGaps)

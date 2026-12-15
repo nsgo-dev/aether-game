@@ -79,6 +79,96 @@ func (e *lagEnd) LocalID() netplay.PeerID {
 func (e *lagEnd) Peers() []netplay.PeerID { return nil }
 func (e *lagEnd) Close() error            { return nil }
 
+func TestSnapshotReceiptOnInput(t *testing.T) {
+	link := &lagLink{now: time.Unix(100, 0)}
+	client, server := &lagEnd{l: link, client: true}, &lagEnd{l: link}
+	s := NewSession(client, 1, Options{Name: "Traveler"})
+	defer s.Close()
+	s.clock = func() time.Time { return link.now }
+	send := func(raw []byte) {
+		t.Helper()
+		if err := server.Send(2, netplay.ChannelUnreliable, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step := func() {
+		t.Helper()
+		if err := s.Step(protocol.Input{MoveX: 0.5}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkInput := func(tick uint64) {
+		t.Helper()
+		if len(link.toServer) != 1 {
+			t.Fatalf("got %d packets, want a single input", len(link.toServer))
+		}
+		in, err := protocol.DecodeInput(link.toServer[0].payload)
+		if err != nil || in.SnapshotAck != tick || in.MoveX != 0.5 {
+			t.Fatalf("input = %+v, %v, want receipt for %d", in, err, tick)
+		}
+		link.toServer = nil
+	}
+	step()
+	link.toServer = nil
+	welcome := protocol.Welcome{RoomID: 7, PeerID: 2, TickRate: 30, Ext: []protocol.ExtField{{Tag: protocol.ExtTagSnapshotAckOnInput}}}
+	send(protocol.EncodeWelcome(welcome))
+	step()
+	checkInput(0)
+	for tick := uint64(10); tick <= 12; tick++ {
+		send(protocol.EncodeSnapshot(protocol.Snapshot{Tick: tick, RoomID: 7}))
+		s.Poll()
+	}
+	step()
+	checkInput(12)
+	// The first step after a stall should still need only one packet.
+	link.now = link.now.Add(time.Second)
+	send(protocol.EncodeSnapshot(protocol.Snapshot{Tick: 13, RoomID: 7}))
+	step()
+	checkInput(13)
+
+	// A poll-only session still establishes a delta base when inputs stop.
+	send(protocol.EncodeSnapshot(protocol.Snapshot{Tick: 14, RoomID: 7}))
+	s.Poll()
+	link.now = link.now.Add(100 * time.Millisecond)
+	s.Poll()
+	if len(link.toServer) != 1 {
+		t.Fatalf("idle player sent %d packets", len(link.toServer))
+	}
+	if tick, err := protocol.DecodeSnapshotAck(link.toServer[0].payload); err != nil || tick != 14 {
+		t.Fatalf("idle receipt = %d, %v", tick, err)
+	}
+	link.toServer = nil
+	step()
+	checkInput(0)
+	send(protocol.EncodeSnapshot(protocol.Snapshot{Tick: 15, RoomID: 7}))
+	s.Poll()
+	send(protocol.EncodeZoneTransfer(protocol.ZoneTransfer{Kind: protocol.ZoneTransferToInstance, RoomID: 9}))
+	welcome.RoomID = 9
+	welcome.Ext = nil
+	send(protocol.EncodeWelcome(welcome))
+	step()
+	checkInput(0)
+	send(protocol.EncodeSnapshot(protocol.Snapshot{Tick: 1, RoomID: 9}))
+	s.Poll()
+	if len(link.toServer) != 1 || link.toServer[0].payload[0] != protocol.MsgSnapshotAck {
+		t.Fatal("legacy server did not get an immediate standalone receipt")
+	}
+	link.toServer = nil
+	welcome.RoomID = 10
+	welcome.Ext = []protocol.ExtField{{Tag: protocol.ExtTagSnapshotAckOnInput}}
+	send(protocol.EncodeWelcome(welcome))
+	step()
+	checkInput(0)
+	send(protocol.EncodeSnapshot(protocol.Snapshot{Tick: 81, RoomID: 10}))
+	s.Poll()
+	s.SwitchRoom("next")
+	link.now = link.now.Add(100 * time.Millisecond)
+	s.Poll()
+	if len(link.toServer) != 0 {
+		t.Fatal("manual room switch flushed the previous room's pending receipt")
+	}
+}
+
 // predictionRun drives a real hub World and a Session over a lagLink for the scripted walk and returns, per client input, how far the predicted position was from the position the server actually gave the player once it applied that input, plus how far behind the newest received snapshot was.
 type predictionRun struct {
 	predErr   []float64 // |prediction after sending input n - server position after applying n|

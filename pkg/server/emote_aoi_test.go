@@ -52,7 +52,17 @@ func TestEmoteReachesNearbyPlayersThroughAOI(t *testing.T) {
 	if _, ok := protocol.EmoteOf(full.Ext, uint32(dancer)); !ok {
 		t.Fatal("the room snapshot must carry the emote")
 	}
-	newSnapshotSender().send(s, &full, peers, w.HubPreview)
+	snaps := newSnapshotSender()
+	for i := range hubSnapshotEvery {
+		if i > 0 {
+			w.Step()
+			w.FillSnapshot(&full)
+		}
+		snaps.send(s, roomHub, &full, peers, w.HubPreview)
+	}
+	if len(rec.last) != len(peers) {
+		t.Fatalf("only %d of %d players received a snapshot in a full cycle", len(rec.last), len(peers))
+	}
 
 	if st, ok := protocol.EmoteOf(rec.last[near].Ext, uint32(dancer)); !ok || st.Emote != protocol.EmoteDance {
 		t.Fatalf("the player 20 m away must see the dance: %+v ok=%v", st, ok)

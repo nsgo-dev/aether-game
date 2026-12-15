@@ -904,14 +904,15 @@ type Welcome struct {
 
 // Input carries one client tick's movement intent, facing yaw, target selection, and ability trigger.
 type Input struct {
-	Seq        uint32
-	MoveX      float32
-	MoveZ      float32
-	Yaw        float32
-	TargetID   uint32
-	AllyTarget uint32
-	CastSlot   uint8 // 0 = none, 1..4 = ability slot
-	Flags      uint8
+	Seq         uint32
+	MoveX       float32
+	MoveZ       float32
+	Yaw         float32
+	TargetID    uint32
+	AllyTarget  uint32
+	CastSlot    uint8 // 0 = none, 1..4 = ability slot
+	Flags       uint8
+	SnapshotAck uint64 // Newest decoded snapshot tick in this room, zero when omitted.
 }
 
 // BossSnapshot describes the authoritative boss state and active floor telegraph for one tick.
@@ -1731,9 +1732,13 @@ func DecodeWelcome(data []byte) (Welcome, error) {
 	}, nil
 }
 
-// EncodeInput serializes a client Input frame.
+// EncodeInput leaves the legacy 27-byte packet intact unless the server accepts a snapshot receipt on this input.
 func EncodeInput(m Input) []byte {
-	buf := make([]byte, 1+4+4+4+4+4+4+1+1)
+	size := 27
+	if m.SnapshotAck != 0 {
+		size += 8
+	}
+	buf := make([]byte, size)
 	buf[0] = MsgInput
 	binary.LittleEndian.PutUint32(buf[1:5], m.Seq)
 	binary.LittleEndian.PutUint32(buf[5:9], math.Float32bits(m.MoveX))
@@ -1743,6 +1748,9 @@ func EncodeInput(m Input) []byte {
 	binary.LittleEndian.PutUint32(buf[21:25], m.AllyTarget)
 	buf[25] = m.CastSlot
 	buf[26] = m.Flags
+	if m.SnapshotAck != 0 {
+		binary.LittleEndian.PutUint64(buf[27:], m.SnapshotAck)
+	}
 	return buf
 }
 
@@ -1754,6 +1762,13 @@ func DecodeInput(data []byte) (Input, error) {
 	if data[0] != MsgInput {
 		return Input{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
 	}
+	var snapshotAck uint64
+	if len(data) > 27 {
+		if len(data) < 35 {
+			return Input{}, ErrTruncated
+		}
+		snapshotAck = binary.LittleEndian.Uint64(data[27:35])
+	}
 	mx := math.Float32frombits(binary.LittleEndian.Uint32(data[5:9]))
 	mz := math.Float32frombits(binary.LittleEndian.Uint32(data[9:13]))
 	yaw := math.Float32frombits(binary.LittleEndian.Uint32(data[13:17]))
@@ -1761,14 +1776,15 @@ func DecodeInput(data []byte) (Input, error) {
 		return Input{}, ErrInvalidFloat
 	}
 	return Input{
-		Seq:        binary.LittleEndian.Uint32(data[1:5]),
-		MoveX:      mx,
-		MoveZ:      mz,
-		Yaw:        yaw,
-		TargetID:   binary.LittleEndian.Uint32(data[17:21]),
-		AllyTarget: binary.LittleEndian.Uint32(data[21:25]),
-		CastSlot:   data[25],
-		Flags:      data[26],
+		Seq:         binary.LittleEndian.Uint32(data[1:5]),
+		MoveX:       mx,
+		MoveZ:       mz,
+		Yaw:         yaw,
+		TargetID:    binary.LittleEndian.Uint32(data[17:21]),
+		AllyTarget:  binary.LittleEndian.Uint32(data[21:25]),
+		CastSlot:    data[25],
+		Flags:       data[26],
+		SnapshotAck: snapshotAck,
 	}, nil
 }
 

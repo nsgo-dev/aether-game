@@ -54,9 +54,12 @@ type Session struct {
 	lastErr     error
 	sendErrs    int
 	// Snapshot delta bases: the MsgSnapshot encodings of the latest snapshots of the current room, by tick (see protocol.MsgSnapshotDelta).
-	raws     [rawKeep]rawSnapshot
-	rawNext  int
-	deltaDec protocol.DeltaDecoder
+	raws               [rawKeep]rawSnapshot
+	rawNext            int
+	deltaDec           protocol.DeltaDecoder
+	ackOnInput         bool
+	pendingSnapshotAck uint64
+	lastInputAt        time.Time
 	// pred predicts the local player's position from the inputs the server has not acknowledged yet; interp buffers snapshot positions to draw everything else InterpolationDelay behind the server.
 	pred   predictor
 	interp interpBuffer
@@ -158,6 +161,8 @@ func (s *Session) rawBase(delta []byte) []byte {
 
 // clearRaws forgets every delta base (the room changed, so its ticks no longer apply); the caller holds s.mu.
 func (s *Session) clearRaws() {
+	s.pendingSnapshotAck = 0
+	s.lastInputAt = time.Time{}
 	for i := range s.raws {
 		s.raws[i].tick = 0
 		s.raws[i].buf = s.raws[i].buf[:0]
@@ -177,12 +182,21 @@ func NewSession(tr netplay.Transport, serverPeer netplay.PeerID, opts Options) *
 
 // Poll drains inbound packets from the transport and updates welcome/snapshot state.
 func (s *Session) Poll() {
+	s.poll(false)
+}
+
+func (s *Session) poll(sendingInput bool) {
 	now := s.now()
-	// The server retains the highest acknowledged tick. Coalesce a backlog into one acknowledgement so resuming a stalled frame cannot flood the connection.
-	var ackTick uint64
 	for {
 		pkt, ok := s.tr.Recv()
 		if !ok {
+			// Share a packet with the next input while the client is stepping. Flush separately for older servers and poll-only clients, including a final receipt when input stops.
+			s.mu.Lock()
+			var ackTick uint64
+			if s.pendingSnapshotAck != 0 && (!s.ackOnInput || (!sendingInput && now.Sub(s.lastInputAt) >= 2*s.tickDur())) {
+				ackTick, s.pendingSnapshotAck = s.pendingSnapshotAck, 0
+			}
+			s.mu.Unlock()
 			if ackTick != 0 {
 				_ = s.tr.Send(s.serverPeer, netplay.ChannelUnreliable, protocol.EncodeSnapshotAck(ackTick))
 			}
@@ -200,13 +214,13 @@ func (s *Session) Poll() {
 			if w, err := protocol.DecodeWelcome(pkt.Payload); err == nil {
 				s.mu.Lock()
 				if w.RoomID != s.welcome.RoomID {
-					ackTick = 0
 					s.clearRaws()
 					s.interp.reset()
 				}
 				// A new seat starts a new input stream for the server: nothing sent before it will be acknowledged.
 				s.pred.reset()
 				s.welcome = w
+				_, s.ackOnInput = protocol.ExtGet(w.Ext, protocol.ExtTagSnapshotAckOnInput)
 				s.hasWelcome = true
 				s.hasReject = false
 				s.moving = false
@@ -227,7 +241,6 @@ func (s *Session) Poll() {
 					s.opts.Room = zt.Tag
 				}
 				s.moving = true
-				ackTick = 0
 				s.hasWelcome = false
 				s.hasSnapshot = false
 				s.clearRaws()
@@ -275,7 +288,7 @@ func (s *Session) Poll() {
 				staleRoom := s.hasWelcome && s.welcome.RoomID != 0 && dst.RoomID != s.welcome.RoomID
 				if !staleRoom {
 					s.keepRaw(dst.Tick, payload)
-					ackTick = max(ackTick, dst.Tick)
+					s.pendingSnapshotAck = max(s.pendingSnapshotAck, dst.Tick)
 				}
 				fresh := !staleRoom && (!s.hasSnapshot || dst.Tick > s.ring[s.curIdx].Tick)
 				if fresh {
@@ -329,10 +342,9 @@ func (s *Session) Poll() {
 	}
 }
 
-// Step sends the initial Join handshake if needed, drains incoming packets, and
-// transmits one Input frame once seated in a room.
+// Step sends the initial Join handshake if needed, drains incoming packets and transmits one Input frame once seated in a room.
 func (s *Session) Step(in protocol.Input) error {
-	s.Poll()
+	s.poll(true)
 
 	s.mu.Lock()
 	if !s.joinSent {
@@ -362,8 +374,10 @@ func (s *Session) Step(in protocol.Input) error {
 	}
 	s.seq++
 	in.Seq = s.seq
+	in.SnapshotAck, s.pendingSnapshotAck = s.pendingSnapshotAck, 0
+	s.lastInputAt = s.now()
 	if s.hasSnapshot && !s.moving {
-		s.pred.push(in.Seq, in.MoveX, in.MoveZ, float32(s.tickDur().Seconds()), s.now())
+		s.pred.push(in.Seq, in.MoveX, in.MoveZ, float32(s.tickDur().Seconds()), s.lastInputAt)
 	}
 	s.mu.Unlock()
 

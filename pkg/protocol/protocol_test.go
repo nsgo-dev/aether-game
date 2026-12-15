@@ -50,6 +50,20 @@ func TestInputRoundTripAndRejectNaN(t *testing.T) {
 	if got != want {
 		t.Fatalf("DecodeInput = %+v, want %+v", got, want)
 	}
+	legacy := protocol.EncodeInput(want)
+	want.SnapshotAck = 1<<40 + 19
+	raw := protocol.EncodeInput(want)
+	if len(legacy) != 27 || len(raw) != 35 || !reflect.DeepEqual(raw[:27], legacy) {
+		t.Fatalf("snapshot receipt changed the input prefix: %x -> %x", legacy, raw)
+	}
+	if got, err := protocol.DecodeInput(raw); err != nil || got != want {
+		t.Fatalf("input with receipt = %+v, %v", got, err)
+	}
+	for n := 28; n < 35; n++ {
+		if _, err := protocol.DecodeInput(raw[:n]); !errors.Is(err, protocol.ErrTruncated) {
+			t.Fatalf("partial snapshot receipt at length %d: %v", n, err)
+		}
+	}
 
 	bad := protocol.EncodeInput(protocol.Input{MoveX: float32(math.NaN())})
 	if _, err := protocol.DecodeInput(bad); !errors.Is(err, protocol.ErrInvalidFloat) {
