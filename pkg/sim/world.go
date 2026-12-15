@@ -482,6 +482,7 @@ func (w *World) resetEncounter() error {
 	for idx, id := range ids {
 		p := w.players[id]
 		w.clearEncounterDebuffs(p)
+		p.discardInput()
 		w.applyProfileStats(p, true)
 		// A reset is the one place a fallen player gets back up inside an instance, so restore full resources explicitly.
 		_ = p.sheet.SetBase("health", p.maxHealth)
@@ -633,6 +634,15 @@ func (w *World) addParticipantWith(peer netplay.PeerID, name string, classIdx, g
 	return nil
 }
 
+// Consume inputs that cannot run in this phase. Acknowledge them at zero speed so prediction and one-shot actions cannot carry into the next fight.
+func (p *playerState) discardInput() {
+	if p.hasInput {
+		p.ackSeq = p.pendingInput.Seq
+		p.hasInput = false
+	}
+	p.ackSpeed = 0
+}
+
 // LeaderPeer returns the PeerID of the current room leader (first seated human peer).
 func (w *World) LeaderPeer() netplay.PeerID { return w.leaderPeer }
 
@@ -776,8 +786,8 @@ func (w *World) Step() {
 	for _, p := range w.humanPlayers {
 		if p.hasInput && p.pendingInput.Flags&protocol.InputFlagRestart != 0 {
 			p.pendingInput.Flags &^= protocol.InputFlagRestart
-			if w.shard.role == RoleHub {
-				// A hub shard has no encounter to reset, and a reset would move every player in it.
+			if w.zone != protocol.ZoneDungeon || w.shard.role == RoleHub {
+				// Neither a standalone town nor a hub shard has an encounter to reset.
 				continue
 			}
 			if !w.isRoomLeader(p) {
@@ -802,6 +812,9 @@ func (w *World) Step() {
 		return
 	}
 	if w.holdForInstanceAssembly() {
+		for _, p := range w.humanPlayers {
+			p.discardInput()
+		}
 		return
 	}
 
@@ -809,8 +822,11 @@ func (w *World) Step() {
 	w.stepAchievementsAndStats(peerIDs, dt)
 	w.stepInstanceZoneTracking()
 
-	// If encounter ended (victory or wipe), count down to auto-reset.
+	// During settlement only restart above and reliable commands can change the encounter.
 	if w.encounterState != protocol.EncounterActive {
+		for _, p := range w.humanPlayers {
+			p.discardInput()
+		}
 		if w.resetTicks > 0 {
 			w.resetTicks--
 			if w.resetTicks == 0 {
@@ -1066,12 +1082,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		w.notePlayerDeath(p)
 		// Open world: release to the nearest unlocked waypoint on request or after death.autoReleaseSec. Dungeons and raids: release to the entrance outside a boss fight, a healer's resurrection, or the end of the encounter (wipe resets the party at the entrance, victory revives it).
 		w.stepDeadPlayer(p)
-		if p.hasInput {
-			// The input is consumed (and ignored) while dead; acknowledging it lets the client drop it from its prediction.
-			p.ackSeq = p.pendingInput.Seq
-		}
-		p.hasInput = false
-		p.ackSpeed = 0
+		p.discardInput()
 		return
 	}
 
@@ -2954,6 +2965,18 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 		}
 		if highWarn {
 			combatFlags |= protocol.CombatFlagHighThreatWarn
+		}
+		if !p.isBot && w.zone == protocol.ZoneDungeon {
+			if p.isDead() && w.bossFightInProgress() {
+				combatFlags |= protocol.CombatFlagReleaseBlocked
+			}
+			if w.encounterState != protocol.EncounterActive {
+				if !w.isRoomLeader(p) {
+					combatFlags |= protocol.CombatFlagAwaitLeader
+				} else if w.restartBlock(p) != "" {
+					combatFlags |= protocol.CombatFlagRetryLocked
+				}
+			}
 		}
 		players = append(players, protocol.PlayerSnapshot{
 			PeerID:       p.peerID,

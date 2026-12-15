@@ -2092,11 +2092,13 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 			{ItemID: "aether-shard", Count: 8},
 		},
 	}
-	state.profileSig.Set(&prof)
-	vm := *state.hud.Get()
-	vm.encounterState = protocol.EncounterVictory
-	vm.encounterSec = 38
-	state.hud.Set(&vm)
+	app.Post(func() {
+		state.profileSig.Set(&prof)
+		vm := *state.hud.Get()
+		vm.encounterState = protocol.EncounterVictory
+		vm.encounterSec = 38
+		state.hud.Set(&vm)
+	})
 	// Commit the injected victory before another live dungeon tick can replace it.
 	app.Settle()
 
@@ -2111,6 +2113,22 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 	}
 	if g, _ := dungeonClearGrade(38); g != "S" {
 		t.Fatalf("expected S grade for 38s clear, got %q", g)
+	}
+	for _, flags := range []uint8{protocol.CombatFlagAwaitLeader, protocol.CombatFlagRetryLocked, 0} {
+		app.Post(func() {
+			view := *state.hud.Get()
+			view.selfCombatFlags = flags
+			state.hud.Set(&view)
+		})
+		app.Settle()
+		if app.Exists("id:victory-retry-btn") != (flags == 0) {
+			t.Fatalf("unexpected retry visibility for combat flags %d", flags)
+		}
+		for _, id := range []string{"victory-next-btn", "victory-hub-btn", "victory-requeue-random-btn"} {
+			if app.Exists("id:"+id) != (flags != protocol.CombatFlagAwaitLeader) {
+				t.Fatalf("unexpected %s visibility for combat flags %d", id, flags)
+			}
+		}
 	}
 
 	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) without an owned keystone skips Mythic Ascent (which only opens the owned keystone's dungeon) and advances to Wing 2 Normal.

@@ -152,6 +152,7 @@ type hudViewModel struct {
 	selfGCD             float32
 	selfPotionCD        float32
 	selfThreatPct       uint8
+	selfCombatFlags     uint8
 	inCombat            bool
 	hasAggro            bool
 	highThreatWarn      bool
@@ -1301,10 +1302,11 @@ func (a *clientApp) step() {
 	if a.actions.JustPressed("target") {
 		flags |= protocol.InputFlagTabTarget
 	}
-	if a.actions.JustPressed("restart") || a.pendingRestart {
+	retrySettlement := a.pendingRestart && a.lastSnap.EncounterState != protocol.EncounterActive
+	if a.lastSnap.Zone == protocol.ZoneDungeon && (a.actions.JustPressed("restart") || retrySettlement) {
 		flags |= protocol.InputFlagRestart
-		a.pendingRestart = false
 	}
+	a.pendingRestart = false
 	if a.actions.Pressed("jump") || a.actions.JustPressed("jump") {
 		flags |= protocol.InputFlagJump
 	}
@@ -2478,6 +2480,7 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		int(a.selfGCD*10) != int(b.selfGCD*10) ||
 		int(a.selfPotionCD*10) != int(b.selfPotionCD*10) ||
 		a.selfThreatPct != b.selfThreatPct ||
+		a.selfCombatFlags != b.selfCombatFlags ||
 		a.inCombat != b.inCombat ||
 		a.hasAggro != b.hasAggro ||
 		a.highThreatWarn != b.highThreatWarn ||
@@ -2913,6 +2916,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.selfGCD = p.GCD
 			vm.selfPotionCD = p.PotionCD
 			vm.selfThreatPct = p.ThreatPct
+			vm.selfCombatFlags = p.CombatFlags
 			vm.inCombat = p.CombatFlags&protocol.CombatFlagInCombat != 0
 			vm.hasAggro = p.CombatFlags&protocol.CombatFlagHasAggro != 0
 			vm.highThreatWarn = p.CombatFlags&protocol.CombatFlagHighThreatWarn != 0
@@ -3183,12 +3187,8 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	}
 	fillTargetOfTarget(&vm, snap, targetEntity, localPeer)
 
-	switch snap.EncounterState {
-	case protocol.EncounterVictory:
-		vm.bannerLine = fmt.Sprintf("副本通关 [%s]  %.1f秒  ·  伤害 %d  ·  治疗 %d  ·  按 %s 重新挑战",
-			zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal, a.inputHint("restart"))
-	case protocol.EncounterWipe:
-		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 %s 重新挑战", snap.EncounterSec, a.inputHint("restart"))
+	if snap.EncounterState == protocol.EncounterVictory {
+		vm.bannerLine = fmt.Sprintf("副本通关 [%s]  %.1f秒  ·  伤害 %d  ·  治疗 %d", zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal)
 	}
 	if a.connLostBanner != "" {
 		vm.bannerLine = a.connLostBanner

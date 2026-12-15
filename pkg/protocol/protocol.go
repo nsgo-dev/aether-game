@@ -805,6 +805,9 @@ const (
 	CombatFlagInCombat       uint8 = 1 << 0
 	CombatFlagHasAggro       uint8 = 1 << 1
 	CombatFlagHighThreatWarn uint8 = 1 << 2
+	CombatFlagReleaseBlocked uint8 = 1 << 3 // The boss is engaged and individual release is unavailable.
+	CombatFlagAwaitLeader    uint8 = 1 << 4 // Only the room leader can choose the next encounter or return the group.
+	CombatFlagRetryLocked    uint8 = 1 << 5 // The current victory cannot be replayed.
 )
 
 // Input command bit flags packed into Input.Flags.
@@ -965,7 +968,7 @@ type PlayerSnapshot struct {
 	CritHits      uint16  // critical strikes landed (damage + heal)
 	TotalHits     uint16  // total direct hits/heals rolled for crit
 	ThreatPct     uint8   // 0..255% threat relative to current Boss target (100% = target)
-	CombatFlags   uint8   // CombatFlag* bitmask (InCombat / HasAggro / HighThreatWarn)
+	CombatFlags   uint8   // CombatFlag* bitmask
 	Flags         uint8
 	GearVisual    uint16
 	MountID       uint8 // 0 = on foot, 1..5 = mounted fantasy mount ID
