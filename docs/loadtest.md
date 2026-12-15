@@ -10,6 +10,14 @@ Against an in-process server and account service, wired as `cmd/server -auth-sec
 go run ./cmd/loadtest -local -hub -clients 200 -duration 120s
 ```
 
+To exercise the SQLite store, use `-local-sqlite` in place of `-local`. Each run creates a temporary database, stops the local services, closes the database and reopens it to verify each bot's character before deleting the temporary directory.
+
+```sh
+go run ./cmd/loadtest -local-sqlite -hub -clients 200 -duration 120s
+```
+
+Allow at least one full second of gameplay per bot after joining. The check requires recorded play time, the expected owner and class, and at least the level, experience, clears, kills and play time last reported to the client. A level increase can reset experience. A missing or regressed save fails the run.
+
 Against a running dedicated server:
 
 ```sh
@@ -42,7 +50,7 @@ A bot that receives "login busy" (`JoinRejectRateLimited`) retries its Join afte
 - **Snapshots**: count, bytes, how many arrived delta-compressed, and the inter-arrival time between new snapshots per bot (p50/p95/p99/max), timed to the same 5 ms poll. Crowded hub shards send at 10 Hz (100 ms) and instances at 30 Hz.
 - **Server room tick** p50/p95/p99/max and snapshot fan-out p99. With `-local` these cover exactly the measured window (the first 5 s, or a quarter of a shorter run, are warm-up). With `-metrics-url` they cover the server's lifetime.
 - **Unexpected disconnects**: a seated bot whose send fails, or which hears nothing from the server for `-stall-after`.
-- **Save queue**: peak pending characters, failed writes, and (with `-local`) whether the queue drains within 10 s after the bots leave. The queue holds at most one entry per character, so it cannot grow without bound; more pending characters than bots, failed writes, or a queue that does not drain are breaches.
+- **Save queue** reports the sampled peak of pending characters and failed writes. Both local modes time the interval from the last client closing to the server releasing all player seats and finishing all pending and in-flight writes. More pending characters than bots, failed writes, or a drain time over 10 seconds fail the local run.
 - **Room mix**: live hub, instance and standalone rooms, and how many bots ended the run inside an instance. Fewer dungeon bots in instances than requested is a breach.
 
 Breaches are printed as `BREACH:` lines.

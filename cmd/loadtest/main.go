@@ -20,7 +20,6 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/client"
-	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
@@ -43,6 +42,8 @@ type loadConfig struct {
 	password      string
 	// bcryptCost is the password hashing cost of the account service -local starts; zero uses auth.MinProductionBcryptCost.
 	bcryptCost int
+	// verifiedProgress collects one final client observation per bot only for local SQLite verification.
+	verifiedProgress []botProgress
 	// poll is how often each bot drains its connection between inputs (zero uses defaultPoll); it is the timing resolution of the snapshot latency and inter-arrival measures.
 	poll time.Duration
 
@@ -119,13 +120,16 @@ type loadReport struct {
 	FirstReject string
 	JoinRetries int
 
-	Disconnects   int64 // seated bots that saw a send error or a silent server
-	InstanceBots  int   // bots seated in a dungeon instance at the end of the window
-	Rooms         server.RoomCounts
-	SavePeak      int    // most characters waiting in the save queue at any one-second sample
-	SaveFailures  uint64 // failed save-queue writes during the run
-	SaveDrained   bool   // the save queue was empty within limits.saveDrain after the bots left (in-process server only)
-	SaveAvailable bool
+	Disconnects    int64 // seated bots that saw a send error or a silent server
+	InstanceBots   int   // bots seated in a dungeon instance at the end of the window
+	Rooms          server.RoomCounts
+	SavePeak       int    // highest pending count sampled during gameplay and logout
+	SaveFailures   uint64 // failed save-queue writes during the run
+	SaveDrained    bool   // all players left and their writes drained within limits.saveDrain (in-process server only)
+	SaveDrainTime  time.Duration
+	SaveAvailable  bool
+	SQLiteVerified int
+	SQLiteExpected int
 
 	Breaches []string
 }
@@ -133,6 +137,7 @@ type loadReport struct {
 func main() {
 	wsURL := flag.String("ws", "ws://127.0.0.1:8443", "dedicated server WebSocket URL (ignored with -local)")
 	local := flag.Bool("local", false, "start an in-process server (memory store, room cap sized for the bots) and its account service instead of dialing -ws; every bot registers, creates its character and joins with a join token; reports exact tick percentiles and save-queue health")
+	localSQLite := flag.Bool("local-sqlite", false, "run -local on a fresh temporary SQLite database and verify each character after reopening it")
 	bcryptCost := flag.Int("bcrypt-cost", 0, "with -local, the account service's bcrypt cost (0 uses the production minimum; logins finish before the measured window)")
 	clients := flag.Int("clients", 12, "number of concurrent simulated players")
 	rooms := flag.Int("rooms", 3, "number of tagged dungeon rooms to distribute clients across (ignored with -hub)")
@@ -172,7 +177,9 @@ func main() {
 		rep loadReport
 		err error
 	)
-	if *local {
+	if *localSQLite {
+		rep, err = runLocalSQLite(ctx, cfg)
+	} else if *local {
 		rep, err = runLocal(ctx, cfg)
 	} else {
 		rep, err = runLoadtest(ctx, cfg)
@@ -213,6 +220,12 @@ func printReport(w *os.File, rep loadReport, cfg loadConfig) {
 	fmt.Fprintf(w, "rooms: hub=%d instance=%d standalone=%d; bots in instances=%d; disconnects=%d\n", rep.Rooms.Hub, rep.Rooms.Instance, rep.Rooms.Standalone, rep.InstanceBots, rep.Disconnects)
 	if rep.SaveAvailable {
 		fmt.Fprintf(w, "save queue: peak pending=%d failures=%d drained=%v\n", rep.SavePeak, rep.SaveFailures, rep.SaveDrained)
+		if rep.SaveDrainTime > 0 {
+			fmt.Fprintf(w, "logout and save drain: %v\n", rep.SaveDrainTime)
+		}
+	}
+	if rep.SQLiteExpected > 0 {
+		fmt.Fprintf(w, "SQLite reopen: verified=%d/%d characters\n", rep.SQLiteVerified, rep.SQLiteExpected)
 	}
 	fmt.Fprintf(w, "host: %s/%s, %d CPUs, GOMAXPROCS=%d\n", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runtime.GOMAXPROCS(0))
 	for _, b := range rep.Breaches {
@@ -416,6 +429,9 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 	if cfg.limits.stallAfter <= 0 {
 		cfg.limits.stallAfter = defaultLimits.stallAfter
 	}
+	if cfg.limits.saveDrain <= 0 {
+		cfg.limits.saveDrain = defaultLimits.saveDrain
+	}
 
 	var (
 		wg             sync.WaitGroup
@@ -539,6 +555,13 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 				AuthToken: ids[idx].token,
 			})
 			defer sess.Close()
+			if cfg.verifiedProgress != nil {
+				defer func() {
+					if p, ok := sess.Profile(); ok {
+						cfg.verifiedProgress[idx] = observedProgress(ids[idx].name, ids[idx].class, p)
+					}
+				}()
+			}
 
 			// The bot sends an Input every stepDur and drains the connection every pollEvery in between, so snapshot arrival (inter-arrival gaps and the input-to-acknowledging-snapshot latency) is timed to pollEvery rather than to the input rate.
 			ticker := time.NewTicker(pollEvery(stepDur, cfg.poll))
@@ -688,11 +711,15 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 	}
 
 	wg.Wait()
+	disconnectedAt := time.Now()
 	if cfg.srv != nil {
 		rep.Rooms = cfg.srv.RoomCounts()
 	}
 	stopSampling()
 	<-samplerDone
+	if cfg.srv != nil && rep.SaveAvailable {
+		waitDrained(ctx, cfg.srv, &rep, disconnectedAt, cfg.limits.saveDrain)
+	}
 
 	minSnaps := int64(math.MaxInt64)
 	for _, n := range clientSnaps {
@@ -747,12 +774,7 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 		rep.AvgSnapshotBytes = float64(rep.SnapshotBytes) / float64(n)
 	}
 
-	if cfg.srv != nil {
-		if q := cfg.srv.SaveQueue(); q != nil {
-			rep.SaveDrained = waitDrained(ctx, q.Stats, cfg.limits.saveDrain)
-			rep.SaveFailures = q.Stats().Failures
-		}
-	} else if cfg.metricsURL != "" {
+	if cfg.srv == nil && cfg.metricsURL != "" {
 		if err := scrapeMetrics(ctx, cfg.metricsURL, &rep); err != nil {
 			rep.Breaches = append(rep.Breaches, fmt.Sprintf("scraping %s: %v", cfg.metricsURL, err))
 		}
@@ -796,21 +818,27 @@ func fromServer(st server.LatencyStats) latencySummary {
 	return latencySummary{Count: int(st.Count), P50: st.P50, P95: st.P95, P99: st.P99, Max: st.Max}
 }
 
-// waitDrained polls the save queue until nothing is pending or in flight, for at most limit.
-func waitDrained(ctx context.Context, stats func() progression.SaveQueueStats, limit time.Duration) bool {
-	deadline := time.Now().Add(limit)
+// A client closing its socket precedes the room's next tick. The room enqueues the final save before releasing its seat, so read the seat count before sampling the queue.
+func waitDrained(ctx context.Context, srv *server.Server, rep *loadReport, start time.Time, limit time.Duration) {
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 	for {
-		st := stats()
-		if st.Pending == 0 && st.InFlight == 0 {
-			return true
+		online := srv.PlayersOnline()
+		st := srv.SaveQueue().Stats()
+		rep.SavePeak = max(rep.SavePeak, st.Pending)
+		rep.SaveFailures = st.Failures
+		rep.SaveDrainTime = time.Since(start)
+		if rep.SaveDrainTime > limit {
+			return
 		}
-		if time.Now().After(deadline) {
-			return false
+		if online == 0 && st.Pending == 0 && st.InFlight == 0 {
+			rep.SaveDrained = true
+			return
 		}
 		select {
 		case <-ctx.Done():
-			return false
-		case <-time.After(50 * time.Millisecond):
+			return
+		case <-ticker.C:
 		}
 	}
 }
@@ -846,7 +874,7 @@ func checkLimits(rep loadReport, cfg loadConfig) []string {
 			out = append(out, fmt.Sprintf("%d save-queue writes failed", rep.SaveFailures))
 		}
 		if cfg.srv != nil && !rep.SaveDrained {
-			out = append(out, fmt.Sprintf("save queue still had pending writes %v after the bots left", l.saveDrain))
+			out = append(out, fmt.Sprintf("logout and save queue drain exceeded %v", l.saveDrain))
 		}
 		// The queue holds at most one entry per character, so more pending characters than bots on a server with nobody else means writes are being lost or duplicated.
 		if cfg.srv != nil && rep.SavePeak > cfg.clients {
