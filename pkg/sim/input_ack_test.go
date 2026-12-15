@@ -19,6 +19,24 @@ func snapshotAck(t *testing.T, w *World, peer netplay.PeerID) (protocol.InputAck
 }
 
 // TestSnapshotAcknowledgesAppliedInputs checks the input acknowledgement the client reconciles its prediction against: the newest applied sequence and the move speed, nothing before the first input, zero speed while rooted, and an out-of-order older input never moving the acknowledgement backwards.
+func TestDelayedMovementCannotUndoStop(t *testing.T) {
+	const peer = netplay.PeerID(1)
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
+	p := w.players[peer]
+	w.ApplyInput(peer, protocol.Input{Seq: 1, MoveZ: -1})
+	w.Step()
+	w.ApplyInput(peer, protocol.Input{Seq: 3})
+	w.Step()
+	x, z := p.x, p.z
+	for _, seq := range []uint32{2, 3} {
+		w.ApplyInput(peer, protocol.Input{Seq: seq, MoveZ: -1})
+		w.Step()
+		if p.x != x || p.z != z || p.ackSeq != 3 {
+			t.Fatalf("delayed input %d undid stop: position (%v,%v) -> (%v,%v), ack %d", seq, x, z, p.x, p.z, p.ackSeq)
+		}
+	}
+}
+
 func TestSnapshotAcknowledgesAppliedInputs(t *testing.T) {
 	w, err := NewWorld(77, DefaultTickRate)
 	if err != nil {

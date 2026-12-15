@@ -261,6 +261,7 @@ func (a *clientApp) startSession(tr netplay.Transport, serverPeer netplay.PeerID
 	a.gacha.synced = false
 	a.gacha.pending = false
 	a.session = client.NewSession(tr, serverPeer, opts)
+	a.autoRun.Set(false)
 	a.inLobby.Set(false)
 	a.actions.Reset()
 	a.focusWorldRoot()
