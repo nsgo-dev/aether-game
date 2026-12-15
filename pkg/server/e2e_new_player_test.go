@@ -124,10 +124,6 @@ func (p *e2ePlayer) command(kind, arg uint8, ref uint16) {
 	if err := p.sess.SendCommand(protocol.Command{Kind: kind, Arg: arg, Ref: ref}); err != nil {
 		p.t.Fatalf("SendCommand(%d, %d): %v", kind, arg, err)
 	}
-	// Let the server apply it and send the profile update back.
-	for range 8 {
-		p.pump(protocol.Input{})
-	}
 }
 
 // waitFor pumps idle frames until cond holds, failing with what after limit of wall time.
@@ -512,7 +508,12 @@ func playFirstDungeonClear(t *testing.T, dbPath string, onClear func(protocol.Pr
 	p.command(protocol.CmdUnequipSlot, uint8(slot), 0)
 	bagSlot := -1
 	p.waitFor("unequipped "+item+" in the bag", 3*time.Second, func() bool {
-		for _, b := range p.profile().Bag {
+		cur := p.profile()
+		if cur.Equipped[slot] != "" {
+			return false
+		}
+		bagSlot = -1
+		for _, b := range cur.Bag {
 			if b.ItemID == item {
 				bagSlot = int(b.Slot)
 			}
@@ -661,8 +662,14 @@ func playFirstDungeonClear(t *testing.T, dbPath string, onClear func(protocol.Pr
 	p.waitFor("the hub", 10*time.Second, func() bool { return p.inZone(protocol.ZoneHub) })
 	p.moveToNPC("DungeonGuide")
 	p.command(protocol.CmdQuestAction, protocol.QuestActClaimBase, protocol.QuestRef(spire))
+	p.waitFor("enter-spire turn-in", 3*time.Second, func() bool {
+		return p.questState("enter-spire") == protocol.QuestStateClaimed
+	})
 	p.moveToNPC("QuestKeeper")
 	p.command(protocol.CmdQuestAction, protocol.QuestActClaimBase, protocol.QuestRef(dailyRun))
+	p.waitFor("daily-dungeon-run turn-in", 3*time.Second, func() bool {
+		return p.questState("daily-dungeon-run") == protocol.QuestStateClaimed
+	})
 	turnedIn := []string{"side-trainer-visit", "main-01-awakening", "enter-spire", "daily-dungeon-run"}
 	for _, id := range turnedIn {
 		if p.questState(id) != protocol.QuestStateClaimed {
