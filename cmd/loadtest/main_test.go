@@ -5,8 +5,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"runtime/debug"
+	"strings"
 	"testing"
 	"time"
 
@@ -336,6 +338,41 @@ func TestProgressVerificationRejectsMissingOrStaleSaves(t *testing.T) {
 	}
 	if err := (botProgress{name: base.Name, class: base.Class}).verify(store, "owner"); err == nil {
 		t.Fatal("a creation-only save passed without recorded gameplay")
+	}
+}
+
+func TestReportDistinguishesRemoteSamplesFromLocalMeasurements(t *testing.T) {
+	q := progression.NewSaveQueue(progression.NewMemoryStore())
+	q.Hold("Keeper")
+	defer func() {
+		q.Release("Keeper")
+		_ = q.Close()
+	}()
+	q.Enqueue(progression.ProfileSnapshot{Name: "Keeper", Level: 1})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		server.RuntimeCollector()(w)
+		server.SaveQueueCollector(q)(w)
+	}))
+	defer endpoint.Close()
+	var remote loadReport
+	if err := scrapeMetrics(t.Context(), endpoint.URL, &remote); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	printReport(&out, remote, loadConfig{})
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "server room tick") && strings.Contains(line, "max=") {
+			t.Errorf("remote tick maximum not exported: %s", line)
+		}
+	}
+	if !strings.Contains(out.String(), "save queue (metrics): pending=1 failures total=0") || strings.Contains(out.String(), "drained=") {
+		t.Errorf("remote scrape must only report the sampled gauge and counter: %s", out.String())
+	}
+	out.Reset()
+	local := loadReport{TickSource: "in-process", Tick: latencySummary{Max: 3 * time.Millisecond}, SaveAvailable: true, SavePeak: 5, SaveDrained: true}
+	printReport(&out, local, loadConfig{})
+	if !strings.Contains(out.String(), "max=3ms") || !strings.Contains(out.String(), "peak pending=5 failures=0 drained=true") {
+		t.Errorf("lost local measurements: %s", out.String())
 	}
 }
 

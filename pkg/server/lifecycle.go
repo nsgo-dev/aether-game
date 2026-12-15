@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,22 +42,51 @@ type queueNote struct {
 	notice string
 }
 
-// trackRoomBeat registers the tick heartbeat of roomID's new match and returns it; newMatch stores the start of every tick into it.
-func (s *Server) trackRoomBeat(roomID uint64) *atomic.Int64 {
-	beat := &atomic.Int64{}
-	beat.Store(time.Now().UnixNano())
+type liveRoom struct {
+	beat       atomic.Int64
+	match      *gameserver.Match
+	queueSaves func() error
+}
+
+// QueueOnlineSaves asks each occupied room to snapshot its players on the match goroutine. The caller flushes the shared queue after every transport has reached this point.
+func (s *Server) QueueOnlineSaves(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
-	s.roomBeats[roomID] = beat
+	rooms := make(map[uint64]*liveRoom)
+	for _, id := range s.seatedIn {
+		rooms[id] = s.liveRooms[id]
+	}
 	s.mu.Unlock()
-	return beat
+
+	// Wait concurrently so the backup doesn't take one full tick per instance. Never hold s.mu while waiting for a room.
+	var wg sync.WaitGroup
+	errs := make(chan error, len(rooms))
+	for id, room := range rooms {
+		wg.Go(func() {
+			if room == nil {
+				errs <- fmt.Errorf("room %d unavailable during backup", id)
+			} else if err := room.match.Call(ctx, room.queueSaves); err != nil {
+				errs <- fmt.Errorf("snapshot room %d: %w", id, err)
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	var failures []error
+	for err := range errs {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
 }
 
 // StalledRoom returns a running room whose loop has not started a tick within maxStall of now: a room stuck in a long step, a store call or a deadlock. Rooms that ended or closed are ignored. /readyz fails while any room is stalled.
 func (s *Server) StalledRoom(now time.Time, maxStall time.Duration) (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for id, beat := range s.roomBeats {
-		if now.Sub(time.Unix(0, beat.Load())) <= maxStall {
+	for id, live := range s.liveRooms {
+		if now.Sub(time.Unix(0, live.beat.Load())) <= maxStall {
 			continue
 		}
 		room, ok := s.Rooms.Get(id)

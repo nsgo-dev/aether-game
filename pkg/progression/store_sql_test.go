@@ -478,6 +478,38 @@ func TestSQLiteBackupUnderWriteLoad(t *testing.T) {
 	}
 }
 
+func TestBackupRetentionIgnoresUnrelatedFiles(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	latest := BackupFileName(now)
+	old := BackupFileName(now.Add(-time.Hour))
+	other := []string{"aether-prod.db", "aether-20260230T000000.000000000Z.db", latest + ".tmp-manual"}
+	for _, name := range append(other, latest, old) {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RemoveStaleBackupTemps(dir, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := PruneBackups(dir, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range append(other, latest) {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("retention removed %s: %v", name, err)
+		}
+	}
+	list, err := ListBackups(dir)
+	if err != nil || len(list) != 1 || list[0].Name != latest {
+		t.Fatalf("retained backups: %v, err=%v", list, err)
+	}
+}
+
 func TestBackupToDirKeepsTheNewestN(t *testing.T) {
 	dir := t.TempDir()
 	store, err := OpenSQLiteStore(filepath.Join(dir, "aether.db"))
