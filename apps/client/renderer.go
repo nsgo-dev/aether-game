@@ -1743,7 +1743,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			focus.Y = heroPos.Y + 1.44*heroScale
 			camPitch = .05
 		} else {
-			camDist, camPitch = 3.55, .08
+			camDist, camPitch = 2.4, .06
 		}
 		// Shift along camera right so rotating the hero keeps it in the
 		// uncovered part of the viewport at either zoom and any pixel scale.
