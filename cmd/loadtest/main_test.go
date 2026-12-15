@@ -473,3 +473,59 @@ func TestHubLoadtestLogsInThroughTheAccountAPI(t *testing.T) {
 		t.Fatalf("anonymous round against an auth server: err=%v connected=%d, want nobody seated", err, rep.ClientsConnected)
 	}
 }
+
+func TestWalkStepCycleAndAxes(t *testing.T) {
+	for _, idx := range []int{0, 1, 2, 3} {
+		even := idx%2 == 0
+		for step := range 120 {
+			mx, mz := walkStep(step, idx)
+			phase := step % 60
+			var wantX, wantZ float32
+			switch {
+			case phase >= 45 && phase < 50:
+				// stopped
+			case phase >= 50:
+				if even {
+					wantX = -0.4
+				} else {
+					wantZ = -0.4
+				}
+			default:
+				if even {
+					wantX = 0.4
+				} else {
+					wantZ = 0.4
+				}
+			}
+			if mx != wantX || mz != wantZ {
+				t.Fatalf("walkStep(step=%d, idx=%d) = (%v, %v), want (%v, %v)", step, idx, mx, mz, wantX, wantZ)
+			}
+		}
+	}
+}
+
+func TestHubLoadtestWalkPattern(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cfg := loadConfig{
+		clients:       6,
+		duration:      3 * time.Second,
+		rate:          sim.DefaultTickRate,
+		hub:           true,
+		walk:          true,
+		dungeonShare:  0,
+		accountPrefix: "walkbot",
+		bcryptCost:    4,
+		limits:        capacityLimits{maxDisconnects: 0, stallAfter: defaultLimits.stallAfter, saveDrain: defaultLimits.saveDrain},
+	}
+	rep, err := runLocal(ctx, cfg)
+	if err != nil {
+		t.Fatalf("runLocal(-walk): %v", err)
+	}
+	if rep.Errors != 0 || rep.ClientsConnected != cfg.clients || rep.Disconnects != 0 || len(rep.Breaches) != 0 {
+		t.Fatalf("walk run: errors=%d connected=%d/%d disconnects=%d breaches=%v", rep.Errors, rep.ClientsConnected, cfg.clients, rep.Disconnects, rep.Breaches)
+	}
+	if rep.MinClientSnaps < 5 || rep.SnapshotLatency.Count == 0 || !rep.SaveDrained {
+		t.Fatalf("walk run incomplete: minSnaps=%d latencyCount=%d saveDrained=%v", rep.MinClientSnaps, rep.SnapshotLatency.Count, rep.SaveDrained)
+	}
+}

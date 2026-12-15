@@ -29,6 +29,7 @@ go run ./cmd/loadtest -ws ws://host:8443 -hub -clients 200 -duration 120s -metri
 | `-local` | off | Start an in-process server and account service instead of dialing `-ws`; every bot logs in through the account API |
 | `-bcrypt-cost` | production minimum | With `-local`, the account service's bcrypt cost (logins finish before the measured window) |
 | `-hub` | off | Quick-join every bot into the open-world hub shards; without it bots spread over `-rooms` tagged rooms |
+| `-walk` | off | Bots hold one direction for 45 steps, stop for 5 and reverse for 10, repeating (even bots along X, odd bots along Z), instead of turning every step |
 | `-dungeon-share` | 0.3 | With `-hub`, the fraction of bots that leave the hub for their own dungeon instance once seated |
 | `-clients`, `-duration`, `-rate` | 12, 10s, 30 | Bots, run length, input rate per bot (Hz) |
 | `-metrics-url` | none | Remote `/metrics` to read tick quantiles, room counts and save-queue gauges from |
@@ -40,7 +41,7 @@ go run ./cmd/loadtest -ws ws://host:8443 -hub -clients 200 -duration 120s -metri
 
 All account logins finish before the run starts. Local runs allow up to 16 concurrent account setups and then up to 16 concurrent WebSocket handshakes during warm-up to avoid overflowing the loopback listener backlog. Each successful connection stays open while the remaining bots connect. Remote runs start all connection attempts together. A failed dial counts as an error.
 
-A bot that receives "login busy" (`JoinRejectRateLimited`) retries its Join after a backoff of 250 ms doubling up to 4 s, at most 10 times, as the game client does. Any other refusal leaves the bot outside the connected count and prints the reason. Every bot walks in circles and casts at its target. Dungeon bots send `CmdEnterDungeon` once seated in the hub (repeating every 3 s until they are moved) and fight the boss for the rest of the run. Hub bots that walk into a plaza portal start a run of their own too, so the number of bots in instances can exceed the dungeon share.
+A bot that receives "login busy" (`JoinRejectRateLimited`) retries its Join after a backoff of 250 ms doubling up to 4 s, at most 10 times, as the game client does. Any other refusal leaves the bot outside the connected count and prints the reason. Every bot walks in circles and casts at its target (or, with `-walk`, holds a straight line for 45 steps, stops for 5 and reverses for 10 so consecutive same-direction moves and stop overrides reach the server). Dungeon bots send `CmdEnterDungeon` once seated in the hub (repeating every 3 s until they are moved) and fight the boss for the rest of the run. Hub bots that walk into a plaza portal start a run of their own too, so the number of bots in instances can exceed the dungeon share.
 
 ## What it reports and checks
 
