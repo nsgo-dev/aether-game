@@ -45,7 +45,6 @@ func TestMovementBurstInterrupted(t *testing.T) {
 		name string
 		next protocol.Input
 	}{
-		{"stop", protocol.Input{Seq: 3}},
 		{"turn", protocol.Input{Seq: 3, MoveX: 1}},
 		{"reverse", protocol.Input{Seq: 3, MoveZ: 1}},
 		{"change speed", protocol.Input{Seq: 3, MoveZ: -0.5}},
@@ -76,6 +75,76 @@ func TestMovementBurstInterrupted(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMovementStopAppliesPendingMove checks a stop that arrives while the last move is still waiting to be applied: the move runs on the stop's tick and the stop is acknowledged in the same tick, so the step the client predicted is kept and no movement follows.
+func TestMovementStopAppliesPendingMove(t *testing.T) {
+	const peer = netplay.PeerID(1)
+	// pair applies seq 1 and 2 with only the first tick stepped, leaving the second step owed.
+	setupPair := func(t *testing.T) (w *World, p *playerState, step float32) {
+		t.Helper()
+		w = newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
+		p = w.players[peer]
+		z0 := p.z
+		w.ApplyInput(peer, protocol.Input{Seq: 1, MoveZ: -1})
+		w.ApplyInput(peer, protocol.Input{Seq: 2, MoveZ: -1})
+		w.Step()
+		return w, p, z0 - p.z
+	}
+	t.Run("after a paired burst", func(t *testing.T) {
+		w, p, step := setupPair(t)
+		z := p.z
+		w.ApplyInput(peer, protocol.Input{Seq: 3})
+		w.Step()
+		if p.ackSeq != 3 || p.hasInput {
+			t.Fatalf("stop was delayed: ack %d, pending %v", p.ackSeq, p.hasInput)
+		}
+		if diff := (p.z - (z - step)); diff > 0.001 || diff < -0.001 {
+			t.Fatalf("stop tick moved to z=%v, want one owed step to %v", p.z, z-step)
+		}
+		z = p.z
+		w.Step()
+		if p.z != z {
+			t.Fatal("movement continued after the stop")
+		}
+	})
+	t.Run("same tick", func(t *testing.T) {
+		w, p, step := setupPair(t)
+		z := p.z
+		w.ApplyInput(peer, protocol.Input{Seq: 3, MoveZ: -1})
+		w.ApplyInput(peer, protocol.Input{Seq: 4})
+		w.Step()
+		if p.ackSeq != 4 || p.hasInput {
+			t.Fatalf("stop was delayed: ack %d, pending %v", p.ackSeq, p.hasInput)
+		}
+		if diff := (p.z - (z - step)); diff > 0.001 || diff < -0.001 {
+			t.Fatalf("move before stop was lost: z=%v, want %v", p.z, z-step)
+		}
+		z = p.z
+		w.Step()
+		if p.z != z {
+			t.Fatal("movement continued after the stop")
+		}
+	})
+	t.Run("stop before the reordered move", func(t *testing.T) {
+		const one = netplay.PeerID(1)
+		w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{one: "Walker"})
+		p := w.players[one]
+		w.ApplyInput(one, protocol.Input{Seq: 1, MoveZ: -1})
+		w.Step()
+		z := p.z
+		w.ApplyInput(one, protocol.Input{Seq: 3})
+		w.ApplyInput(one, protocol.Input{Seq: 2, MoveZ: -1})
+		w.Step()
+		if p.ackSeq != 2 || p.hasInput || p.z >= z {
+			t.Fatalf("older move lost to a reordered stop: ack %d z %v -> %v", p.ackSeq, z, p.z)
+		}
+		after := p.z
+		w.Step()
+		if p.z != after {
+			t.Fatal("movement continued without another input")
+		}
+	})
 }
 
 func TestMovementBurstInterruptedByRootOrLatePress(t *testing.T) {
