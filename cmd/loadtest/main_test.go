@@ -233,7 +233,7 @@ func TestAckLatencyMeasuresInputToAcknowledgingSnapshot(t *testing.T) {
 func TestLocalServerRequiresAccountLogin(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	local, err := newLocalServer(ctx, 4, true, 4)
+	local, err := newLocalServer(ctx, 4, true, 4, progression.NewMemoryStore())
 	if err != nil {
 		t.Fatalf("newLocalServer: %v", err)
 	}
@@ -249,6 +249,7 @@ func TestLocalServerRequiresAccountLogin(t *testing.T) {
 	}
 	cfg.authURL, cfg.accountPrefix, cfg.password = local.authURL, "localbot", "localbot-password"
 	cfg.duration = 4 * time.Second
+	cfg.limits.saveDrain = defaultLimits.saveDrain
 	rep, err = runLoadtest(ctx, cfg)
 	if err != nil {
 		t.Fatalf("runLoadtest: %v", err)
@@ -256,11 +257,85 @@ func TestLocalServerRequiresAccountLogin(t *testing.T) {
 	if rep.Errors != 0 || rep.ClientsConnected != 4 || rep.AuthenticatedBots != 4 || rep.TotalProfiles != 4 {
 		t.Fatalf("authenticated bots: errors=%d connected=%d authenticated=%d profiles=%d, want 0/4/4/4", rep.Errors, rep.ClientsConnected, rep.AuthenticatedBots, rep.TotalProfiles)
 	}
+	if online, st := local.srv.PlayersOnline(), local.srv.SaveQueue().Stats(); !rep.SaveDrained || online != 0 || st.Pending != 0 || st.InFlight != 0 {
+		t.Fatalf("drained=%t with %d players still seated, %d pending and %d in flight", rep.SaveDrained, online, st.Pending, st.InFlight)
+	}
 	if rep.SnapshotLatency.Count == 0 || rep.SnapshotLatency.P50 <= 0 {
 		t.Fatalf("no snapshot latency measured: %+v", rep.SnapshotLatency)
 	}
 	if _, err := runLocal(ctx, loadConfig{authURL: "http://127.0.0.1:1"}); err == nil {
 		t.Fatal("-local with -auth-url must be refused")
+	}
+}
+
+func TestLocalSQLiteReopensEveryBot(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cfg := loadConfig{clients: 6, hub: true, dungeonShare: 0.5, accountPrefix: "SaveBot", duration: 5 * time.Second, bcryptCost: 4}
+	rep, err := runLocalSQLite(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Errors != 0 || len(rep.Breaches) != 0 || !rep.SaveDrained || rep.SaveDrainTime <= 0 || rep.SQLiteVerified != cfg.clients || rep.SQLiteExpected != cfg.clients {
+		t.Fatalf("errors=%d breaches=%v drained=%v in %v verified=%d/%d", rep.Errors, rep.Breaches, rep.SaveDrained, rep.SaveDrainTime, rep.SQLiteVerified, rep.SQLiteExpected)
+	}
+}
+
+func TestProgressVerificationRejectsMissingOrStaleSaves(t *testing.T) {
+	store := progression.NewMemoryStore()
+	for _, account := range []string{"owner", "other"} {
+		if err := store.CreateAccount(progression.Account{Name: account}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.BindCharacter("owner", "Traveler", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want := observedProgress("Traveler", 1, protocol.ProfileUpdate{
+		Level: 3, XP: 60, Clears: 1,
+		Achievements: &protocol.AchievementSystemView{Stats: protocol.CareerStatsView{PlayTimeSec: 15, TotalKills: 8}},
+	})
+	if err := want.verify(store, "owner"); err == nil {
+		t.Fatal("missing character save passed verification")
+	}
+	base := progression.ProfileSnapshot{Name: "Traveler", Class: 1, Level: 3, XP: 60, Clears: 1}
+	base.Achievements.Stats.PlayTimeSec = 15
+	base.Achievements.Stats.TotalKills = 8
+	for name, change := range map[string]func(*progression.ProfileSnapshot){
+		"class":      func(p *progression.ProfileSnapshot) { p.Class++ },
+		"level":      func(p *progression.ProfileSnapshot) { p.Level-- },
+		"experience": func(p *progression.ProfileSnapshot) { p.XP-- },
+		"clears":     func(p *progression.ProfileSnapshot) { p.Clears-- },
+		"time":       func(p *progression.ProfileSnapshot) { p.Achievements.Stats.PlayTimeSec-- },
+		"kills":      func(p *progression.ProfileSnapshot) { p.Achievements.Stats.TotalKills-- },
+	} {
+		p := base
+		change(&p)
+		if err := store.Save(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := want.verify(store, "owner"); err == nil {
+			t.Errorf("stale %s passed verification", name)
+		}
+	}
+	// A level-up between the last profile update and logout can reset the XP counter.
+	base.Level++
+	base.XP = 0
+	if err := store.Save(base); err != nil {
+		t.Fatal(err)
+	}
+	if err := want.verify(store, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := want.verify(store, "other"); err == nil {
+		t.Fatal("another account's save passed verification")
+	}
+	base.Achievements.Stats.PlayTimeSec = 0
+	if err := store.Save(base); err != nil {
+		t.Fatal(err)
+	}
+	if err := (botProgress{name: base.Name, class: base.Class}).verify(store, "owner"); err == nil {
+		t.Fatal("a creation-only save passed without recorded gameplay")
 	}
 }
 
