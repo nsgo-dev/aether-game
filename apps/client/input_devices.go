@@ -388,6 +388,29 @@ func (a *clientApp) touchShieldLayer() core.Node {
 	}
 }
 
+// Resolve movement after toggles and panel shortcuts so a stop takes effect in the same input frame.
+func (a *clientApp) movementAxes() (float32, float32) {
+	if a.anyModalOpen() || a.teleportOpen.Get() {
+		a.autoRun.Set(false)
+		return 0, 0
+	}
+	x, z := a.analogMove(float32(a.actions.Axis("move_x")), float32(a.actions.Axis("move_z")))
+	if a.autoRun.Get() {
+		// Opposing keys cancel each other on an axis but still express manual control.
+		if x != 0 || z != 0 || a.actions.Pressed("left") || a.actions.Pressed("right") || a.actions.Pressed("forward") || a.actions.Pressed("backward") {
+			a.autoRun.Set(false)
+		} else {
+			z = -1
+		}
+	}
+	// Keep rotated diagonals inside the server's input range without amplifying partial stick movement.
+	if length := float32(math.Hypot(float64(x), float64(z))); length > 1 {
+		x, z = x/length, z/length
+	}
+	s, c := math.Sincos(float64(a.camYaw))
+	return x*float32(c) + z*float32(s), -x*float32(s) + z*float32(c)
+}
+
 // analogMove adds the touch stick to the keyboard/controller move axes; the stick's Y is up-positive while move_z is forward-negative.
 func (a *clientApp) analogMove(rawX, rawZ float32) (float32, float32) {
 	if a.touch == nil {

@@ -2638,7 +2638,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			// Docked Chat Input Row (live Input when chatOpen, clean click-to-chat bar when idle)
 			core.Show{
 				When: func() bool { return a.chatOpen.Get() },
-				Then: func(*core.Scope) core.Node {
+				Then: func(cx *core.Scope) core.Node {
+					// Held-key polling excludes text fields while they own keyboard focus.
+					cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, a.cancelChat)
 					return core.View{
 						Style: core.Style{
 							Width:        core.Pt(276),

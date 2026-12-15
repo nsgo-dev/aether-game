@@ -1,10 +1,13 @@
 package main
 
 import (
+	"math"
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -92,6 +95,100 @@ func TestNormalizeKeybindsResolvesLegacyConflicts(t *testing.T) {
 		}
 		used[k] = kb.action
 	}
+}
+
+func TestManualMovementOverridesAutoRun(t *testing.T) {
+	restoreGlobals(t)
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	server, peer := hub.AddPeer(1), hub.AddPeer(2)
+	defer server.Close()
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{name: "Walker", room: "controls", transport: peer, serverPeer: 1, startInHub: true, ephemeralSave: true})
+		return node
+	}, nsgotest.Size(1100, 720), nsgotest.NoGPU(), nsgotest.ManualFrames())
+	const step = time.Second / 30
+	app.Advance(step)
+	if err := server.Send(2, netplay.ChannelReliableOrdered, protocol.EncodeWelcome(protocol.Welcome{PeerID: 2, RoomID: 1, TickRate: 30})); err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string, x, z float32) {
+		t.Helper()
+		app.Advance(step)
+		found := false
+		for pkt, ok := server.Recv(); ok; pkt, ok = server.Recv() {
+			if pkt.Payload[0] != protocol.MsgInput {
+				continue
+			}
+			in, err := protocol.DecodeInput(pkt.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found = true
+			if math.Hypot(float64(in.MoveX-x), float64(in.MoveZ-z)) > .001 {
+				t.Errorf("%s: sent (%v,%v), want (%v,%v)", label, in.MoveX, in.MoveZ, x, z)
+			}
+		}
+		if !found {
+			t.Fatalf("%s: missing movement input", label)
+		}
+	}
+	startRun := func() {
+		t.Helper()
+		app.KeyDown("`")
+		check("start", 0, -1)
+		app.KeyUp("`")
+		check("keep running", 0, -1)
+	}
+	check("idle", 0, 0)
+	startRun()
+	app.KeyDown("a")
+	check("manual left", -1, 0)
+	app.KeyUp("a")
+	check("release", 0, 0)
+	check("stay stopped", 0, 0)
+	startRun()
+	app.KeyDown("`")
+	check("toggle off", 0, 0)
+	app.KeyUp("`")
+	check("release toggle", 0, 0)
+	startRun()
+	app.KeyDown("m")
+	check("open map", 0, 0)
+	app.KeyUp("m")
+	check("map open", 0, 0)
+	app.KeyDown("m")
+	check("close map", 0, 0)
+	app.KeyUp("m")
+	check("after map", 0, 0)
+	startRun()
+	app.KeyDown("enter")
+	check("chat", 0, 0)
+	if !state.chatOpen.Get() || state.autoRun.Get() {
+		t.Fatalf("enter: chat=%v autoRun=%v", state.chatOpen.Get(), state.autoRun.Get())
+	}
+	app.KeyUp("enter")
+	app.KeyDown("escape")
+	check("exit chat", 0, 0)
+	app.KeyUp("escape")
+	check("after chat", 0, 0)
+	if state.chatOpen.Get() || state.anyModalOpen() {
+		t.Fatalf("escape: chat=%v modal=%v settings=%v", state.chatOpen.Get(), state.anyModalOpen(), state.settingsOpen.Get())
+	}
+	startRun()
+	app.SetEnvironment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, Lifecycle: core.LifecycleInactive})
+	app.Settle()
+	app.SetEnvironment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, Lifecycle: core.LifecycleActive})
+	app.Settle()
+	check("focus restored", 0, 0)
+	state.camYaw = math.Pi / 4
+	app.KeyDown("w")
+	app.KeyDown("d")
+	check("diagonal after turning", 0, -1)
+	app.KeyUp("w")
+	app.KeyUp("d")
+	check("release diagonal", 0, 0)
 }
 
 func TestDefaultKeysFireOnlyOneAction(t *testing.T) {

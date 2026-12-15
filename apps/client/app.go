@@ -796,6 +796,12 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	app.help = newHelpUI(cx)
 	app.pad = newPadUI(cx)
 	app.acct = newAccountState(cx, opts.authURL)
+	// WatchLifecycle clears held inputs, but auto-run lives outside the input map.
+	cx.Effect(func() {
+		if cx.Env().Lifecycle() != core.LifecycleActive || app.inLobby.Get() || app.chatOpen.Get() {
+			app.autoRun.Set(false)
+		}
+	})
 	// The lobby remembers the last server address and account; an explicit -ws (or a test transport) wins, and -quick never picks up a stored remote address.
 	if opts.showLobby && opts.wsURL == "" && opts.transport == nil {
 		if addr, ok := app.acct.storage.GetItem(settingServerAddr); ok {
@@ -1152,6 +1158,13 @@ func (a *clientApp) submitChat(text string) {
 	a.focusWorldRoot()
 }
 
+func (a *clientApp) cancelChat() {
+	a.chatDraft.Set("")
+	a.chatOpen.Set(false)
+	a.actions.Reset()
+	a.focusWorldRoot()
+}
+
 func (a *clientApp) focusWorldRoot() {
 	if a.rootRef != nil {
 		a.rootRef.Focus()
@@ -1212,10 +1225,7 @@ func (a *clientApp) step() {
 
 	if a.chatOpen.Get() {
 		if a.actions.JustPressed("cancel") {
-			a.chatDraft.Set("")
-			a.chatOpen.Set(false)
-			a.actions.Reset()
-			a.focusWorldRoot()
+			a.cancelChat()
 		}
 		a.stepSession(protocol.Input{Yaw: a.camYaw, TargetID: 0, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
@@ -1245,22 +1255,6 @@ func (a *clientApp) step() {
 			a.allyTarget = a.lastSnap.Players[2].PeerID
 		}
 	}
-
-	rawX, rawZ := a.analogMove(float32(a.actions.Axis("move_x")), float32(a.actions.Axis("move_z")))
-	if rawZ != 0 {
-		if a.autoRun.Get() {
-			a.autoRun.Set(false)
-		}
-	} else if a.autoRun.Get() {
-		rawZ = -1
-	}
-	if dlg := a.dlgState.Get(); dlg != nil && dlg.open {
-		rawX, rawZ = 0, 0
-	}
-	sinY := float32(math.Sin(float64(a.camYaw)))
-	cosY := float32(math.Cos(float64(a.camYaw)))
-	worldX := rawX*cosY + rawZ*sinY
-	worldZ := -rawX*sinY + rawZ*cosY
 
 	var castSlot uint8
 	if a.pendingCastSlot > 0 {
@@ -1469,6 +1463,7 @@ func (a *clientApp) step() {
 		a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdCraft, Arg: 255}))
 	}
 
+	worldX, worldZ := a.movementAxes()
 	a.stepSession(protocol.Input{
 		MoveX:      worldX,
 		MoveZ:      worldZ,

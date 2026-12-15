@@ -723,6 +723,10 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 		return
 	}
 	w.checkInputAntiCheat(p, &in)
+	// Once a tick has consumed a stop, delayed or duplicate packets must not restart movement. Sequence zero is reserved for unsequenced inputs.
+	if in.Seq != 0 && p.ackSeq != 0 && int32(in.Seq-p.ackSeq) <= 0 {
+		return
+	}
 	w.noteInputActivity(p, in)
 	if in.Seq != 0 && p.hasInput && int32(in.Seq-p.pendingInput.Seq) < 0 {
 		// Inputs travel unreliably and may arrive out of order: an older input than the one already queued keeps its one-shot presses but must not replace the newer movement, or the acknowledged sequence (ExtTagInputAck) would go backwards.
