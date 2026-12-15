@@ -145,7 +145,7 @@ func main() {
 	clients := flag.Int("clients", 12, "number of concurrent simulated players")
 	rooms := flag.Int("rooms", 3, "number of tagged dungeon rooms to distribute clients across (ignored with -hub)")
 	hub := flag.Bool("hub", false, "quick-join every client into the open-world hub shards (Room \"\") instead of tagged rooms")
-	walk := flag.Bool("walk", false, "with -hub, bots hold a direction, stop and reverse in a fixed cycle instead of turning every step")
+	walk := flag.Bool("walk", false, "bots hold a direction, stop and reverse in a fixed cycle instead of turning every step")
 	dungeonShare := flag.Float64("dungeon-share", 0.3, "with -hub, the fraction of bots that leave the hub for their own dungeon instance once seated")
 	duration := flag.Duration("duration", 10*time.Second, "load test duration")
 	rate := flag.Int("rate", sim.DefaultTickRate, "client input send rate in Hz")
@@ -414,16 +414,19 @@ func dungeonBot(idx int, share float64) bool {
 
 // walkStep returns the bot's input for a straight-walk run: 45 steps in one direction, 5 stopped, 10 reversed, repeating, so the server sees consecutive same-direction moves, stop overrides and turns. Even bots walk along X and odd bots along Z so the crowd spread does not funnel into one line.
 func walkStep(step, idx int) (float32, float32) {
+	var v float32
 	switch phase := step % 60; {
 	case phase >= 45 && phase < 50:
 		return 0, 0
 	case phase >= 50:
-		return -0.4, 0
-	case idx%2 == 0:
-		return 0.4, 0
+		v = -0.4
 	default:
-		return 0, 0.4
+		v = 0.4
 	}
+	if idx%2 == 0 {
+		return v, 0
+	}
+	return 0, v
 }
 
 // maxJoinRetries is how many times a bot repeats a Join the server answered with "login busy" before counting it as refused.
