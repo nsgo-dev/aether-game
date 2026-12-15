@@ -325,7 +325,7 @@ func (a *clientApp) stepInputDevices(dt time.Duration) {
 		}
 		a.touchShields.Set(shields)
 	}
-	if a.inLobby.Get() || a.chatOpen.Get() {
+	if a.inLobby.Get() || a.chatOpen.Get() || a.anyModalOpen() || a.hudDrawer.Get() {
 		return
 	}
 	lx := float32(a.actions.Axis(axisLookX))
@@ -390,7 +390,7 @@ func (a *clientApp) touchShieldLayer() core.Node {
 
 // Resolve movement after toggles and panel shortcuts so a stop takes effect in the same input frame.
 func (a *clientApp) movementAxes() (float32, float32) {
-	if a.anyModalOpen() || a.teleportOpen.Get() {
+	if a.anyModalOpen() || a.hudDrawer.Get() {
 		a.autoRun.Set(false)
 		return 0, 0
 	}

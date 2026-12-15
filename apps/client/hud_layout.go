@@ -33,6 +33,11 @@ func (a *clientApp) layoutHUD(cx *core.Scope, compactMode *core.Signal[bool], ce
 			a.hudDrawer.Set(false)
 		}
 	})
+	overlays = append(overlays, core.Show{When: a.teleportOpen.Get, Then: func(*core.Scope) core.Node {
+		return a.pad.scopeView("teleport", core.Dynamic(func(*core.Scope) core.Node {
+			return a.travelPanel(viewport())
+		}))
+	}})
 	hud := core.View{
 		PointerEvents: core.PointerEventsBoxNone,
 		StyleFunc: func() core.Style {
@@ -76,15 +81,19 @@ func (a *clientApp) layoutHUD(cx *core.Scope, compactMode *core.Signal[bool], ce
 			})
 			var tools core.Node = menu
 			if !small {
-				tools = row(core.AlignStart, button("compact-map", "地图", lucide.Map(), func() {
+				mapButton := button("compact-map", "地图", lucide.Map(), func() {
 					a.chatOpen.Set(false)
 					a.closeAllModals()
 					a.worldMapOpen.Set(true)
-				}), button("compact-chat", "聊天", lucide.MessagesSquare(), func() {
-					a.actions.Reset()
-					a.hudDrawer.Set(false)
-					a.chatOpen.Set(!a.chatOpen.Get())
-				}), menu)
+				})
+				tools = row(core.AlignStart, mapButton, menu)
+				if a.touch == nil {
+					tools = row(core.AlignStart, mapButton, button("compact-chat", "聊天", lucide.MessagesSquare(), func() {
+						a.actions.Reset()
+						a.hudDrawer.Set(false)
+						a.chatOpen.Set(!a.chatOpen.Get())
+					}), menu)
+				}
 			}
 			var bottom core.Node = actions
 			if a.touch == nil {
@@ -135,9 +144,14 @@ func (a *clientApp) layoutHUD(cx *core.Scope, compactMode *core.Signal[bool], ce
 					sheet.Background = aeInk.Faded(.96)
 					sheet.Padding = core.All(8)
 					sheet.CornerRadius = 9
-					var content core.Node = row(core.AlignStart, stack(dock, chat, drawerGuide), radar)
+					drawerDock := dock
+					if a.touch == nil {
+						// Reserve space above the dock for hover text within the scroll clip.
+						drawerDock = core.View{Style: core.Style{Padding: core.Edges{Top: 28}}, Children: []core.Node{dock}}
+					}
+					var content core.Node = row(core.AlignStart, stack(drawerDock, chat, drawerGuide), radar)
 					if small {
-						content = stack(dock, chat, drawerGuide, radar)
+						content = stack(drawerDock, chat, drawerGuide, radar)
 					}
 					if a.touch != nil {
 						content = stack(content, core.Scroll{Horizontal: true, Style: core.Style{Width: core.Pct(100)}, Children: []core.Node{skills}})

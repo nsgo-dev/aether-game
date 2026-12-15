@@ -417,8 +417,21 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 	lastBankClick := -1
 	var lastBankAt time.Time
 
+	// Touch users inspect an item only while holding it. A synthetic mouse-enter when the drawer closes must not cover the grid.
+	preview := func(kind itemHoverKind, slot int, cell core.View) core.Node {
+		show := func(pos core.Point) { a.setHoveredItem(itemHoverTarget{kind: kind, slotIdx: slot, pos: pos}) }
+		if a.touch != nil {
+			cell.OnLongPress = func(ev core.PressEvent) { show(ev.PagePosition) }
+			cell.OnPressUp = func(core.PressEvent) { a.clearHoveredItem(kind, slot) }
+		} else {
+			cell.OnMouseEnter = func(ev core.MouseEvent) { show(ev.PagePosition) }
+			cell.OnMouseLeave = func(core.MouseEvent) { a.clearHoveredItem(kind, slot) }
+		}
+		return cell
+	}
+
 	bagSlotCell := func(slotIdx int) core.Node {
-		return core.View{
+		return preview(hoverBagSlot, slotIdx, core.View{
 			TestID: fmt.Sprintf("bag-slot-%d", slotIdx),
 			Role:   core.RoleButton,
 			OnPress: func(ev core.PressEvent) {
@@ -442,12 +455,6 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 			},
 			Ref:   &ux.bagRefs[slotIdx],
 			OnPan: a.bagPan(ux, bagDragSource{kind: bagDragBag, slot: slotIdx}),
-			OnMouseEnter: func(ev core.MouseEvent) {
-				a.setHoveredItem(itemHoverTarget{kind: hoverBagSlot, slotIdx: slotIdx, pos: ev.PagePosition})
-			},
-			OnMouseLeave: func(core.MouseEvent) {
-				a.clearHoveredItem(hoverBagSlot, slotIdx)
-			},
 			StyleFunc: func() core.Style {
 				bi, ok := bagSlotAt(slotIdx)
 				selected := a.selectedBagSlot.Get() == slotIdx
@@ -563,7 +570,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 					},
 				},
 			},
-		}
+		})
 	}
 
 	equippedAt := func(slot int) (string, uint8) {
@@ -582,7 +589,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 	var lastEquipAt time.Time
 
 	equipSlotCell := func(slot int) core.Node {
-		return core.View{
+		return preview(hoverBagEquipSlot, slot, core.View{
 			TestID: fmt.Sprintf("bag-equip-%d", slot),
 			Role:   core.RoleButton,
 			Label:  zhEquipSlotLabel(progression.EquipmentSlotNames[slot]),
@@ -600,12 +607,6 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 			OnContextMenu: func(core.ContextMenuEvent) { unequip(slot) },
 			Ref:           &ux.equipRefs[slot],
 			OnPan:         a.bagPan(ux, bagDragSource{kind: bagDragEquip, slot: slot}),
-			OnMouseEnter: func(ev core.MouseEvent) {
-				a.setHoveredItem(itemHoverTarget{kind: hoverBagEquipSlot, slotIdx: slot, pos: ev.PagePosition})
-			},
-			OnMouseLeave: func(core.MouseEvent) {
-				a.clearHoveredItem(hoverBagEquipSlot, slot)
-			},
 			StyleFunc: func() core.Style {
 				id, _ := equippedAt(slot)
 				border := aeCreamBorder
@@ -701,11 +702,11 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 					},
 				},
 			},
-		}
+		})
 	}
 
 	bankSlotCell := func(slotIdx int) core.Node {
-		return core.View{
+		return preview(hoverBankSlot, slotIdx, core.View{
 			TestID: fmt.Sprintf("bank-slot-%d", slotIdx),
 			Role:   core.RoleButton,
 			OnPress: func(ev core.PressEvent) {
@@ -722,12 +723,6 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 					lastBankClick = slotIdx
 					lastBankAt = now
 				}
-			},
-			OnMouseEnter: func(ev core.MouseEvent) {
-				a.setHoveredItem(itemHoverTarget{kind: hoverBankSlot, slotIdx: slotIdx, pos: ev.PagePosition})
-			},
-			OnMouseLeave: func(core.MouseEvent) {
-				a.clearHoveredItem(hoverBankSlot, slotIdx)
 			},
 			StyleFunc: func() core.Style {
 				bi, ok := bankSlotAt(slotIdx)
@@ -829,11 +824,10 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 					},
 				},
 			},
-		}
+		})
 	}
 
-	// Six columns fit even the 360 pt phone. Keep the protocol's slot indices
-	// unchanged when equipment moves below the inventory.
+	// Six columns fit even the 360 pt phone. Keep the protocol's slot indices unchanged when equipment moves below the inventory.
 	width := a.activeViewport().Width
 	narrow := width < bagWinWidth
 	cols, equipCols := bagCols, bagEquipCols
@@ -1123,7 +1117,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 											Padding:      core.Symmetric(3, 9),
 										},
 										Children: []core.Node{
-											core.Text{ContentFunc: func() string { return "专业 " + a.inputHint("professions") }, Style: core.Style{Color: aeGoldBtnText, FontSize: 10, FontWeight: core.FontWeightBold}},
+											core.Text{ContentFunc: func() string { return a.controlLabel("专业", "professions") }, Style: core.Style{Color: aeGoldBtnText, FontSize: 10, FontWeight: core.FontWeightBold}},
 										},
 									},
 									base.Button{
@@ -1320,6 +1314,9 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 													}
 													bi, ok := bagSlotAt(a.selectedBagSlot.Get())
 													if !ok {
+														if a.touch != nil {
+															return "长按查看详情 · 双击使用或穿戴"
+														}
 														return "双击或右键使用/穿戴 · 拖到装备栏穿戴"
 													}
 													sb, bk := progression.UnpackItemFlags(bi.Flags)

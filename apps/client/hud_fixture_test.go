@@ -12,6 +12,26 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
+func TestHUDMovementFollowsSnapshots(t *testing.T) {
+	state, _ := startPadTestApp(t, "motion-hud")
+	state.hasLastHeroPos = false
+	snap := protocol.Snapshot{Zone: protocol.ZoneHub, Players: []protocol.PlayerSnapshot{{PeerID: state.session.PeerID(), HP: 100, MaxHP: 100}}}
+	check := func(x float32, want string) {
+		t.Helper()
+		snap.Players[0].X = x
+		if got := state.buildHUDModel(snap).movementLabel(); got != want {
+			t.Fatalf("x=%v: got %q, want %q", x, got, want)
+		}
+	}
+	check(0, "静止")
+	check(1, "奔跑")
+	state.lastHeroMotion = state.lastHeroMotion.Add(-time.Second)
+	check(1, "静止")
+	snap.Players[0].MoveMode = protocol.MoveModeWalk
+	check(2, "行走")
+	check(200, "静止")
+}
+
 // hudFixtureQuests is a profile quest list with one ready hand-in, one tracked active region quest and enough active quests to fill the tracker.
 func hudFixtureQuests() []protocol.QuestView {
 	qs := []protocol.QuestView{

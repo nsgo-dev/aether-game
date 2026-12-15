@@ -263,6 +263,19 @@ func TestGamepadNavigatesPanelsWithAFocusRing(t *testing.T) {
 		t.Fatal("the focus ring must go with the panel")
 	}
 
+	state.toggleTravel()
+	settle()
+	tap(gamepad.ButtonDPadRight)
+	settle()
+	if id := focusedTestID(app); !strings.HasPrefix(id, "teleport-ft-") {
+		t.Fatalf("expected a focused travel destination, got %q", id)
+	}
+	tap(gamepad.ButtonEast)
+	settle()
+	if state.anyModalOpen() {
+		t.Fatal("B should return from travel to the world")
+	}
+
 	// Back in the world the pad plays again.
 	app.SetGamepadButton(0, gamepad.ButtonSouth, 1)
 	step()

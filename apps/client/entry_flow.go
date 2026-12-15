@@ -38,13 +38,12 @@ func realmOccupancyColor(e realmEntry) core.Color {
 
 func (a *clientApp) beginWorldLoading(startInHub bool) {
 	a.loadingToHub = startInHub
-	a.loadingProgress.Set(18)
 	a.entryStage.Set(entryLoading)
 	zoneLoader.request(zoneLandscape)
 	zoneLoader.request(zoneWorld)
 }
 
-// finishWorldLoading enters the world once the world zone's models have downloaded (or failed, leaving fallback looks); until then the loading screen keeps its bar and retries on the next step.
+// Enter on the first update after both zones are ready, including cached and fallback assets.
 func (a *clientApp) finishWorldLoading() {
 	if a.entryStage.Get() != entryLoading || !worldZoneReadyToEnter() {
 		return
@@ -180,8 +179,27 @@ func dawnScreen(id string, content core.Node) core.Node {
 	}}
 }
 
+func (a *clientApp) startFromTitle() {
+	if strings.TrimSpace(a.lobbyWS.Get()) != "" {
+		a.entryStage.Set(entryLogin)
+		return
+	}
+	// The local realm has no credentials or server choice. Use the usual roster refresh and skip the two redundant confirmations.
+	a.submitLogin(false)
+	if a.entryStage.Get() == entryServers {
+		a.lobbyRoom.Set(a.selectedRealm().tag)
+		a.entryStage.Set(entryChars)
+	}
+}
+
 func (a *clientApp) launcherScreen() core.Node {
-	begin := aeAction("launcher-start-btn", func() string { return "开始游戏" }, lucide.ArrowRight(), func() { a.entryStage.Set(entryLogin) })
+	local := strings.TrimSpace(a.lobbyWS.Get()) == ""
+	begin := aeAction("launcher-start-btn", func() string {
+		if local {
+			return "本地冒险"
+		}
+		return "开始游戏"
+	}, lucide.ArrowRight(), a.startFromTitle)
 	begin.AutoFocus = true
 	return dawnScreen("screen-launcher", core.Func(func(cx *core.Scope) core.Node {
 		small := core.NewSignal(cx, false)
@@ -206,7 +224,12 @@ func (a *clientApp) launcherScreen() core.Node {
 						aeDisplay("以太之境", size),
 						core.Text{Content: "浮  空  纪  元", Style: core.Style{Color: aePaper, FontSize: 17, LetterSpacing: 5, FontFamily: aeDisplayFace}},
 					}},
-					core.View{Style: core.Style{Width: core.Pt(244), MaxWidth: core.Pct(100)}, Children: []core.Node{begin}},
+					core.View{Style: core.Style{Width: core.Pt(244), MaxWidth: core.Pct(100), Gap: 6}, Children: []core.Node{
+						begin,
+						core.Show{When: func() bool { return local }, Then: func(*core.Scope) core.Node {
+							return aeTextButton("launcher-connect-btn", "连接服务器", lucide.Globe(), func() { a.entryStage.Set(entryLogin) })
+						}},
+					}},
 				}}
 			}),
 			core.View{Style: core.Style{Position: core.Absolute, Left: core.Pct(9), Bottom: core.Pct(5), Direction: core.Row, Gap: 10, AlignItems: core.AlignCenter}, Children: []core.Node{
@@ -355,10 +378,7 @@ func (a *clientApp) loadingScreen() core.Node {
 	return dawnScreen("screen-loading", core.View{Style: s, Children: []core.Node{
 		aeShade(0, aeInk.Faded(.92), aeInk.Faded(.18), 0),
 		aeKicker("AETHER"), aeDisplay(title, 40),
-		core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 8}, Children: []core.Node{
-			core.Text{ContentFunc: a.realmName, Style: core.Style{FontSize: 14, Color: aeSoft, FlexShrink: core.Shrink(1)}},
-			aeTextButton("loading-enter-now", "进入世界", lucide.ArrowRight(), a.finishWorldLoading),
-		}},
+		core.Text{ContentFunc: a.realmName, Style: core.Style{FontSize: 14, Color: aeSoft}},
 		a.worldLoadingProgressRow(),
 	}})
 }

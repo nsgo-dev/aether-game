@@ -285,8 +285,33 @@ func TestTouchControlsFitPhoneScreensAt44pt(t *testing.T) {
 	}
 }
 
+func TestTouchBagPreviewOnlyWhileHeld(t *testing.T) {
+	app, state := startTouchApp(t, 390, 844, "touch-bag-preview")
+	state.bagOpen.Set(true)
+	waitApp(t, app, "bag contents", func() bool {
+		profile := state.profileSig.Get()
+		return profile != nil && len(profile.Bag) > 0 && app.Exists("id:bag-slot-0")
+	})
+	app.Hover("id:bag-slot-0")
+	if app.Exists("id:item-tooltip") {
+		t.Fatal("synthetic mouse enter covered the bag")
+	}
+	finger := app.Touch("id:bag-slot-0", core.Point{X: 20, Y: 20})
+	finger.Hold(600 * time.Millisecond)
+	if !app.Exists("id:item-tooltip") {
+		t.Fatal("long press must show item details")
+	}
+	finger.Lift()
+	if app.Exists("id:item-tooltip") {
+		t.Fatal("item details must close on release")
+	}
+}
+
 func TestTouchMenuAndChatButtonsOpenThem(t *testing.T) {
 	app, state := startTouchApp(t, 844, 390, "touch-menu-room")
+	if state.pressPrompt("interact", "交谈") != "交谈" || state.controlLabel("飞行", "toggle_fly") != "飞行" || app.Exists("id:compact-chat") {
+		t.Fatal("touch HUD must not show keyboard instructions or duplicate chat")
+	}
 	frames := map[string]core.Bounds{}
 	for _, c := range state.touch.Controls() {
 		frames[c.ID] = c.Frame

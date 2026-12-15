@@ -146,7 +146,6 @@ func TestRemoteRegisterRosterRoomBrowserAndAuthenticatedJoin(t *testing.T) {
 
 	state.beginWorldLoading(true)
 	app.Advance(time.Second / 30)
-	app.Press("id:loading-enter-now")
 	waitApp(t, app, "authenticated join", func() bool {
 		return state.session != nil && state.session.RoomID() != 0
 	})
@@ -175,7 +174,6 @@ func joinRemoteWorld(t *testing.T, state *clientApp, app *nsgotest.App, account,
 	})
 	state.beginWorldLoading(true)
 	app.Advance(time.Second / 30)
-	app.Press("id:loading-enter-now")
 	waitApp(t, app, "authenticated join", func() bool {
 		return state.session != nil && state.session.RoomID() != 0 && !state.inLobby.Get()
 	})

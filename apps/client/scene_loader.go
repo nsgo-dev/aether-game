@@ -1033,54 +1033,54 @@ func (a *clientApp) zoneDownloadBanner() core.Node {
 	})
 }
 
-// worldLoadingBarPercent is the world loading screen's bar: the screen's own staged progress, held back by the world zone's download until it finishes or fails. attached is false when no renderer can download the zone, which then does not hold the bar.
-func worldLoadingBarPercent(staged int, world zoneLoadState, attached bool) int {
-	if !attached || world.complete() || world.err != nil {
-		return staged
+// Count both downloads together so switching the status label to the next zone cannot rewind the bar.
+func worldLoadingBarPercent(zones ...zoneLoadState) int {
+	var progress zoneLoadState
+	for _, zone := range zones {
+		progress.filesTotal += zone.filesTotal
+		if zone.err != nil {
+			// Failed files use the fallback assets and no longer block entry.
+			progress.filesDone += zone.filesTotal
+		} else {
+			progress.filesDone += zone.filesDone
+		}
 	}
-	return min(staged, world.percent())
+	return progress.percent()
 }
 
-// worldLoadingStageLabel is the loading screen's status text: the world zone's download line while it runs or after it fails, otherwise the staged label.
-func worldLoadingStageLabel(staged int, world zoneLoadState) string {
+func worldLoadingStageLabel(world zoneLoadState) string {
 	if line := zoneProgressLabel(world); line != "" {
 		if world.err != nil {
 			return line + "，将使用简化模型"
 		}
 		return line
 	}
-	stage := "载入地形"
-	if staged >= 75 {
-		stage = "准备就绪"
-	} else if staged >= 50 {
-		stage = "同步任务"
-	} else if staged >= 30 {
-		stage = "载入角色"
-	}
-	return fmt.Sprintf("%s %d%%", stage, staged)
+	return "正在进入世界"
 }
 
-// worldLoadingProgressRow is the world loading screen's progress bar and status text, driven by the staged progress and the entry zones' downloads (worldEntryZoneState).
+// The label names the current download while the bar tracks all required files.
 func (a *clientApp) worldLoadingProgressRow() core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		tick := zoneLoaderTick(cx)
 		world := func() zoneLoadState { tick.Get(); return worldEntryZoneState() }
 		return core.View{
-			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14},
+			Style: core.Style{Gap: 8},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{FlexGrow: 1, Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.18), CornerRadius: 4, Overflow: core.Hidden},
+					Style: core.Style{Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.18), CornerRadius: 4, Overflow: core.Hidden},
 					Children: []core.Node{
 						core.View{
 							StyleFunc: func() core.Style {
-								return core.Style{Width: core.Pct(float32(worldLoadingBarPercent(a.loadingProgress.Get(), world(), zoneLoader.attached()))), Height: core.Pt(6), Background: aeGold}
+								tick.Get()
+								percent := worldLoadingBarPercent(zoneLoader.state(zoneLandscape), zoneLoader.state(zoneWorld))
+								return core.Style{Width: core.Pct(float32(percent)), Height: core.Pt(6), Background: aeGold}
 							},
 						},
 					},
 				},
 				core.Text{
 					TestID:      "loading-stage-label",
-					ContentFunc: func() string { return worldLoadingStageLabel(a.loadingProgress.Get(), world()) },
+					ContentFunc: func() string { return worldLoadingStageLabel(world()) },
 					Style:       core.Style{MinWidth: core.Pt(110), Color: aeNavyIvory, FontSize: 13, FontWeight: core.FontWeightSemibold},
 				},
 			},

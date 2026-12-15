@@ -64,7 +64,6 @@ func TestDefaultRemoteRealmEntryIsTheOpenWorld(t *testing.T) {
 
 	state.beginWorldLoading(true)
 	app.Advance(time.Second / 30)
-	app.Press("id:loading-enter-now")
 	waitApp(t, app, "open-world join", func() bool {
 		return state.session != nil && state.session.RoomID() != 0
 	})
