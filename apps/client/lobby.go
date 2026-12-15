@@ -81,6 +81,7 @@ func init() {
 		"lobby.zone.instance": "副本 · %s",
 		"lobby.location":      "所在位置",
 		"lobby.newchar":       "新角色",
+		"lobby.savepending":   "进度尚未保存，正在重试。请勿退出游戏。",
 		"elem.冰":              "冰元素",
 		"elem.风":              "风元素",
 		"elem.雷":              "雷元素",
@@ -91,10 +92,21 @@ func init() {
 		"lobby.zone.instance": "Dungeon · %s",
 		"lobby.location":      "Location",
 		"lobby.newchar":       "New character",
+		"lobby.savepending":   "Retrying your save. Keep the game open until it finishes.",
 		"elem.冰":              "Frost",
 		"elem.风":              "Gale",
 		"elem.雷":              "Storm",
 	})
+}
+
+// A local server can stop while its final write is still pending. Keep the same queue across sessions so an older database row cannot replace that progress.
+func (a *clientApp) flushLocalSaves() error {
+	if a.localSaves == nil {
+		return nil
+	}
+	err := a.localSaves.Flush()
+	a.localSavePending.Set(err != nil)
+	return err
 }
 
 func (a *clientApp) disconnect() {
@@ -106,9 +118,12 @@ func (a *clientApp) disconnect() {
 	}
 	if a.cancelLocal != nil {
 		a.cancelLocal()
-		<-a.localDone
+		if err := <-a.localDone; err != nil {
+			a.lobbyError.Set(fmt.Sprintf("本地服务停止异常：%v", err))
+		}
 		a.cancelLocal = nil
 		a.localDone = nil
+		a.flushLocalSaves()
 	}
 	a.hasLastProfile = false
 	a.hasLastHUD = false
@@ -177,6 +192,9 @@ func (a *clientApp) connect(startInHub bool) {
 		tr, err = netplay.DialWebSocket(wsURL, nil)
 		a.mode = wsURL
 	default:
+		if err := a.flushLocalSaves(); err != nil {
+			return
+		}
 		if a.inLobby.Get() && a.lobbyCreating.Get() {
 			if err := a.createLobbyCharacter(false); err != nil {
 				return
@@ -194,12 +212,15 @@ func (a *clientApp) connect(startInHub bool) {
 		}
 		expectedTok := authToken
 		lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
+		if a.localSaves == nil {
+			a.localSaves = progression.NewSaveQueue(a.localStore)
+		}
 		srv := server.New(lb, server.Config{
 			RoomCapacity: 5,
 			TickRate:     sim.DefaultTickRate,
 			FillBots:     a.opts.fillBots,
 			StartInHub:   startInHub,
-			Store:        a.localStore,
+			Store:        a.localSaves,
 			GMNames:      []string{name},
 			RequireAuth:  true,
 			AuthVerify: func(_ string, got string) error {
@@ -251,6 +272,7 @@ func (a *clientApp) connect(startInHub bool) {
 // startSession attaches a fresh client session on tr and resets per-session view state; shared by the initial connect and reconnect attempts.
 func (a *clientApp) startSession(tr netplay.Transport, serverPeer netplay.PeerID, opts client.Options) {
 	a.lobbyError.Set("")
+	a.lobbyNotice.Set("")
 	a.connLostBanner = ""
 	a.hasSnap = false
 	a.seenEventID = 0
@@ -277,6 +299,10 @@ func (a *clientApp) refreshSavedCharacters() error {
 	}
 	if a.localStore == nil {
 		return nil
+	}
+	// Disconnect just tried to flush. Leave the previous roster intact until the writer catches up.
+	if a.localSavePending.Get() {
+		return errors.New(a.tr("lobby.savepending"))
 	}
 	list, err := a.localStore.List()
 	if err != nil {
@@ -319,6 +345,9 @@ func (a *clientApp) createLobbyCharacter(returnToSelect bool) error {
 	if name == "" {
 		name = "旅行者"
 		a.lobbyName.Set(name)
+	}
+	if err := a.flushLocalSaves(); err != nil {
+		return err
 	}
 	// A failed Load must block creation: the store's Save upserts, so treating the error as "not found" would overwrite an existing character with a fresh Lv.1 profile.
 	_, exists, err := a.localStore.Load(name)
@@ -450,6 +479,9 @@ func (a *clientApp) deleteCurrentSavedCharacter() {
 		return
 	}
 	if a.localStore == nil {
+		return
+	}
+	if err := a.flushLocalSaves(); err != nil {
 		return
 	}
 	if err := a.localStore.Delete(name); err != nil {
@@ -752,7 +784,6 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					}, Else: func(*core.Scope) core.Node { return a.createSheet() }}
 				}, Else: func(*core.Scope) core.Node { return a.rosterSheet() }},
 			}},
-			a.saveWarningBanner(),
 		}}
 	})
 }
@@ -760,7 +791,9 @@ func (a *clientApp) lobbyOverlay() core.Node {
 // saveWarningBanner stays on the lobby while saves cannot be kept on disk or in browser storage.
 func (a *clientApp) saveWarningBanner() core.Node {
 	return core.Show{
-		When: func() bool { return a.saveWarning.Get() != "" },
+		When: func() bool {
+			return a.localSavePending.Get() || (a.entryStage.Get() == entryChars && a.saveWarning.Get() != "")
+		},
 		Then: func(*core.Scope) core.Node {
 			return core.View{
 				PointerEvents: core.PointerEventsBoxNone,
@@ -788,8 +821,13 @@ func (a *clientApp) saveWarningBanner() core.Node {
 						Children: []core.Node{
 							core.Icon{SVG: lucide.TriangleAlert(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: core.RGB(0xfde68a)}},
 							core.Text{
-								ContentFunc: func() string { return a.saveWarning.Get() },
-								Style:       core.Style{Color: core.RGB(0xfff1f2), FontSize: 12, FontWeight: core.FontWeightSemibold, FlexShrink: core.Shrink(1)},
+								ContentFunc: func() string {
+									if a.localSavePending.Get() {
+										return a.tr("lobby.savepending")
+									}
+									return a.saveWarning.Get()
+								},
+								Style: core.Style{Color: core.RGB(0xfff1f2), FontSize: 12, FontWeight: core.FontWeightSemibold, FlexShrink: core.Shrink(1)},
 							},
 						},
 					},

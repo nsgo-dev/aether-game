@@ -62,7 +62,7 @@ func (a *clientApp) entryFlowOverlay() core.Node {
 			Bottom:   core.Pt(0),
 			Left:     core.Pt(0),
 		},
-		Children: []core.Node{a.entryStageScreens(), a.zoneDownloadBanner(), a.crashNoticeBanner()},
+		Children: []core.Node{a.entryStageScreens(), a.zoneDownloadBanner(), a.crashNoticeBanner(), a.saveWarningBanner()},
 	}
 }
 
