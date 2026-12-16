@@ -111,6 +111,19 @@ func (p *wsParty) stepUntil(what string, timeout time.Duration, cond func() bool
 	p.t.Fatalf("timed out after %v waiting for %s", timeout, what)
 }
 
+// stepUntilOr is stepUntil that adds diag's report of the state the wait depended on to the timeout failure.
+func (p *wsParty) stepUntilOr(what string, timeout time.Duration, cond func() bool, diag func() string) {
+	p.t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		p.frame()
+		if cond() {
+			return
+		}
+	}
+	p.t.Fatalf("timed out after %v waiting for %s: %s", timeout, what, diag())
+}
+
 // pause runs frames for d.
 func (p *wsParty) pause(d time.Duration) {
 	for end := time.Now().Add(d); time.Now().Before(end); {
@@ -259,9 +272,15 @@ func TestFivePlayersOverWebSocketGroupClearTradeMailAndReconnect(t *testing.T) {
 	})
 	frost.follow = nil
 	_ = ember.sess.SendChat("/trade Frost")
-	party.stepUntil("trade request", 10*time.Second, func() bool {
+	party.stepUntilOr("trade request", 10*time.Second, func() bool {
 		prof, _ := frost.sess.Profile()
 		return strings.Contains(prof.LastNotice, "Ember")
+	}, func() string {
+		pe, _ := ember.sess.Profile()
+		pf, _ := frost.sess.Profile()
+		ex, ez, ok1 := positionOf(frost.sess, "Ember")
+		fx, fz, ok2 := positionOf(frost.sess, "Frost")
+		return fmt.Sprintf("Ember's last notice %q, Frost's last notice %q, distance %.1f m (seen %v/%v)", pe.LastNotice, pf.LastNotice, math.Hypot(float64(ex-fx), float64(ez-fz)), ok1, ok2)
 	})
 	_ = frost.sess.SendChat("/trade Ember")
 	party.stepUntil("trade window open", 10*time.Second, func() bool {
