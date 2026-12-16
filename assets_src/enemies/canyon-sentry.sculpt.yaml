@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -color-texture 256
 version: 1
 name: canyon-sentry
 resolution: 52
@@ -6,9 +6,16 @@ smoothness: 0.09
 mirror: x
 color: '#c9703f'
 roughness: 0.7
+materials:
+  - {name: sandstone, color: '#d49a62'}
+  - {name: sand_dark, color: '#94603c'}
+  - {name: carving, color: '#3fc6c0', roughness: 0.25}
+  - {name: bronze, color: '#7a5434', roughness: 0.35, metallic: 0.5}
+  - {name: blade, color: '#e6d6b0', roughness: 0.25, metallic: 0.5}
 primitives:
   # Tall tapering obelisk body
   - shape: capsule
+    material: sandstone
     a: [0, 0.30, 0]
     b: [0, 1.90, 0]
     radius: 0.36
@@ -16,6 +23,7 @@ primitives:
     mirror: false
   # Carved sandstone collar
   - shape: torus
+    material: sand_dark
     pos: [0, 1.64, 0]
     radius: 0.30
     tubeRadius: 0.09
@@ -23,6 +31,7 @@ primitives:
     mirror: false
   # Pointed head with a single carved eye
   - shape: capsule
+    material: sandstone
     a: [0, 2.02, 0]
     b: [0, 2.50, -0.06]
     radius: 0.22
@@ -37,23 +46,40 @@ primitives:
     mirror: false
   # Floating stone hands
   - shape: ellipsoid
+    material: sand_dark
     pos: [0.60, 1.26, 0.18]
     radii: [0.14, 0.18, 0.14]
   # Halberd: long haft with a crescent blade
   - shape: capsule
+    material: bronze
     a: [0.66, 0.10, 0.20]
     b: [0.66, 2.70, 0.20]
     radius: 0.07
     k: 0.02
   - shape: ellipsoid
+    material: blade
     pos: [0.80, 2.48, 0.20]
     radii: [0.22, 0.32, 0.08]
     k: 0.03
   # Skirt base
   - shape: capsule
+    material: sand_dark
     a: [0, 0.06, 0]
     b: [0, 0.40, 0]
     radius: 0.44
     radiusB: 0.36
     k: 0.08
     mirror: false
+  # Turquoise glyphs inlaid in the eye and down the front
+  - shape: sphere
+    pos: [0, 2.12, 0.18]
+    radius: 0.11
+    op: paint
+    mirror: false
+    material: carving
+  - shape: box
+    pos: [0, 1.1, 0.34]
+    size: [0.08, 0.6, 0.2]
+    op: paint
+    mirror: false
+    material: carving

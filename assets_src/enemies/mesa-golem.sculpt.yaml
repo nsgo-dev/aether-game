@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1300 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 1300 -color-texture 256
 version: 1
 name: mesa-golem
 resolution: 54
@@ -6,20 +6,28 @@ smoothness: 0.08
 mirror: x
 color: '#d58a52'
 roughness: 0.8
+materials:
+  - {name: sandstone, color: '#d98f56'}
+  - {name: sand_light, color: '#ecc08a'}
+  - {name: sand_dark, color: '#8e5634'}
+  - {name: glow, color: '#ffcf5a', roughness: 0.2}
 primitives:
   # Stacked sandstone slabs
   - shape: box
+    material: sandstone
     pos: [0, 1.60, 0]
     size: [1.30, 0.90, 0.86]
     round: 0.14
     mirror: false
   - shape: box
+    material: sand_light
     pos: [0, 2.30, 0.06]
     size: [0.90, 0.46, 0.70]
     round: 0.12
     k: 0.06
     mirror: false
   - shape: box
+    material: sand_dark
     pos: [0, 0.98, 0]
     size: [0.90, 0.40, 0.66]
     round: 0.10
@@ -27,17 +35,20 @@ primitives:
     mirror: false
   # Block legs
   - shape: box
+    material: sand_dark
     pos: [0.36, 0.42, 0.02]
     size: [0.40, 0.80, 0.46]
     round: 0.10
     k: 0.05
   # Boulder arms
   - shape: box
+    material: sandstone
     pos: [0.92, 1.56, 0.06]
     size: [0.42, 0.90, 0.46]
     round: 0.12
     k: 0.06
   - shape: box
+    material: sand_dark
     pos: [0.96, 0.92, 0.14]
     size: [0.52, 0.46, 0.54]
     round: 0.12
@@ -54,3 +65,15 @@ primitives:
     radius: 0.06
     op: subtract
     k: 0.01
+  # Glowing mouth and eye grooves
+  - shape: box
+    pos: [0, 2.32, 0.42]
+    size: [0.56, 0.18, 0.36]
+    op: paint
+    mirror: false
+    material: glow
+  - shape: sphere
+    pos: [0.20, 2.46, 0.42]
+    radius: 0.1
+    op: paint
+    material: glow

@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -color-texture 256
 version: 1
 name: ember-adept
 resolution: 50
@@ -6,15 +6,23 @@ smoothness: 0.11
 mirror: x
 color: '#d9502b'
 roughness: 0.5
+materials:
+  - {name: robe, color: '#b8361c'}
+  - {name: robe_dark, color: '#5a1a14'}
+  - {name: gold, color: '#e0b24c', roughness: 0.3, metallic: 0.5}
+  - {name: skin, color: '#3b2622'}
+  - {name: flame, color: '#ffb23a', roughness: 0.2}
 primitives:
   # Layered robe
   - shape: capsule
+    material: robe
     a: [0, 0.26, 0]
     b: [0, 1.36, 0]
     radius: 0.50
     radiusB: 0.28
     mirror: false
   - shape: torus
+    material: gold
     pos: [0, 0.92, 0]
     radius: 0.40
     tubeRadius: 0.07
@@ -22,11 +30,13 @@ primitives:
     mirror: false
   # Head with backswept flame horns
   - shape: ellipsoid
+    material: skin
     pos: [0, 1.68, 0.02]
     radii: [0.24, 0.27, 0.24]
     k: 0.08
     mirror: false
   - shape: tube
+    material: flame
     k: 0.05
     points:
       - {pos: [0.14, 1.84, 0], radius: 0.07}
@@ -34,13 +44,27 @@ primitives:
       - {pos: [0.34, 2.28, -0.36], radius: 0.05}
   # Arms cupping an ember orb
   - shape: capsule
+    material: robe_dark
     a: [0.26, 1.40, 0]
     b: [0.30, 1.08, 0.34]
     radius: 0.09
     radiusB: 0.11
     k: 0.07
   - shape: sphere
+    material: flame
     pos: [0, 1.10, 0.52]
     radius: 0.18
     k: 0.06
     mirror: false
+  # Dark hem and glowing eyes in the shadowed face
+  - shape: ellipsoid
+    pos: [0, 0.26, 0]
+    radii: [0.58, 0.24, 0.58]
+    op: paint
+    mirror: false
+    material: robe_dark
+  - shape: sphere
+    pos: [0.08, 1.70, 0.22]
+    radius: 0.05
+    op: paint
+    material: flame
