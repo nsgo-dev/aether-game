@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -color-texture 256
 version: 1
 name: ruin-scout
 resolution: 52
@@ -6,30 +6,54 @@ smoothness: 0.10
 mirror: x
 color: '#b9a98a'
 roughness: 0.6
+materials:
+  - {name: stone, color: '#bfae8c'}
+  - {name: stone_dark, color: '#8c7d64'}
+  - {name: bronze, color: '#8a6a3e', roughness: 0.35, metallic: 0.5}
+  - {name: glow, color: '#86e4ff', roughness: 0.2}
+  - {name: shield, color: '#5f7f98'}
+  - {name: gold, color: '#d9b866', roughness: 0.3, metallic: 0.5}
+  - {name: wood, color: '#76563a'}
+  - {name: steel, color: '#d4dde3', roughness: 0.25, metallic: 0.6}
 primitives:
-  # Weathered stone torso and hips
+  # Weathered stone torso and hips, with a bronze belt
   - shape: ellipsoid
     pos: [0, 1.22, 0]
     radii: [0.42, 0.50, 0.30]
     mirror: false
+    material: stone
   - shape: ellipsoid
     pos: [0, 0.78, 0]
     radii: [0.34, 0.20, 0.26]
     mirror: false
     k: 0.08
-  # Blocky helm with a visor slit
+    material: stone_dark
+  - shape: box
+    pos: [0, 0.9, 0]
+    size: [0.9, 0.1, 0.8]
+    mirror: false
+    op: paint
+    material: bronze
+  # Blocky bronze helm with a glowing visor slit
   - shape: box
     pos: [0, 1.88, 0.02]
     size: [0.40, 0.36, 0.38]
     round: 0.08
     k: 0.06
     mirror: false
+    material: bronze
   - shape: box
     pos: [0, 1.90, 0.22]
     size: [0.30, 0.05, 0.10]
     op: subtract
     k: 0.01
     mirror: false
+  - shape: box
+    pos: [0, 1.90, 0.22]
+    size: [0.36, 0.14, 0.3]
+    op: paint
+    mirror: false
+    material: glow
   # Legs
   - shape: capsule
     a: [0.18, 0.70, 0]
@@ -37,29 +61,39 @@ primitives:
     radius: 0.13
     radiusB: 0.11
     k: 0.06
-  # Shoulder plates and arms
+    material: stone_dark
+  # Bronze shoulder plates and stone arms
   - shape: ellipsoid
     pos: [0.50, 1.56, 0]
     radii: [0.20, 0.14, 0.20]
     k: 0.06
+    material: bronze
   - shape: capsule
     a: [0.52, 1.46, 0]
     b: [0.62, 1.00, 0.16]
     radius: 0.10
     radiusB: 0.09
     k: 0.06
-  # Round shield on the left arm (mirrored to both, the right one is the buckler)
+    material: stone
+  # Round shield on the left arm (mirrored to both, the right one is the buckler) with a gold boss
   - shape: ellipsoid
     pos: [0.74, 1.10, 0.30]
     radii: [0.08, 0.34, 0.34]
     k: 0.04
-  # Spear shaft held upright in front
+    material: shield
+  - shape: sphere
+    pos: [0.82, 1.10, 0.30]
+    radius: 0.12
+    op: paint
+    material: gold
+  # Wooden spear shaft held upright in front with a steel head
   - shape: capsule
     a: [0, 0.20, 0.42]
     b: [0, 2.40, 0.42]
     radius: 0.07
     k: 0.02
     mirror: false
+    material: wood
   - shape: capsule
     a: [0, 2.36, 0.42]
     b: [0, 2.68, 0.42]
@@ -67,3 +101,4 @@ primitives:
     radiusB: 0.04
     k: 0.02
     mirror: false
+    material: steel

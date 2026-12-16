@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1300 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 1300 -color-texture 256
 version: 1
 name: storm-colossus
 resolution: 56
@@ -6,17 +6,42 @@ smoothness: 0.12
 mirror: x
 color: '#8f9bb0'
 roughness: 0.65
+materials:
+  - {name: stone, color: '#929fb4'}
+  - {name: stone_dark, color: '#687489'}
+  - {name: moss, color: '#7fa36a'}
+  - {name: rune, color: '#8fe0ff', roughness: 0.2}
 primitives:
-  # Massive boulder torso
+  # Massive boulder torso with moss on the shoulders and a storm rune across the chest
   - shape: ellipsoid
     pos: [0, 1.80, 0]
     radii: [0.90, 0.80, 0.66]
     mirror: false
+    material: stone
+  - shape: ellipsoid
+    pos: [0, 2.42, -0.1]
+    radii: [0.9, 0.24, 0.7]
+    mirror: false
+    op: paint
+    material: moss
+  - shape: box
+    pos: [0, 1.86, 0.6]
+    size: [0.1, 0.6, 0.2]
+    mirror: false
+    op: paint
+    material: rune
+  - shape: box
+    pos: [0, 1.96, 0.58]
+    size: [0.5, 0.1, 0.2]
+    mirror: false
+    op: paint
+    material: rune
   - shape: ellipsoid
     pos: [0, 1.04, 0.04]
     radii: [0.60, 0.36, 0.48]
     k: 0.14
     mirror: false
+    material: stone_dark
   # Pillar legs
   - shape: capsule
     a: [0.40, 0.96, 0]
@@ -24,30 +49,46 @@ primitives:
     radius: 0.28
     radiusB: 0.32
     k: 0.10
-  # Floating shoulder stones
+    material: stone_dark
+  # Floating shoulder stones, mossy on top
   - shape: sphere
     pos: [1.22, 2.46, -0.06]
     radius: 0.36
-  # Long gorilla arms ending in stone fists
+    material: stone
+  - shape: ellipsoid
+    pos: [1.22, 2.76, -0.06]
+    radii: [0.34, 0.14, 0.34]
+    op: paint
+    material: moss
+  # Long gorilla arms ending in dark stone fists
   - shape: capsule
     a: [0.92, 2.10, 0.02]
     b: [1.12, 1.00, 0.22]
     radius: 0.22
     radiusB: 0.20
     k: 0.10
+    material: stone
   - shape: sphere
     pos: [1.16, 0.78, 0.26]
     radius: 0.34
     k: 0.08
-  # Small head sunk into the shoulders with a storm-rune brow
+    material: stone_dark
+  # Small head sunk into the shoulders with a glowing storm-rune brow
   - shape: ellipsoid
     pos: [0, 2.66, 0.22]
     radii: [0.34, 0.28, 0.30]
     k: 0.12
     mirror: false
+    material: stone_dark
   - shape: box
     pos: [0, 2.70, 0.50]
     size: [0.36, 0.06, 0.12]
     op: subtract
     k: 0.01
     mirror: false
+  - shape: box
+    pos: [0, 2.70, 0.48]
+    size: [0.4, 0.12, 0.16]
+    op: paint
+    mirror: false
+    material: rune

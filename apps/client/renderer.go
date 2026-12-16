@@ -1096,7 +1096,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
-	if err := r.initEnemyModels(uploadMesh, makeEnv); err != nil {
+	if err := r.initEnemyModels(enemyModelUploads{mesh: uploadMesh, texture: uploadSRGB, env: makeEnv}); err != nil {
 		return err
 	}
 	// Upload one mesh and one palette per field asset.

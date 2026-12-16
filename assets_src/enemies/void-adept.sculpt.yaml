@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -color-texture 256
 version: 1
 name: void-adept
 resolution: 50
@@ -6,38 +6,78 @@ smoothness: 0.11
 mirror: x
 color: '#6b4fa6'
 roughness: 0.55
+materials:
+  - {name: robe, color: '#5a3f94'}
+  - {name: robe_dark, color: '#2d2052'}
+  - {name: trim, color: '#d8b864', roughness: 0.3, metallic: 0.5}
+  - {name: void, color: '#100a1f', roughness: 0.9}
+  - {name: glow, color: '#c8a2ff', roughness: 0.2}
 primitives:
-  # Floating robe flaring at the hem
+  # Floating robe flaring at the hem, darker at the hem with a gold band
   - shape: capsule
     a: [0, 0.30, 0]
     b: [0, 1.40, 0]
     radius: 0.52
     radiusB: 0.26
     mirror: false
-  # Deep cowl with an empty face
+    material: robe
+  - shape: ellipsoid
+    pos: [0, 0.3, 0]
+    radii: [0.6, 0.28, 0.6]
+    mirror: false
+    op: paint
+    material: robe_dark
+  - shape: torus
+    pos: [0, 0.62, 0]
+    radius: 0.46
+    tubeRadius: 0.07
+    mirror: false
+    op: paint
+    material: trim
+  # Deep cowl with an empty face and two glowing eyes in the dark
   - shape: ellipsoid
     pos: [0, 1.72, 0.02]
     radii: [0.30, 0.34, 0.30]
     k: 0.10
     mirror: false
+    material: robe_dark
   - shape: ellipsoid
     pos: [0, 1.68, 0.24]
     radii: [0.18, 0.22, 0.16]
     op: subtract
     k: 0.04
     mirror: false
-  # Wide sleeves raised in casting
+  - shape: ellipsoid
+    pos: [0, 1.68, 0.2]
+    radii: [0.22, 0.26, 0.18]
+    op: paint
+    mirror: false
+    material: void
+  - shape: sphere
+    pos: [0.07, 1.72, 0.1]
+    radius: 0.05
+    op: paint
+    material: glow
+  # Wide sleeves raised in casting, trimmed at the cuff
   - shape: capsule
     a: [0.28, 1.40, 0]
     b: [0.66, 1.22, 0.30]
     radius: 0.12
     radiusB: 0.20
     k: 0.08
+    material: robe
+  - shape: sphere
+    pos: [0.68, 1.21, 0.31]
+    radius: 0.2
+    op: paint
+    material: trim
   # Orbiting void shards
   - shape: ellipsoid
     pos: [0.86, 1.72, -0.10]
     radii: [0.10, 0.20, 0.10]
+    material: glow
   - shape: sphere
     pos: [0, 2.26, -0.10]
     radius: 0.12
     mirror: false
+    material: glow
