@@ -1,42 +1,73 @@
-# kiln-flags: -center -ground -smooth 2 -target-tris 3000 -color-texture 256
-# Frost drake guardian, the Dragonfrost Peaks World Boss, facing +Z: a heavy four-legged ice drake with a raised neck, a horned wedge head, a ridge of ice-crystal spines down the back, short folded wing fins and a long tail ending in a crystal club, about 2.6 x 3.0 x 5.8 m.
-# apps/client/kiln_bosses.go (kilnBossRigs) animates the neck and head in front of 66% of the length, the wing fins beyond 30% of the width above the back, the tail behind 30% of the length and the legs below 30% of the height.
+# kiln-flags: -center -ground -smooth 2 -target-tris 3400 -color-texture 256
+# Frost drake guardian, the Dragonfrost Peaks World Boss, facing +Z: a heavy four-legged ice drake with a raised neck, a horned wedge head with brow ridges and an open fanged jaw, folded bat wings along the back, a ridge of ice-crystal spines, crystal-taloned feet and a long tail ending in a crystal cluster, about 1.8 x 3.2 x 6.4 m.
+# apps/client/kiln_bosses.go (kilnBossRigs) animates the neck and head in front of 73% of the length above 55% of the height, the tail behind 33% of the length, and the legs below 28% of the height beyond 28% of the width from the centre line. The folded wings and back spines stay inside those bounds so they move with the body.
 version: 1
 name: boss_frost_drake
-resolution: 112
+resolution: 144
 smoothness: 0.1
 mirror: x
-color: '#9fc9e6'
+color: '#8fbcdf'
 roughness: 0.5
 materials:
-  - {name: scale, color: '#8fbcdf'}
-  - {name: belly, color: '#e3eef6'}
-  - {name: dark, color: '#3a5f86'}
+  - {name: scale, color: '#98c6e8'}
+  - {name: back, color: '#365a88'}
+  - {name: belly, color: '#e6f1f8'}
+  - {name: dark, color: '#2c4a70'}
+  - {name: membrane, color: '#86b4e0', roughness: 0.35}
   - {name: crystal, color: '#c8f4ff', roughness: 0.12}
   - {name: eye, color: '#5fe0ff', roughness: 0.15}
 primitives:
-  # Body
-  - {name: chest, shape: ellipsoid, pos: [0, 1.5, 0.7], radii: [0.72, 0.72, 0.8], mirror: false, material: scale, k: 0.2}
-  - {name: body, shape: ellipsoid, pos: [0, 1.4, -0.3], radii: [0.66, 0.62, 1.1], mirror: false, material: scale, k: 0.24}
-  - {name: belly, shape: ellipsoid, pos: [0, 1.05, 0.1], radii: [0.6, 0.3, 1.2], mirror: false, op: paint, material: belly}
-  # Legs
-  - {name: foreleg, shape: capsule, a: [0.58, 1.3, 0.9], b: [0.66, 0.2, 1.05], radius: 0.24, radiusB: 0.18, material: scale, k: 0.1}
-  - {name: fore_claw, shape: ellipsoid, pos: [0.68, 0.12, 1.2], radii: [0.2, 0.12, 0.28], material: dark, k: 0.05}
-  - {name: hind_thigh, shape: capsule, a: [0.6, 1.4, -0.75], b: [0.66, 0.65, -0.55], radius: 0.3, radiusB: 0.2, material: scale, k: 0.1}
-  - {name: hind_shin, shape: capsule, a: [0.66, 0.65, -0.55], b: [0.66, 0.18, -0.72], radius: 0.18, radiusB: 0.16, material: scale, k: 0.06}
-  - {name: hind_claw, shape: ellipsoid, pos: [0.68, 0.12, -0.6], radii: [0.2, 0.12, 0.28], material: dark, k: 0.05}
-  # Neck and head
-  - {name: neck, shape: capsule, a: [0, 1.75, 1.1], b: [0, 2.5, 1.75], radius: 0.4, radiusB: 0.3, mirror: false, material: scale, k: 0.14}
-  - {name: skull, shape: ellipsoid, pos: [0, 2.68, 2.0], radii: [0.36, 0.32, 0.42], mirror: false, material: scale, k: 0.1}
-  - {name: snout, shape: capsule, a: [0, 2.62, 2.2], b: [0, 2.48, 2.75], radius: 0.24, radiusB: 0.15, mirror: false, material: scale, k: 0.08}
-  - {name: jaw, shape: capsule, a: [0, 2.42, 2.1], b: [0, 2.3, 2.6], radius: 0.16, radiusB: 0.1, mirror: false, material: belly, k: 0.06}
-  - {name: eye, shape: sphere, pos: [0.22, 2.76, 2.26], radius: 0.07, material: eye, k: 0.01}
-  - {name: horn, shape: capsule, a: [0.2, 2.9, 1.88], b: [0.42, 3.2, 1.36], radius: 0.1, radiusB: 0.03, material: crystal, k: 0.04}
-  # Folded wing fins
-  - {name: fin, shape: ellipsoid, pos: [0.62, 2.0, 0.0], radii: [0.12, 0.42, 0.75], rot: [0.5, 0, -0.5], material: dark, k: 0.08}
-  # Back spines
-  - {name: spine, shape: capsule, a: [0, 1.95, 0.75], b: [0, 2.45, 0.6], radius: 0.12, radiusB: 0.03, mirror: false, material: crystal, k: 0.05, repeat: {count: 5, offset: [0, -0.25, -1.9], scale: 0.7}}
-  # Tail with the crystal club
-  - {name: tail, shape: capsule, a: [0, 1.4, -1.25], b: [0, 0.75, -2.4], radius: 0.36, radiusB: 0.16, mirror: false, material: scale, k: 0.12}
-  - {name: tail_tip, shape: capsule, a: [0, 0.75, -2.4], b: [0, 0.6, -2.85], radius: 0.16, radiusB: 0.1, mirror: false, material: scale, k: 0.06}
-  - {name: tail_club, shape: ellipsoid, pos: [0, 0.6, -2.95], radii: [0.3, 0.28, 0.38], mirror: false, material: crystal, k: 0.06}
+  # Body: a deep chest, a lighter waist and the haunches
+  - {name: chest, shape: ellipsoid, pos: [0, 1.55, 0.7], radii: [0.74, 0.76, 0.82], mirror: false, material: scale, k: 0.2}
+  - {name: body, shape: ellipsoid, pos: [0, 1.42, -0.25], radii: [0.64, 0.6, 1.05], mirror: false, material: scale, k: 0.24}
+  - {name: haunch, shape: ellipsoid, pos: [0.4, 1.4, -0.7], radii: [0.36, 0.5, 0.5], material: scale, k: 0.18}
+  - {name: shoulder, shape: ellipsoid, pos: [0.46, 1.62, 0.85], radii: [0.34, 0.46, 0.44], material: scale, k: 0.16}
+  # Darker back stripe and pale belly painted onto the hide
+  - {name: back_stripe, shape: ellipsoid, pos: [0, 2.05, 0.1], radii: [0.42, 0.34, 1.45], mirror: false, op: paint, material: back}
+  - {name: belly, shape: ellipsoid, pos: [0, 1.0, 0.15], radii: [0.56, 0.32, 1.25], mirror: false, op: paint, material: belly}
+  # Forelegs with knee spikes and three crystal talons
+  - {name: foreleg_upper, shape: capsule, a: [0.56, 1.45, 0.92], b: [0.64, 0.75, 1.02], radius: 0.29, radiusB: 0.22, material: scale, k: 0.1}
+  - {name: foreleg_lower, shape: capsule, a: [0.64, 0.75, 1.02], b: [0.66, 0.2, 1.08], radius: 0.2, radiusB: 0.18, material: scale, k: 0.07}
+  - {name: fore_knee_spike, shape: capsule, a: [0.72, 0.82, 0.98], b: [0.82, 0.98, 0.7], radius: 0.09, radiusB: 0.035, material: crystal, k: 0.03}
+  - {name: fore_foot, shape: ellipsoid, pos: [0.67, 0.13, 1.18], radii: [0.22, 0.13, 0.28], material: dark, k: 0.05}
+  - {name: fore_talon, shape: capsule, a: [0.6, 0.1, 1.34], b: [0.6, 0.04, 1.52], radius: 0.065, radiusB: 0.03, material: crystal, k: 0.01, repeat: {count: 3, offset: [0.08, 0, -0.02]}}
+  # Hind legs: thick thigh, back-bent shin, foot and talons
+  - {name: hind_thigh, shape: capsule, a: [0.58, 1.42, -0.72], b: [0.66, 0.72, -0.48], radius: 0.34, radiusB: 0.24, material: scale, k: 0.1}
+  - {name: hind_shin, shape: capsule, a: [0.66, 0.72, -0.48], b: [0.66, 0.2, -0.7], radius: 0.21, radiusB: 0.17, material: scale, k: 0.06}
+  - {name: hind_hock_spike, shape: capsule, a: [0.72, 0.66, -0.6], b: [0.8, 0.86, -0.92], radius: 0.09, radiusB: 0.035, material: crystal, k: 0.03}
+  - {name: hind_foot, shape: ellipsoid, pos: [0.67, 0.13, -0.56], radii: [0.22, 0.13, 0.3], material: dark, k: 0.05}
+  - {name: hind_talon, shape: capsule, a: [0.6, 0.1, -0.38], b: [0.6, 0.04, -0.2], radius: 0.065, radiusB: 0.03, material: crystal, k: 0.01, repeat: {count: 3, offset: [0.08, 0, -0.02]}}
+  # Neck
+  - {name: neck, shape: capsule, a: [0, 1.85, 1.1], b: [0, 2.5, 1.72], radius: 0.4, radiusB: 0.27, mirror: false, material: scale, k: 0.14}
+  # Wedge head: skull, brow ridges, snout, open lower jaw with fangs, eyes and swept-back horns
+  - {name: skull, shape: ellipsoid, pos: [0, 2.7, 1.98], radii: [0.36, 0.3, 0.44], mirror: false, material: scale, k: 0.1}
+  - {name: brow, shape: capsule, a: [0.14, 2.88, 2.3], b: [0.28, 2.9, 1.92], radius: 0.08, radiusB: 0.06, material: back, k: 0.04}
+  - {name: snout, shape: capsule, a: [0, 2.66, 2.2], b: [0, 2.6, 2.8], radius: 0.24, radiusB: 0.14, mirror: false, material: scale, k: 0.08}
+  - {name: nostril_ridge, shape: capsule, a: [0.08, 2.74, 2.4], b: [0.08, 2.7, 2.76], radius: 0.05, radiusB: 0.03, material: back, k: 0.03}
+  - {name: jaw, shape: capsule, a: [0, 2.44, 2.08], b: [0, 2.3, 2.66], radius: 0.16, radiusB: 0.09, rot: [0.18, 0, 0], mirror: false, material: belly, k: 0.05}
+  - {name: mouth_gap, shape: ellipsoid, pos: [0, 2.5, 2.52], radii: [0.12, 0.05, 0.24], mirror: false, op: subtract, k: 0.03}
+  - {name: fang, shape: capsule, a: [0.1, 2.57, 2.6], b: [0.1, 2.42, 2.63], radius: 0.045, radiusB: 0.02, material: crystal, k: 0.005}
+  - {name: eye, shape: sphere, pos: [0.22, 2.78, 2.22], radius: 0.07, material: eye, k: 0.01}
+  - {name: cheek_frill, shape: ellipsoid, pos: [0.32, 2.6, 1.82], radii: [0.05, 0.2, 0.16], rot: [0, 0.35, -0.3], material: membrane, k: 0.04}
+  - {name: horn, shape: capsule, a: [0.2, 2.9, 1.88], b: [0.42, 3.18, 1.3], radius: 0.1, radiusB: 0.03, material: crystal, k: 0.04}
+  - {name: horn_lower, shape: capsule, a: [0.27, 2.72, 1.78], b: [0.46, 2.88, 1.32], radius: 0.09, radiusB: 0.035, material: crystal, k: 0.03}
+  # Folded bat wings along the back: the wing arm rises from the shoulder to the wrist, two fingers fan back from the wrist and a membrane spans each gap
+  - {name: wing_root, shape: capsule, a: [0.36, 1.95, 0.55], b: [0.62, 2.72, 0.2], radius: 0.14, radiusB: 0.1, material: dark, k: 0.06}
+  - {name: wing_arm, shape: capsule, a: [0.62, 2.72, 0.2], b: [0.74, 3.06, -0.62], radius: 0.1, radiusB: 0.07, material: dark, k: 0.04}
+  - {name: wing_claw, shape: capsule, a: [0.64, 2.78, 0.2], b: [0.72, 3.04, 0.4], radius: 0.07, radiusB: 0.03, material: crystal, k: 0.01}
+  - {name: wing_finger_rear, shape: capsule, a: [0.74, 3.06, -0.62], b: [0.8, 2.16, -1.2], radius: 0.065, radiusB: 0.04, material: dark, k: 0.02}
+  - {name: wing_finger_mid, shape: capsule, a: [0.74, 3.06, -0.62], b: [0.78, 2.1, -0.46], radius: 0.065, radiusB: 0.04, material: dark, k: 0.02}
+  - {name: membrane_front, shape: ellipsoid, pos: [0.68, 2.56, -0.16], radii: [0.035, 0.44, 0.34], rot: [-0.45, 0, -0.06], material: membrane, k: 0.05}
+  - {name: membrane_rear, shape: ellipsoid, pos: [0.76, 2.6, -0.86], radii: [0.035, 0.46, 0.3], rot: [0.5, 0, -0.06], material: membrane, k: 0.05}
+  - {name: membrane_scallop, shape: sphere, pos: [0.7, 1.92, -0.6], radius: 0.24, op: subtract, k: 0.06}
+  # Back spines: ice crystal shards shrinking toward the tail
+  - {name: spine, shape: capsule, a: [0, 2.0, 0.75], b: [0, 2.8, 0.58], radius: 0.17, radiusB: 0.04, mirror: false, material: crystal, k: 0.05, repeat: {count: 6, offset: [0, -0.2, -0.38], scale: 0.84}}
+  # Tail: tapered, with crystal spikes, ending in a crystal cluster
+  - {name: tail, shape: capsule, a: [0, 1.42, -1.25], b: [0, 0.8, -2.45], radius: 0.36, radiusB: 0.17, mirror: false, material: scale, k: 0.12}
+  - {name: tail_stripe, shape: capsule, a: [0, 1.6, -1.3], b: [0, 0.95, -2.45], radius: 0.18, radiusB: 0.08, mirror: false, op: paint, material: back}
+  - {name: tail_tip, shape: capsule, a: [0, 0.8, -2.45], b: [0, 0.62, -2.9], radius: 0.17, radiusB: 0.09, mirror: false, material: scale, k: 0.06}
+  - {name: tail_spike, shape: capsule, a: [0, 1.36, -1.6], b: [0, 1.72, -1.76], radius: 0.11, radiusB: 0.03, mirror: false, material: crystal, k: 0.03, repeat: {count: 3, offset: [0, -0.2, -0.38], scale: 0.85}}
+  - {name: tail_club, shape: ellipsoid, pos: [0, 0.6, -2.98], radii: [0.22, 0.2, 0.28], mirror: false, material: crystal, k: 0.05}
+  - {name: club_shard, shape: capsule, a: [0.08, 0.62, -2.98], b: [0.34, 0.88, -3.18], radius: 0.09, radiusB: 0.02, material: crystal, k: 0.03}
+  - {name: club_shard_top, shape: capsule, a: [0, 0.66, -2.98], b: [0, 1.02, -3.12], radius: 0.09, radiusB: 0.02, mirror: false, material: crystal, k: 0.03}
+  - {name: club_shard_back, shape: capsule, a: [0, 0.58, -3.08], b: [0, 0.62, -3.42], radius: 0.08, radiusB: 0.02, mirror: false, material: crystal, k: 0.03}
