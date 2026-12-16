@@ -372,7 +372,8 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 						if w.applyNamedBuff(p, "statue:"+wp.ID, "sanctuary-blessing") {
 							_ = p.sheet.SetBase("health", p.maxHealth)
 							_ = p.sheet.SetBase("mana", p.maxMana)
-							w.markProfileDirty(p.peerID, "Blessed by Statue: 神像赐福 (+10% 移速, -8% 承伤)")
+							// The blessing renews whenever it lapses near a statue, so it must not replace a gameplay notice pending on the same tick (a trade request the player would otherwise never see).
+							w.markProfileNotice(p.peerID, "Blessed by Statue: 神像赐福 (+10% 移速, -8% 承伤)")
 						}
 					}
 				}
