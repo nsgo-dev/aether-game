@@ -1,4 +1,4 @@
-.PHONY: preview-hub preview-districts build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
+.PHONY: kiln-tool install-kiln-skill preview-hub preview-districts build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -8,25 +8,41 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 # The gear_* parts are not shipped on their own: hero_accessories.assembly.yaml assembles them, skinned to the hero rig, into hero_accessories.glb.
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
-# Prefer a project-local preview build when KILN was not set by the caller.
-PREVIEW_KILN := $(or $(KILN),$(wildcard bin/kiln),kiln)
-KILN ?= kiln
+# Every model is built with this pinned Kiln, installed into the git-ignored bin/ on first use, so `make build-models` reproduces the committed .glb files byte for byte on any machine. Bump KILN_VERSION, run `make build-models` and commit the rebuilt models together. KILN=<path> overrides it for one run.
+KILN_VERSION := e8f2a060bb6a
+KILN_PINNED := bin/kiln-$(KILN_VERSION)
+KILN ?= $(KILN_PINNED)
+PREVIEW_KILN := $(KILN)
 FIELD_OUT := apps/client/assets/models/field
 # The cloud and mountain ridge sculpts compile into the field scenery set (build-field), not by the generic loop below.
 FIELD_SCULPT := assets_src/cloud.sculpt.yaml assets_src/ridge.sculpt.yaml
 
-# Every other assets_src/<dir>/<name>.sculpt.yaml compiles with the flags on its first line ("# kiln-flags: ..."), so a new sculpt needs no Makefile edit. Models the login screen needs go to apps/client/assets/models/<dir>/<name>.glb, embedded into the binary; enemies, bosses and mounts go to apps/client/resources/zones/world/<dir>/<name>.glb, which the client downloads after login (apps/client/scene_loader.go lists each zone's files). The Python generators (field.py, districts.py, sanctuary.py) build the bosses, glider, field scenery, Sanctuary buildings, mounts and pets with kiln cad; sanctuary.py writes the pets and mounts into the world zone too. kiln is deterministic: rerunning this target leaves every .glb byte-identical (apps/client/model_provenance_test.go checks the source/model pairing).
+# Every other assets_src/<dir>/<name>.sculpt.yaml compiles with the flags on its first line ("# kiln-flags: ..."), so a new sculpt needs no Makefile edit. Models the login screen needs go to apps/client/assets/models/<dir>/<name>.glb, embedded into the binary; enemies, bosses and mounts go to apps/client/resources/zones/world/<dir>/<name>.glb, which the client downloads after login (apps/client/scene_loader.go lists each zone's files). The Python generators (field.py, districts.py, sanctuary.py) build the bosses, glider, field scenery, Sanctuary buildings, mounts and pets with kiln cad; sanctuary.py writes the pets and mounts into the world zone too. kiln is deterministic: with the pinned KILN_VERSION, rerunning this target leaves every .glb byte-identical (apps/client/model_provenance_test.go checks the source/model pairing).
 SCULPT_SRC := $(filter-out $(FIELD_SCULPT),$(sort $(shell find assets_src -name '*.sculpt.yaml')))
 MODEL_OUT := apps/client/assets/models
 WORLD_ZONE_OUT := apps/client/resources/zones/world
 
-preview-districts:
+$(KILN_PINNED):
+	@mkdir -p bin/.kiln-gobin
+	GOBIN=$(CURDIR)/bin/.kiln-gobin go install github.com/nsgo-dev/kiln-app/apps/kiln/cmd/kiln@$(KILN_VERSION)
+	mv bin/.kiln-gobin/kiln $@
+
+# Installs the pinned Kiln unless KILN points somewhere else.
+kiln-tool: $(if $(filter $(KILN_PINNED),$(KILN)),$(KILN_PINNED))
+
+# Installs the agent skill that matches the pinned Kiln into the Claude Code and Codex skills directories (AGENTS.md: read it before authoring a model). Re-run after bumping KILN_VERSION.
+install-kiln-skill: kiln-tool
+	@for d in $(HOME)/.claude/skills $(HOME)/.codex/skills; do \
+		rm -rf $$d/kiln && mkdir -p $$d/kiln && $(KILN) skill > $$d/kiln/SKILL.md && echo "installed $$d/kiln"; \
+	done
+
+preview-districts: kiln-tool
 	go run ./cmd/kilnhub -kiln "$(PREVIEW_KILN)" -district all
 
-preview-hub:
+preview-hub: kiln-tool
 	go run ./cmd/kilnhub -kiln "$(PREVIEW_KILN)" -o bin/hub.png
 
-build-models: build-wardrobe build-field build-sanctuary
+build-models: kiln-tool build-wardrobe build-field build-sanctuary
 	@for f in $(SCULPT_SRC); do \
 		rel=$${f#assets_src/}; out=$(MODEL_OUT)/$${rel%.sculpt.yaml}.glb; \
 		case $$rel in enemies/* | boss_* | mounts/*) out=$(WORLD_ZONE_OUT)/$${rel%.sculpt.yaml}.glb ;; esac; \
@@ -37,10 +53,10 @@ build-models: build-wardrobe build-field build-sanctuary
 		$(KILN) sculpt $$flags -o $$out $$f >/dev/null || exit 1; \
 	done
 
-build-sanctuary:
+build-sanctuary: kiln-tool
 	KILN="$(KILN)" python3 -B assets_src/sanctuary.py
 
-build-field:
+build-field: kiln-tool
 	KILN="$(KILN)" python3 assets_src/field.py
 	KILN="$(KILN)" python3 -B assets_src/districts.py
 	KILN="$(KILN)" python3 -B assets_src/architecture.py
@@ -48,7 +64,7 @@ build-field:
 	$(KILN) sculpt -target-tris 620 -unwrap-uv -o $(FIELD_OUT)/ridge.glb assets_src/ridge.sculpt.yaml
 
 # Wardrobe weapons, offhands and the hero accessories, with the flags apps/client/assets/models/wardrobe/PROVENANCE.md records.
-build-wardrobe: $(GEAR_CAD)
+build-wardrobe: kiln-tool $(GEAR_CAD)
 	mkdir -p $(WARDROBE_OUT) $(MODEL_TMP)
 	$(KILN) assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
 	$(KILN) mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
