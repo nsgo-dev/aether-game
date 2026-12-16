@@ -57,6 +57,8 @@ Three mechanisms keep it inside the budget:
 - **Delta compression** (`pkg/protocol/snapshot_delta.go`) uses the newest snapshot the client has acknowledged in this room. When the server advertises `ExtTagSnapshotAckOnInput` in its welcome, the client can append that tick as a little-endian uint64 to its next 27-byte input. Older servers and clients still use standalone `MsgSnapshotAck` packets. Polling without sending inputs for two ticks also flushes a pending receipt separately. The server keeps the last eight encodings for each client and sends a deflated XOR delta only when it has the acknowledged base and the result is smaller. Clients that never acknowledge keep receiving full snapshots.
 - **10 Hz cadence in crowded hub shards** spreads snapshot encoding and sending over three ticks when a hub has more than 12 observers. Each peer receives a snapshot every third tick at a stable offset based on its ID. The simulation still ticks at 30 Hz, and smaller shards and instances send snapshots at 30 Hz.
 
+Input loss recovery is separate from the downstream budget: when the server advertises `ExtTagInputRepeatOnInput` in its welcome, the client appends the immediately preceding input (when it carried movement or an action) to each `MsgInput`, growing the packet from 27 or 35 bytes to 61 bytes at the same one-per-tick cadence so a lost packet's step is recovered by the next one. The server applies the echoed input before the carrying one. Older servers and clients keep the legacy layout.
+
 Measured on blackmac (Ryzen 9 3900X): about 10.0 KB/s per client on average, 16.0 KB/s for the busiest client, largest snapshot 4.0 KB, every snapshot after the first acknowledged one sent as a delta.
 
 ## Metrics

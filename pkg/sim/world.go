@@ -764,11 +764,20 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 		return
 	}
 	w.noteInputActivity(p, in)
-	if in.Seq != 0 && pureStop(in) && p.hasInput {
-		if p.hasQueued && int32(in.Seq-p.queuedInput.Seq) > 0 {
-			p.queuedInput = in
-			return
+	if in.Seq != 0 && ((p.hasInput && in.Seq == p.pendingInput.Seq) || (p.hasQueued && in.Seq == p.queuedInput.Seq)) {
+		// The client repeats its previous input packet so a single lost packet does not drop a step; a sequence already queued carries no new command.
+		return
+	}
+	if p.hasQueued && in.Seq != 0 && int32(in.Seq-p.queuedInput.Seq) > 0 {
+		// A newer command follows the queued one: it keeps the queued command's one-shot presses and replaces it, so the pending move still runs first and the burst stays capped at two steps.
+		if in.CastSlot == 0 && p.queuedInput.CastSlot != 0 {
+			in.CastSlot = p.queuedInput.CastSlot
 		}
+		in.Flags |= p.queuedInput.Flags
+		p.queuedInput = in
+		return
+	}
+	if in.Seq != 0 && pureStop(in) && p.hasInput {
 		if !p.hasQueued && !pureStop(p.pendingInput) && int32(in.Seq-p.pendingInput.Seq) > 0 {
 			// A stop arrived while a move was still waiting to be applied (alone or as the second step of a paired burst): keep the move for this tick and acknowledge the stop with it, so no step the client predicted is lost and the stop is not delayed.
 			p.queuedInput = in
@@ -777,6 +786,14 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 		}
 	}
 	if in.Seq != 0 && p.hasInput && int32(in.Seq-p.pendingInput.Seq) < 0 {
+		if pairMoves(in, p.pendingInput) {
+			// An identical plain move with the immediately preceding sequence arrived after the newer one: run both steps over the next two ticks, as when they arrive in order.
+			p.queuedInput = p.pendingInput
+			p.hasQueued = true
+			p.pendingInput = in
+			p.pairedMove = false
+			return
+		}
 		if pureStop(p.pendingInput) && !pureStop(in) {
 			// A stop that overtook the move before it has no direction or action of its own: apply the older input instead, and let the next input or tick end movement. Dropping the older move here loses the last step the player actually sent and shows up as a backward correction when the client reconciles.
 			p.pairedMove = false
@@ -1186,12 +1203,19 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		in = p.pendingInput
 		paired := p.pairedMove && !blocked
 		switch {
-		case p.hasQueued:
+		case p.hasQueued && pureStop(p.queuedInput):
 			// A stop arrived while the pending move still had a step to apply: apply that move now and acknowledge the stop in the same tick, so no step the client predicted is lost and the stop is not delayed.
 			in.Seq = p.queuedInput.Seq
 			p.queuedInput = protocol.Input{}
 			p.hasQueued = false
 			p.hasInput = false
+			p.pairedMove = false
+		case p.hasQueued:
+			// A reordered older move ran this tick; the newer move it preceded runs on the next tick.
+			p.pendingInput = p.queuedInput
+			p.queuedInput = protocol.Input{}
+			p.hasQueued = false
+			p.hasInput = true
 			p.pairedMove = false
 		default:
 			p.hasInput = paired

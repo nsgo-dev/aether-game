@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"encoding/binary"
 	"errors"
 	"math"
 	"reflect"
@@ -68,6 +69,64 @@ func TestInputRoundTripAndRejectNaN(t *testing.T) {
 	bad := protocol.EncodeInput(protocol.Input{MoveX: float32(math.NaN())})
 	if _, err := protocol.DecodeInput(bad); !errors.Is(err, protocol.ErrInvalidFloat) {
 		t.Fatalf("NaN input error = %v, want ErrInvalidFloat", err)
+	}
+}
+
+func TestInputRepeatRoundTrip(t *testing.T) {
+	cur := protocol.Input{
+		Seq:         100,
+		MoveX:       1,
+		Yaw:         0.5,
+		TargetID:    4,
+		CastSlot:    2,
+		Flags:       protocol.InputFlagDash,
+		SnapshotAck: 19,
+	}
+	prev := protocol.Input{
+		Seq:        99,
+		MoveZ:      -0.8,
+		AllyTarget: 7,
+		Flags:      protocol.InputFlagJump,
+	}
+	raw := protocol.EncodeInputRepeat(cur, prev)
+	if len(raw) != 61 {
+		t.Fatalf("EncodeInputRepeat length = %d, want 61", len(raw))
+	}
+	got, err := protocol.DecodeInput(raw)
+	if err != nil {
+		t.Fatalf("DecodeInput repeat error: %v", err)
+	}
+	want := cur
+	want.HasPrev = true
+	want.Prev = protocol.InputEcho{
+		Seq: prev.Seq, MoveX: prev.MoveX, MoveZ: prev.MoveZ, Yaw: prev.Yaw,
+		TargetID: prev.TargetID, AllyTarget: prev.AllyTarget, CastSlot: prev.CastSlot, Flags: prev.Flags,
+	}
+	if got != want {
+		t.Fatalf("DecodeInput repeat = %+v, want %+v", got, want)
+	}
+	if echo := got.Prev.Input(); echo != prev {
+		t.Fatalf("InputEcho.Input() = %+v, want %+v", echo, prev)
+	}
+	cur.SnapshotAck = 0
+	if raw := protocol.EncodeInputRepeat(cur, prev); len(raw) != 61 {
+		t.Fatalf("EncodeInputRepeat without a receipt length = %d, want 61", len(raw))
+	} else if got, err := protocol.DecodeInput(raw); err != nil || got.HasPrev != true || got.SnapshotAck != 0 {
+		t.Fatalf("DecodeInput repeat without a receipt = %+v, %v", got, err)
+	}
+	for n := 36; n < 61; n++ {
+		if _, err := protocol.DecodeInput(raw[:n]); !errors.Is(err, protocol.ErrTruncated) {
+			t.Fatalf("partial repeat at length %d: %v", n, err)
+		}
+	}
+	bad := protocol.EncodeInputRepeat(cur, prev)
+	binary.LittleEndian.PutUint32(bad[39:43], math.Float32bits(float32(math.NaN())))
+	if _, err := protocol.DecodeInput(bad); !errors.Is(err, protocol.ErrInvalidFloat) {
+		t.Fatalf("non-finite echoed movement error = %v, want ErrInvalidFloat", err)
+	}
+	gap := protocol.EncodeInputRepeat(cur, protocol.Input{Seq: 97, MoveZ: 1})
+	if _, err := protocol.DecodeInput(gap); !errors.Is(err, protocol.ErrBadMessage) {
+		t.Fatalf("non-consecutive echoed sequence error = %v, want ErrBadMessage", err)
 	}
 }
 

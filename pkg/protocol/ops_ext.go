@@ -13,6 +13,8 @@ const (
 	ExtTagClientLocale uint8 = ExtRangeOpsSocial + 1
 	// ExtTagSnapshotAckOnInput (Welcome) is an empty field advertising support for the optional snapshot tick on MsgInput.
 	ExtTagSnapshotAckOnInput uint8 = ExtRangeOpsSocial + 2
+	// ExtTagInputRepeatOnInput (Welcome) is an empty field advertising support for the repeated predecessor input tacked onto MsgInput (EncodeInputRepeat).
+	ExtTagInputRepeatOnInput uint8 = ExtRangeOpsSocial + 3
 )
 
 // Protocol versions announced through ExtTagClientVersion.
