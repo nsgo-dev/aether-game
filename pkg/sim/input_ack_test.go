@@ -108,17 +108,26 @@ func TestMovementStopAppliesPendingMove(t *testing.T) {
 			t.Fatal("movement continued after the stop")
 		}
 	})
-	t.Run("same tick", func(t *testing.T) {
+	t.Run("same tick with a pair still owed", func(t *testing.T) {
 		w, p, step := setupPair(t)
 		z := p.z
 		w.ApplyInput(peer, protocol.Input{Seq: 3, MoveZ: -1})
 		w.ApplyInput(peer, protocol.Input{Seq: 4})
+		// Two steps are still owed when the stop arrives: the first runs now, the second on the stop's tick.
+		w.Step()
+		if p.ackSeq != 2 || !p.hasInput {
+			t.Fatalf("first owed step: ack %d, pending %v", p.ackSeq, p.hasInput)
+		}
+		if diff := (p.z - (z - step)); diff > 0.001 || diff < -0.001 {
+			t.Fatalf("first owed step moved to z=%v, want %v", p.z, z-step)
+		}
+		z = p.z
 		w.Step()
 		if p.ackSeq != 4 || p.hasInput {
 			t.Fatalf("stop was delayed: ack %d, pending %v", p.ackSeq, p.hasInput)
 		}
 		if diff := (p.z - (z - step)); diff > 0.001 || diff < -0.001 {
-			t.Fatalf("move before stop was lost: z=%v, want %v", p.z, z-step)
+			t.Fatalf("second owed step moved to z=%v, want %v", p.z, z-step)
 		}
 		z = p.z
 		w.Step()
