@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -color-texture 256
 version: 1
 name: temple-priest
 resolution: 50
@@ -6,9 +6,18 @@ smoothness: 0.11
 mirror: x
 color: '#3f9c8f'
 roughness: 0.45
+materials:
+  - {name: robe, color: '#2f8e86'}
+  - {name: robe_dark, color: '#16504e'}
+  - {name: scale, color: '#5fc2b2'}
+  - {name: fin, color: '#a8e8dc'}
+  - {name: gold, color: '#e0c060', roughness: 0.3, metallic: 0.5}
+  - {name: pearl, color: '#fff6ea', roughness: 0.1}
+  - {name: eye, color: '#ffe48a', roughness: 0.2}
 primitives:
   # Long ceremonial robe
   - shape: capsule
+    material: robe
     a: [0, 0.22, 0]
     b: [0, 1.46, 0]
     radius: 0.44
@@ -16,21 +25,25 @@ primitives:
     mirror: false
   # Finned hood rising into a crest
   - shape: ellipsoid
+    material: robe_dark
     pos: [0, 1.78, -0.02]
     radii: [0.26, 0.30, 0.28]
     k: 0.10
     mirror: false
   - shape: ellipsoid
+    material: fin
     pos: [0, 2.06, -0.20]
     radii: [0.05, 0.30, 0.26]
     k: 0.06
     mirror: false
   - shape: ellipsoid
+    material: fin
     pos: [0.28, 1.80, -0.10]
     radii: [0.04, 0.18, 0.16]
     k: 0.05
   # Arms
   - shape: capsule
+    material: scale
     a: [0.26, 1.46, 0]
     b: [0.50, 1.04, 0.16]
     radius: 0.08
@@ -38,12 +51,14 @@ primitives:
     k: 0.06
   # Staff topped with a ring
   - shape: capsule
+    material: gold
     a: [-0.54, 0.10, 0.20]
     b: [-0.54, 2.20, 0.20]
     radius: 0.07
     k: 0.02
     mirror: false
   - shape: torus
+    material: gold
     pos: [-0.54, 2.36, 0.20]
     radius: 0.16
     tubeRadius: 0.07
@@ -51,6 +66,26 @@ primitives:
     mirror: false
   # Pearl in the ring
   - shape: sphere
+    material: pearl
     pos: [-0.54, 2.36, 0.20]
     radius: 0.07
     mirror: false
+  # Dark hem, a gold sash and glowing eyes under the hood
+  - shape: ellipsoid
+    pos: [0, 0.22, 0]
+    radii: [0.56, 0.24, 0.56]
+    op: paint
+    mirror: false
+    material: robe_dark
+  - shape: torus
+    pos: [0, 1.1, 0]
+    radius: 0.36
+    tubeRadius: 0.08
+    op: paint
+    mirror: false
+    material: gold
+  - shape: sphere
+    pos: [0.08, 1.78, 0.2]
+    radius: 0.05
+    op: paint
+    material: eye

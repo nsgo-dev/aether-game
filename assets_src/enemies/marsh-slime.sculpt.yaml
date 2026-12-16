@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 900 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 900 -color-texture 256
 version: 1
 name: marsh-slime
 resolution: 44
@@ -6,19 +6,29 @@ smoothness: 0.12
 mirror: x
 color: '#5fae7a'
 roughness: 0.35
+materials:
+  - {name: bog, color: '#5fae7a'}
+  - {name: bog_deep, color: '#2f6e52'}
+  - {name: lily, color: '#7fc24e'}
+  - {name: bloom, color: '#f6a8c8'}
+  - {name: bubble, color: '#c8f2d8', roughness: 0.15}
+  - {name: eye, color: '#123a28'}
 primitives:
   # Wide flat puddle body
   - shape: ellipsoid
+    material: bog
     pos: [0, 0.32, 0]
     radii: [0.92, 0.36, 0.86]
     mirror: false
   - shape: ellipsoid
+    material: bog
     pos: [0, 0.56, 0.04]
     radii: [0.56, 0.30, 0.52]
     mirror: false
     k: 0.16
   # Lily pad hat with its notch
   - shape: ellipsoid
+    material: lily
     pos: [0, 0.86, -0.04]
     radii: [0.50, 0.05, 0.48]
     k: 0.05
@@ -31,10 +41,12 @@ primitives:
     mirror: false
   # Marsh gas bubbles on the flanks
   - shape: sphere
+    material: bubble
     pos: [0.70, 0.46, -0.30]
     radius: 0.14
     k: 0.06
   - shape: sphere
+    material: bubble
     pos: [0.52, 0.62, -0.52]
     radius: 0.09
     k: 0.05
@@ -44,3 +56,21 @@ primitives:
     radius: 0.09
     op: subtract
     k: 0.03
+  # Murky lower body, a pink lily bloom on the pad and dark eye hollows
+  - shape: ellipsoid
+    pos: [0, 0.08, 0]
+    radii: [0.95, 0.16, 0.95]
+    op: paint
+    mirror: false
+    material: bog_deep
+  - shape: sphere
+    pos: [0.2, 0.96, -0.2]
+    radius: 0.16
+    op: paint
+    mirror: false
+    material: bloom
+  - shape: sphere
+    pos: [0.24, 0.48, 0.8]
+    radius: 0.13
+    op: paint
+    material: eye

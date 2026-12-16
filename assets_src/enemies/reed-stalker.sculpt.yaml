@@ -1,4 +1,4 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -color-texture 256
 version: 1
 name: reed-stalker
 resolution: 54
@@ -6,19 +6,28 @@ smoothness: 0.10
 mirror: x
 color: '#6f9a4a'
 roughness: 0.6
+materials:
+  - {name: fur, color: '#7a9a46'}
+  - {name: fur_dark, color: '#3f5a26'}
+  - {name: belly, color: '#d6dca0'}
+  - {name: reed, color: '#c8b46a'}
+  - {name: eye, color: '#ffd84a', roughness: 0.2}
 primitives:
   # Lean crouching feline body
   - shape: ellipsoid
+    material: fur
     pos: [0, 0.72, -0.06]
     radii: [0.32, 0.30, 0.78]
     mirror: false
   # Low wedge head with ears
   - shape: ellipsoid
+    material: fur
     pos: [0, 0.86, 0.86]
     radii: [0.22, 0.18, 0.30]
     k: 0.08
     mirror: false
   - shape: capsule
+    material: fur_dark
     a: [0.12, 1.00, 0.80]
     b: [0.18, 1.22, 0.70]
     radius: 0.05
@@ -26,17 +35,20 @@ primitives:
     k: 0.03
   # Long legs, coiled to spring
   - shape: capsule
+    material: fur
     a: [0.22, 0.64, 0.42]
     b: [0.28, 0.06, 0.58]
     radius: 0.08
     radiusB: 0.06
     k: 0.05
   - shape: capsule
+    material: fur
     a: [0.22, 0.66, -0.50]
     b: [0.30, 0.30, -0.70]
     radius: 0.10
     k: 0.05
   - shape: capsule
+    material: fur_dark
     a: [0.30, 0.30, -0.70]
     b: [0.28, 0.06, -0.48]
     radius: 0.07
@@ -44,6 +56,7 @@ primitives:
     k: 0.04
   # Reed-blade spines along the back
   - shape: capsule
+    material: reed
     a: [0, 0.94, 0.10]
     b: [0, 1.36, -0.10]
     radius: 0.08
@@ -51,6 +64,7 @@ primitives:
     k: 0.03
     mirror: false
   - shape: capsule
+    material: reed
     a: [0.08, 0.94, -0.24]
     b: [0.14, 1.30, -0.48]
     radius: 0.07
@@ -58,9 +72,34 @@ primitives:
     k: 0.03
   # Whip tail
   - shape: tube
+    material: fur_dark
     k: 0.05
     mirror: false
     points:
       - {pos: [0, 0.76, -0.80], radius: 0.08}
       - {pos: [0, 0.94, -1.24], radius: 0.05}
       - {pos: [0, 1.20, -1.48], radius: 0.02}
+  # Dark stripes across the back, a pale belly and yellow eyes
+  - shape: box
+    pos: [0, 0.98, 0.2]
+    size: [0.8, 0.3, 0.14]
+    op: paint
+    mirror: false
+    material: fur_dark
+  - shape: box
+    pos: [0, 0.98, -0.3]
+    size: [0.8, 0.3, 0.14]
+    op: paint
+    mirror: false
+    material: fur_dark
+  - shape: ellipsoid
+    pos: [0, 0.48, 0]
+    radii: [0.34, 0.14, 0.7]
+    op: paint
+    mirror: false
+    material: belly
+  - shape: sphere
+    pos: [0.12, 0.92, 1.1]
+    radius: 0.06
+    op: paint
+    material: eye
