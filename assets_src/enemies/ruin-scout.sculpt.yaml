@@ -1,104 +1,77 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -color-texture 256
+# kiln-flags: -center -ground -smooth 2 -target-tris 4200 -color-texture 512
+# Ruin sentinel, the Windrise Plains spearman, facing +Z: an animated stone soldier in weathered bronze armour standing guard, with a crested helm and glowing visor, layered pauldrons, a breastplate with a glowing sigil, bracers, greaves and tassets over a red tabard, a round shield with a gold rim and boss on the left arm and a spear with a crossguard and red tassel in the right hand, about 1.5 x 2.9 x 0.9 m.
 version: 1
 name: ruin-scout
-resolution: 52
-smoothness: 0.10
+resolution: 104
+smoothness: 0.05
 mirror: x
-color: '#b9a98a'
+color: '#b8ab92'
 roughness: 0.6
 materials:
-  - {name: stone, color: '#bfae8c'}
-  - {name: stone_dark, color: '#8c7d64'}
-  - {name: bronze, color: '#8a6a3e', roughness: 0.35, metallic: 0.5}
-  - {name: glow, color: '#86e4ff', roughness: 0.2}
-  - {name: shield, color: '#5f7f98'}
-  - {name: gold, color: '#d9b866', roughness: 0.3, metallic: 0.5}
-  - {name: wood, color: '#76563a'}
-  - {name: steel, color: '#d4dde3', roughness: 0.25, metallic: 0.6}
+  - {name: stone, color: '#bdb097'}
+  - {name: stone_dark, color: '#7e725f'}
+  - {name: bronze, color: '#a07a46', roughness: 0.35, metallic: 0.55}
+  - {name: bronze_dark, color: '#5f4529', roughness: 0.4, metallic: 0.5}
+  - {name: gold, color: '#e4c06a', roughness: 0.28, metallic: 0.6}
+  - {name: cloth, color: '#a8302a'}
+  - {name: shield, color: '#3d6a94'}
+  - {name: wood, color: '#6c4a2e'}
+  - {name: steel, color: '#dfe6ea', roughness: 0.22, metallic: 0.65}
+  - {name: glow, color: '#86eaff', roughness: 0.2}
 primitives:
-  # Weathered stone torso and hips, with a bronze belt
-  - shape: ellipsoid
-    pos: [0, 1.22, 0]
-    radii: [0.42, 0.50, 0.30]
+  # Feet and greaved shins
+  - {name: foot, shape: box, pos: [0.19, 0.06, 0.06], size: [0.2, 0.12, 0.34], round: 0.05, material: bronze_dark, k: 0.03}
+  - {name: shin, shape: capsule, a: [0.19, 0.12, 0.0], b: [0.18, 0.62, 0.02], radius: 0.1, radiusB: 0.12, material: stone_dark, k: 0.04}
+  - {name: greave, shape: ellipsoid, pos: [0.18, 0.4, 0.08], radii: [0.12, 0.22, 0.08], material: bronze, k: 0.02}
+  - {name: knee, shape: sphere, pos: [0.18, 0.65, 0.06], radius: 0.11, material: bronze, k: 0.03}
+  # Thighs, pelvis and belt
+  - {name: thigh, shape: capsule, a: [0.18, 0.66, 0.02], b: [0.15, 1.04, 0.0], radius: 0.13, radiusB: 0.15, material: stone, k: 0.05}
+  - {name: pelvis, shape: ellipsoid, pos: [0, 1.08, 0], radii: [0.29, 0.15, 0.19], mirror: false, material: stone_dark, k: 0.06}
+  - {name: belt, shape: torus, pos: [0, 1.16, 0], radius: 0.27, tubeRadius: 0.045, mirror: false, material: bronze_dark, k: 0.02}
+  - {name: buckle, shape: box, pos: [0, 1.16, 0.26], size: [0.1, 0.09, 0.05], round: 0.02, mirror: false, material: gold, k: 0.01}
+  # Red tabard down the front and tassets over the hips
+  - {name: tabard, shape: box, pos: [0, 0.86, 0.19], size: [0.22, 0.52, 0.05], round: 0.02, rot: [-0.12, 0, 0], mirror: false, material: cloth, k: 0.02}
+  - {name: tasset_front, shape: box, pos: [0.17, 0.95, 0.15], size: [0.17, 0.26, 0.05], round: 0.02, rot: [-0.18, 0, -0.12], material: bronze, k: 0.02}
+  - {name: tasset_side, shape: box, pos: [0.3, 0.96, 0.0], size: [0.05, 0.25, 0.22], round: 0.02, rot: [0, 0, -0.18], material: bronze, k: 0.02}
+  # Torso: stone waist, broad chest and a bronze breastplate with a glowing sigil
+  - {name: waist, shape: ellipsoid, pos: [0, 1.36, 0], radii: [0.26, 0.24, 0.18], mirror: false, material: stone, k: 0.06}
+  - {name: chest, shape: ellipsoid, pos: [0, 1.58, 0.0], radii: [0.36, 0.24, 0.22], mirror: false, material: stone, k: 0.06}
+  - {name: breastplate, shape: ellipsoid, pos: [0, 1.6, 0.07], radii: [0.31, 0.2, 0.18], mirror: false, material: bronze, k: 0.02}
+  - {name: sigil, shape: sphere, pos: [0, 1.58, 0.27], radius: 0.07, mirror: false, op: paint, material: glow}
+  - {name: plate_rim, shape: torus, pos: [0, 1.36, 0.03], radius: 0.24, tubeRadius: 0.03, mirror: false, material: bronze_dark, k: 0.01}
+  # Neck, crested helm with cheek guards, face guard and glowing visor
+  - {name: neck, shape: capsule, a: [0, 1.74, 0], b: [0, 1.88, 0], radius: 0.08, mirror: false, material: stone_dark, k: 0.03}
+  - {name: helm, shape: ellipsoid, pos: [0, 2.0, 0.0], radii: [0.17, 0.19, 0.19], mirror: false, material: bronze, k: 0.03}
+  - {name: helm_brim, shape: torus, pos: [0, 2.04, 0.0], radius: 0.17, tubeRadius: 0.025, mirror: false, material: bronze_dark, k: 0.01}
+  - {name: face_guard, shape: box, pos: [0, 1.95, 0.12], size: [0.24, 0.17, 0.1], round: 0.04, mirror: false, material: bronze, k: 0.02}
+  - {name: cheek_guard, shape: ellipsoid, pos: [0.14, 1.94, 0.05], radii: [0.05, 0.11, 0.1], material: bronze_dark, k: 0.02}
+  - {name: visor, shape: box, pos: [0, 1.99, 0.19], size: [0.22, 0.07, 0.07], round: 0.02, mirror: false, material: glow, k: 0.005}
+  - name: crest
+    shape: tube
     mirror: false
-    material: stone
-  - shape: ellipsoid
-    pos: [0, 0.78, 0]
-    radii: [0.34, 0.20, 0.26]
-    mirror: false
-    k: 0.08
-    material: stone_dark
-  - shape: box
-    pos: [0, 0.9, 0]
-    size: [0.9, 0.1, 0.8]
-    mirror: false
-    op: paint
-    material: bronze
-  # Blocky bronze helm with a glowing visor slit
-  - shape: box
-    pos: [0, 1.88, 0.02]
-    size: [0.40, 0.36, 0.38]
-    round: 0.08
-    k: 0.06
-    mirror: false
-    material: bronze
-  - shape: box
-    pos: [0, 1.90, 0.22]
-    size: [0.30, 0.05, 0.10]
-    op: subtract
-    k: 0.01
-    mirror: false
-  - shape: box
-    pos: [0, 1.90, 0.22]
-    size: [0.36, 0.14, 0.3]
-    op: paint
-    mirror: false
-    material: glow
-  # Legs
-  - shape: capsule
-    a: [0.18, 0.70, 0]
-    b: [0.22, 0.10, 0.02]
-    radius: 0.13
-    radiusB: 0.11
-    k: 0.06
-    material: stone_dark
-  # Bronze shoulder plates and stone arms
-  - shape: ellipsoid
-    pos: [0.50, 1.56, 0]
-    radii: [0.20, 0.14, 0.20]
-    k: 0.06
-    material: bronze
-  - shape: capsule
-    a: [0.52, 1.46, 0]
-    b: [0.62, 1.00, 0.16]
-    radius: 0.10
-    radiusB: 0.09
-    k: 0.06
-    material: stone
-  # Round shield on the left arm (mirrored to both, the right one is the buckler) with a gold boss
-  - shape: ellipsoid
-    pos: [0.74, 1.10, 0.30]
-    radii: [0.08, 0.34, 0.34]
-    k: 0.04
-    material: shield
-  - shape: sphere
-    pos: [0.82, 1.10, 0.30]
-    radius: 0.12
-    op: paint
-    material: gold
-  # Wooden spear shaft held upright in front with a steel head
-  - shape: capsule
-    a: [0, 0.20, 0.42]
-    b: [0, 2.40, 0.42]
-    radius: 0.07
+    material: cloth
     k: 0.02
-    mirror: false
-    material: wood
-  - shape: capsule
-    a: [0, 2.36, 0.42]
-    b: [0, 2.68, 0.42]
-    radius: 0.12
-    radiusB: 0.04
-    k: 0.02
-    mirror: false
-    material: steel
+    points:
+      - {pos: [0, 2.16, 0.14], radius: 0.035}
+      - {pos: [0, 2.25, 0.0], radius: 0.055}
+      - {pos: [0, 2.22, -0.16], radius: 0.05}
+      - {pos: [0, 2.08, -0.28], radius: 0.03}
+  # Layered pauldrons, stone upper arms, bronze bracers and stone hands
+  - {name: pauldron, shape: ellipsoid, pos: [0.39, 1.74, 0.0], radii: [0.17, 0.075, 0.16], rot: [0, 0, -0.4], material: bronze, k: 0.03}
+  - {name: pauldron_lower, shape: ellipsoid, pos: [0.45, 1.65, 0.0], radii: [0.14, 0.065, 0.15], rot: [0, 0, -0.6], material: bronze_dark, k: 0.02}
+  - {name: upper_arm, shape: capsule, a: [0.42, 1.64, 0.0], b: [0.5, 1.36, 0.05], radius: 0.085, radiusB: 0.08, material: stone, k: 0.04}
+  - {name: elbow, shape: sphere, pos: [0.5, 1.34, 0.06], radius: 0.085, material: stone_dark, k: 0.03}
+  - {name: bracer, shape: capsule, a: [0.5, 1.32, 0.08], b: [0.48, 1.12, 0.22], radius: 0.085, radiusB: 0.08, material: bronze, k: 0.03}
+  - {name: hand, shape: sphere, pos: [0.47, 1.07, 0.26], radius: 0.075, material: stone_dark, k: 0.03}
+  # Round shield on the left arm: painted field, gold rim and boss
+  - {name: shield, shape: ellipsoid, pos: [0.5, 1.2, 0.38], radii: [0.4, 0.4, 0.055], rot: [0, 0.15, 0], mirror: false, material: shield, k: 0.02}
+  - {name: shield_rim, shape: torus, pos: [0.5, 1.2, 0.38], radius: 0.39, tubeRadius: 0.04, rot: [1.5708, 0, 0.15], mirror: false, material: gold, k: 0.01}
+  - {name: shield_boss, shape: sphere, pos: [0.51, 1.2, 0.43], radius: 0.09, mirror: false, material: gold, k: 0.02}
+  # Spear in the right hand: wooden shaft, bronze crossguard, red tassel and a steel leaf blade
+  - {name: shaft, shape: capsule, a: [-0.47, 0.04, 0.26], b: [-0.47, 2.56, 0.26], radius: 0.035, mirror: false, material: wood, k: 0.01}
+  - {name: shaft_cap, shape: sphere, pos: [-0.47, 0.06, 0.26], radius: 0.05, mirror: false, material: bronze_dark, k: 0.01}
+  - {name: crossguard, shape: capsule, a: [-0.57, 2.5, 0.26], b: [-0.37, 2.5, 0.26], radius: 0.03, mirror: false, material: bronze, k: 0.01}
+  - {name: tassel, shape: ellipsoid, pos: [-0.47, 2.4, 0.26], radii: [0.06, 0.1, 0.06], mirror: false, material: cloth, k: 0.02}
+  - {name: blade, shape: ellipsoid, pos: [-0.47, 2.72, 0.26], radii: [0.075, 0.22, 0.04], mirror: false, material: steel, k: 0.01}
+  # A glowing crack through the stone
+  - {name: crack_thigh, shape: box, pos: [0.19, 0.86, 0.13], size: [0.06, 0.2, 0.14], rot: [0, 0, -0.4], op: paint, material: glow}
