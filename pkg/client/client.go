@@ -60,6 +60,9 @@ type Session struct {
 	ackOnInput         bool
 	pendingSnapshotAck uint64
 	lastInputAt        time.Time
+	repeatInput        bool // the server accepts the previous input echoed in each MsgInput (ExtTagInputRepeatOnInput)
+	lastInput          protocol.Input
+	lastInputValid     bool
 	worldProgressAt    time.Time
 	// pred predicts the local player's position from the inputs the server has not acknowledged yet; interp buffers snapshot positions to draw everything else InterpolationDelay behind the server.
 	pred   predictor
@@ -165,6 +168,7 @@ func (s *Session) rawBase(delta []byte) []byte {
 func (s *Session) clearRaws() {
 	s.pendingSnapshotAck = 0
 	s.lastInputAt = time.Time{}
+	s.lastInputValid = false
 	for i := range s.raws {
 		s.raws[i].tick = 0
 		s.raws[i].buf = s.raws[i].buf[:0]
@@ -221,8 +225,10 @@ func (s *Session) poll(sendingInput bool) {
 				}
 				// A new seat starts a new input stream for the server: nothing sent before it will be acknowledged.
 				s.pred.reset()
+				s.lastInputValid = false
 				s.welcome = w
 				_, s.ackOnInput = protocol.ExtGet(w.Ext, protocol.ExtTagSnapshotAckOnInput)
+				_, s.repeatInput = protocol.ExtGet(w.Ext, protocol.ExtTagInputRepeatOnInput)
 				s.hasWelcome = true
 				s.hasReject = false
 				s.moving = false
@@ -351,7 +357,7 @@ func (s *Session) poll(sendingInput bool) {
 	}
 }
 
-// Step sends the initial Join handshake if needed, drains incoming packets and transmits one Input frame once seated in a room.
+// Step sends the initial Join handshake if needed, drains incoming packets and transmits one Input frame once seated in a room. When the server advertises ExtTagInputRepeatOnInput and the previous input carried movement or an action, that input is echoed inside the new frame so losing one unreliable packet does not drop its command.
 func (s *Session) Step(in protocol.Input) error {
 	s.poll(true)
 
@@ -389,12 +395,22 @@ func (s *Session) Step(in protocol.Input) error {
 	if s.hasSnapshot && !s.moving {
 		s.pred.push(in.Seq, in.MoveX, in.MoveZ, float32(s.tickDur().Seconds()), s.lastInputAt)
 	}
+	payload := protocol.EncodeInput(in)
+	if s.repeatInput && s.lastInputValid && inputWorthRepeating(s.lastInput) {
+		payload = protocol.EncodeInputRepeat(in, s.lastInput)
+	}
+	s.lastInput = in
+	s.lastInputValid = true
 	s.mu.Unlock()
 
-	payload := protocol.EncodeInput(in)
 	err := s.tr.Send(s.serverPeer, netplay.ChannelUnreliable, payload)
 	s.recordSendErr(err)
 	return err
+}
+
+// inputWorthRepeating reports whether an input carries movement or an action whose loss would drop a step or a press.
+func inputWorthRepeating(in protocol.Input) bool {
+	return in.MoveX != 0 || in.MoveZ != 0 || in.Yaw != 0 || in.TargetID != 0 || in.AllyTarget != 0 || in.CastSlot != 0 || in.Flags != 0
 }
 
 func (s *Session) recordSendErr(err error) {

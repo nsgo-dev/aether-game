@@ -147,6 +147,46 @@ func TestMovementStopAppliesPendingMove(t *testing.T) {
 	})
 }
 
+// TestReorderedMovesAndRepeats checks that an identical consecutive move arriving after the newer one still runs both steps over two ticks, and that the client's repeated packet for a queued sequence is ignored instead of consuming another tick.
+func TestReorderedMovesAndRepeats(t *testing.T) {
+	const peer = netplay.PeerID(1)
+	t.Run("reordered identical moves", func(t *testing.T) {
+		w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
+		p := w.players[peer]
+		z0 := p.z
+		w.ApplyInput(peer, protocol.Input{Seq: 2, MoveZ: -1})
+		w.ApplyInput(peer, protocol.Input{Seq: 1, MoveZ: -1})
+		w.Step()
+		step := z0 - p.z
+		if p.ackSeq != 1 || step <= 0 {
+			t.Fatalf("first tick ack %d moved %v, want ack 1 and one step", p.ackSeq, step)
+		}
+		w.Step()
+		if p.ackSeq != 2 {
+			t.Fatalf("second tick ack %d, want 2", p.ackSeq)
+		}
+		if diff := (p.z - (z0 - 2*step)); diff > 0.001 || diff < -0.001 {
+			t.Fatalf("two reordered moves moved to z=%v, want two steps to %v", p.z, z0-2*step)
+		}
+	})
+	t.Run("repeated pending input", func(t *testing.T) {
+		w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{peer: "Walker"})
+		p := w.players[peer]
+		z0 := p.z
+		w.ApplyInput(peer, protocol.Input{Seq: 1, MoveZ: -1})
+		w.ApplyInput(peer, protocol.Input{Seq: 1, MoveZ: -1})
+		w.Step()
+		step := z0 - p.z
+		if p.ackSeq != 1 || step <= 0 || p.hasInput {
+			t.Fatalf("repeated pending input: ack %d, moved %v, pending %v", p.ackSeq, step, p.hasInput)
+		}
+		w.Step()
+		if p.z != z0-step {
+			t.Fatal("repeated input moved a second time")
+		}
+	})
+}
+
 func TestMovementBurstInterruptedByRootOrLatePress(t *testing.T) {
 	const peer = netplay.PeerID(1)
 	for _, root := range []bool{false, true} {

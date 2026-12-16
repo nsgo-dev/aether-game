@@ -192,6 +192,7 @@ func fuzzSeeds() map[string][][]byte {
 			protocol.EncodeInput(protocol.Input{Seq: 4, MoveX: 0.7, MoveZ: -0.7, Yaw: 1.2, TargetID: 9, CastSlot: 2, Flags: 1}),
 			protocol.EncodeInput(protocol.Input{Seq: 5, MoveX: nan, MoveZ: inf, Yaw: -inf}),
 			protocol.EncodeInput(protocol.Input{Seq: 6, MoveX: 4, MoveZ: -4}),
+			protocol.EncodeInputRepeat(protocol.Input{Seq: 8, MoveX: 1, SnapshotAck: 12}, protocol.Input{Seq: 7, MoveZ: 1}),
 		},
 		"FuzzDecodeSnapshot": {
 			protocol.EncodeSnapshot(hub),
@@ -439,7 +440,13 @@ func FuzzDecodeInput(f *testing.F) {
 			return
 		}
 		assertFinite(t, v)
-		roundTrip(t, v, protocol.EncodeInput, protocol.DecodeInput)
+		encode := func(m protocol.Input) []byte {
+			if m.HasPrev {
+				return protocol.EncodeInputRepeat(m, m.Prev.Input())
+			}
+			return protocol.EncodeInput(m)
+		}
+		roundTrip(t, v, encode, protocol.DecodeInput)
 	})
 }
 

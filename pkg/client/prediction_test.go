@@ -312,6 +312,69 @@ func TestSnapshotReceiptOnInput(t *testing.T) {
 	}
 }
 
+// TestSessionRepeatsPreviousInput checks that the session echoes the previous input that carried movement or an action inside the next packet when the server advertises ExtTagInputRepeatOnInput, skips the echo after a stop, and forgets it when a new Welcome restarts the input stream.
+func TestSessionRepeatsPreviousInput(t *testing.T) {
+	link := &lagLink{now: time.Unix(100, 0)}
+	client, server := &lagEnd{l: link, client: true}, &lagEnd{l: link}
+	s := NewSession(client, 1, Options{Name: "Traveler"})
+	defer s.Close()
+	s.clock = func() time.Time { return link.now }
+	send := func(raw []byte) {
+		t.Helper()
+		if err := server.Send(2, netplay.ChannelUnreliable, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Step(protocol.Input{}); err != nil {
+		t.Fatal(err)
+	}
+	link.toServer = nil
+	repeatExt := []protocol.ExtField{{Tag: protocol.ExtTagInputRepeatOnInput}}
+	send(protocol.EncodeWelcome(protocol.Welcome{RoomID: 7, PeerID: 2, TickRate: 30, Ext: repeatExt}))
+	step := func(in protocol.Input) protocol.Input {
+		t.Helper()
+		if err := s.Step(in); err != nil {
+			t.Fatal(err)
+		}
+		if len(link.toServer) != 1 {
+			t.Fatalf("got %d packets, want a single input", len(link.toServer))
+		}
+		got, err := protocol.DecodeInput(link.toServer[0].payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link.toServer = nil
+		return got
+	}
+	if got := step(protocol.Input{MoveZ: 1}); got.Seq != 1 || got.HasPrev {
+		t.Fatalf("first move = %+v, want sequence 1 with no echo", got)
+	}
+	if got := step(protocol.Input{MoveZ: 1}); got.Seq != 2 || !got.HasPrev || got.Prev.Seq != 1 || got.Prev.MoveZ != 1 {
+		t.Fatalf("second move = %+v, want the first move echoed at sequence 2", got)
+	}
+	if got := step(protocol.Input{}); got.Seq != 3 || !got.HasPrev || got.Prev.Seq != 2 {
+		t.Fatalf("stop = %+v, want the last move echoed at sequence 3", got)
+	}
+	if got := step(protocol.Input{MoveX: 1}); got.Seq != 4 || got.HasPrev {
+		t.Fatalf("move after a stop = %+v, want no echo of the stop", got)
+	}
+	if got := step(protocol.Input{MoveX: 1}); got.Seq != 5 || !got.HasPrev || got.Prev.Seq != 4 || got.Prev.MoveX != 1 {
+		t.Fatalf("repeated move = %+v, want input 4 echoed at sequence 5", got)
+	}
+	send(protocol.EncodeWelcome(protocol.Welcome{RoomID: 8, PeerID: 2, TickRate: 30, Ext: repeatExt}))
+	if got := step(protocol.Input{MoveX: 1}); got.Seq != 6 || got.HasPrev {
+		t.Fatalf("first move in the new room = %+v, want no echo across rooms", got)
+	}
+	// An older server without the extension gets the plain input packet.
+	link.toServer = nil
+	send(protocol.EncodeWelcome(protocol.Welcome{RoomID: 9, PeerID: 2, TickRate: 30}))
+	first := step(protocol.Input{MoveX: 1})
+	second := step(protocol.Input{MoveX: 1})
+	if first.Seq != 7 || second.Seq != 8 || second.HasPrev {
+		t.Fatalf("legacy server got %+v then %+v, want plain inputs without echo", first, second)
+	}
+}
+
 // predictionRun drives a real hub World and a Session over a lagLink for the scripted walk and returns, per client input, how far the predicted position was from the position the server actually gave the player once it applied that input, plus how far behind the newest received snapshot was.
 type predictionRun struct {
 	predErr   []float64 // |prediction after sending input n - server position after applying n|
@@ -340,7 +403,7 @@ func runPrediction(t *testing.T, base, jitter time.Duration, seed uint64, dropEv
 	sess := NewSession(cli, 1, Options{Room: "lag", Name: "Wanderer"})
 	sess.clock = func() time.Time { return link.now }
 	sess.joinSent = true
-	_ = srv.Send(2, netplay.ChannelReliableOrdered, protocol.EncodeWelcome(protocol.Welcome{RoomID: 1, PeerID: 2, TickRate: sim.DefaultTickRate}))
+	_ = srv.Send(2, netplay.ChannelReliableOrdered, protocol.EncodeWelcome(protocol.Welcome{RoomID: 1, PeerID: 2, TickRate: sim.DefaultTickRate, Ext: []protocol.ExtField{{Tag: protocol.ExtTagInputRepeatOnInput}}}))
 
 	tick := time.Second / sim.DefaultTickRate
 	truth := map[uint32][2]float32{}
@@ -368,6 +431,9 @@ func runPrediction(t *testing.T, base, jitter time.Duration, seed uint64, dropEv
 				}
 				if len(pkt.Payload) > 0 && pkt.Payload[0] == protocol.MsgInput {
 					if in, err := protocol.DecodeInput(pkt.Payload); err == nil {
+						if in.HasPrev {
+							w.ApplyInput(2, in.Prev.Input())
+						}
 						w.ApplyInput(2, in)
 					}
 				}

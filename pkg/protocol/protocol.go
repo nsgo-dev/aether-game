@@ -913,6 +913,26 @@ type Input struct {
 	CastSlot    uint8 // 0 = none, 1..4 = ability slot
 	Flags       uint8
 	SnapshotAck uint64 // Newest decoded snapshot tick in this room, zero when omitted.
+	// Prev is the immediately preceding input repeated inside this packet when the server advertises ExtTagInputRepeatOnInput, so losing one unreliable packet does not drop its command.
+	Prev    InputEcho
+	HasPrev bool
+}
+
+// InputEcho carries the wire fields of the input repeated in a following MsgInput; its sequence is always the one before the carrying packet's sequence.
+type InputEcho struct {
+	Seq        uint32
+	MoveX      float32
+	MoveZ      float32
+	Yaw        float32
+	TargetID   uint32
+	AllyTarget uint32
+	CastSlot   uint8
+	Flags      uint8
+}
+
+// Input returns the echoed input as a protocol.Input (without a snapshot receipt).
+func (e InputEcho) Input() Input {
+	return Input{Seq: e.Seq, MoveX: e.MoveX, MoveZ: e.MoveZ, Yaw: e.Yaw, TargetID: e.TargetID, AllyTarget: e.AllyTarget, CastSlot: e.CastSlot, Flags: e.Flags}
 }
 
 // BossSnapshot describes the authoritative boss state and active floor telegraph for one tick.
@@ -1732,6 +1752,33 @@ func DecodeWelcome(data []byte) (Welcome, error) {
 	}, nil
 }
 
+// inputEchoLen is the size of the repeated predecessor block appended by EncodeInputRepeat.
+const inputEchoLen = 26
+
+// EncodeInputRepeat encodes m with prev appended as the repeated predecessor its immediately preceding sequence. The layout is fixed at 61 bytes: the 27-byte header, the snapshot tick at offsets 27..34 (zero when unused) and the echoed input at offsets 35..60. Only send it to a server that advertised ExtTagInputRepeatOnInput.
+func EncodeInputRepeat(m Input, prev Input) []byte {
+	buf := make([]byte, 35+inputEchoLen)
+	buf[0] = MsgInput
+	binary.LittleEndian.PutUint32(buf[1:5], m.Seq)
+	binary.LittleEndian.PutUint32(buf[5:9], math.Float32bits(m.MoveX))
+	binary.LittleEndian.PutUint32(buf[9:13], math.Float32bits(m.MoveZ))
+	binary.LittleEndian.PutUint32(buf[13:17], math.Float32bits(m.Yaw))
+	binary.LittleEndian.PutUint32(buf[17:21], m.TargetID)
+	binary.LittleEndian.PutUint32(buf[21:25], m.AllyTarget)
+	buf[25] = m.CastSlot
+	buf[26] = m.Flags
+	binary.LittleEndian.PutUint64(buf[27:35], m.SnapshotAck)
+	binary.LittleEndian.PutUint32(buf[35:39], prev.Seq)
+	binary.LittleEndian.PutUint32(buf[39:43], math.Float32bits(prev.MoveX))
+	binary.LittleEndian.PutUint32(buf[43:47], math.Float32bits(prev.MoveZ))
+	binary.LittleEndian.PutUint32(buf[47:51], math.Float32bits(prev.Yaw))
+	binary.LittleEndian.PutUint32(buf[51:55], prev.TargetID)
+	binary.LittleEndian.PutUint32(buf[55:59], prev.AllyTarget)
+	buf[59] = prev.CastSlot
+	buf[60] = prev.Flags
+	return buf
+}
+
 // EncodeInput leaves the legacy 27-byte packet intact unless the server accepts a snapshot receipt on this input.
 func EncodeInput(m Input) []byte {
 	size := 27
@@ -1775,7 +1822,7 @@ func DecodeInput(data []byte) (Input, error) {
 	if !isFinite(mx) || !isFinite(mz) || !isFinite(yaw) {
 		return Input{}, ErrInvalidFloat
 	}
-	return Input{
+	out := Input{
 		Seq:         binary.LittleEndian.Uint32(data[1:5]),
 		MoveX:       mx,
 		MoveZ:       mz,
@@ -1785,7 +1832,33 @@ func DecodeInput(data []byte) (Input, error) {
 		CastSlot:    data[25],
 		Flags:       data[26],
 		SnapshotAck: snapshotAck,
-	}, nil
+	}
+	if len(data) > 35 {
+		if len(data) < 35+inputEchoLen {
+			return Input{}, ErrTruncated
+		}
+		pmx := math.Float32frombits(binary.LittleEndian.Uint32(data[39:43]))
+		pmz := math.Float32frombits(binary.LittleEndian.Uint32(data[43:47]))
+		pyaw := math.Float32frombits(binary.LittleEndian.Uint32(data[47:51]))
+		if !isFinite(pmx) || !isFinite(pmz) || !isFinite(pyaw) {
+			return Input{}, ErrInvalidFloat
+		}
+		out.HasPrev = true
+		out.Prev = InputEcho{
+			Seq:        binary.LittleEndian.Uint32(data[35:39]),
+			MoveX:      pmx,
+			MoveZ:      pmz,
+			Yaw:        pyaw,
+			TargetID:   binary.LittleEndian.Uint32(data[51:55]),
+			AllyTarget: binary.LittleEndian.Uint32(data[55:59]),
+			CastSlot:   data[59],
+			Flags:      data[60],
+		}
+		if out.Prev.Seq+1 != out.Seq {
+			return Input{}, ErrBadMessage
+		}
+	}
+	return out, nil
 }
 
 // EncodeSnapshot serializes an authoritative room Snapshot into a newly allocated buffer.

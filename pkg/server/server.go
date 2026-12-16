@@ -576,6 +576,7 @@ func (s *Server) sendWelcome(peer netplay.PeerID, roomID uint64) {
 			{Tag: protocol.ExtTagServerTime, Data: protocol.AppendServerTime(nil, now.UnixMilli())},
 			{Tag: protocol.ExtTagWorldClock, Data: protocol.AppendWorldClock(nil, sim.WorldClockAt(now, s.cfg.DayCycle))},
 			{Tag: protocol.ExtTagSnapshotAckOnInput},
+			{Tag: protocol.ExtTagInputRepeatOnInput},
 		},
 	})
 	if err := sendControl(s.Host.Transport, peer, welcome); err == nil {
@@ -1546,6 +1547,10 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 						if in, err := protocol.DecodeInput(pkt.Payload); err == nil {
 							if in.SnapshotAck != 0 {
 								snaps.ack(m, in.SnapshotAck)
+							}
+							if in.HasPrev {
+								// The client echoes its previous input in this packet so one lost packet does not drop its step; apply it first, as if it had arrived on time.
+								world.ApplyInput(m, in.Prev.Input())
 							}
 							world.ApplyInput(m, in)
 						}
