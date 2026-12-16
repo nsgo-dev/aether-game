@@ -1203,14 +1203,14 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		in = p.pendingInput
 		paired := p.pairedMove && !blocked
 		switch {
-		case p.hasQueued && pureStop(p.queuedInput):
+		case p.hasQueued && pureStop(p.queuedInput) && !paired:
 			// A stop arrived while the pending move still had a step to apply: apply that move now and acknowledge the stop in the same tick, so no step the client predicted is lost and the stop is not delayed.
 			in.Seq = p.queuedInput.Seq
 			p.queuedInput = protocol.Input{}
 			p.hasQueued = false
 			p.hasInput = false
 			p.pairedMove = false
-		case p.hasQueued:
+		case p.hasQueued && !paired:
 			// A reordered older move ran this tick; the newer move it preceded runs on the next tick.
 			p.pendingInput = p.queuedInput
 			p.queuedInput = protocol.Input{}
