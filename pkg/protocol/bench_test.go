@@ -241,7 +241,8 @@ func TestSnapshotEncodeCeilings(t *testing.T) {
 	}
 	scale := time.Duration(1)
 	if raceEnabled() {
-		scale = 10
+		// The race detector slows the full-hub encode about tenfold on the Windows CI runners (250.3µs and 254µs against a 25µs ceiling), so a 10x scale failed there at random; 20x still catches a twofold regression.
+		scale = 20
 	}
 	for _, c := range []struct {
 		name   string
