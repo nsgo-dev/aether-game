@@ -848,7 +848,7 @@ type Appearance struct {
 	EyeStyle      uint8 `json:"eyeStyle"`                // 0..3 (0=Almond, 1=Gentle, 2=Sharp, 3=Starlight)
 	EyeSize       uint8 `json:"eyeSize"`                 // 0..4 (2 = 1.00x default)
 	SkinTone      uint8 `json:"skinTone"`                // 0..3 (0=Porcelain, 1=Ivory, 2=Peach, 3=Sunlit)
-	OutfitColor   uint8 `json:"outfitColor"`             // 0..11 (12 full 3D wardrobe outfits)
+	OutfitColor   uint8 `json:"outfitColor"`             // 0..OutfitCount-1 (full 3D wardrobe outfits)
 	BodyScale     uint8 `json:"bodyScale"`               // 0..4 (2 = 1.00x default height)
 	CosmeticFlags uint8 `json:"cosmeticFlags,omitempty"` // CosmeticHide* visibility flags
 	WeaponSkin    uint8 `json:"weaponSkin,omitempty"`    // 0=Follow Equipped, 1..6=Transmog Weapon

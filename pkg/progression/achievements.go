@@ -681,7 +681,7 @@ func (p *Profile) ClaimAchievement(idx uint8) (AchievementDef, error) {
 	if def.RewardPet > 0 {
 		p.GrantCapturedBattlePet(def.RewardPet)
 	}
-	if def.RewardOutfit > 0 && def.RewardOutfit <= 12 {
+	if def.RewardOutfit > 0 && int(def.RewardOutfit) <= protocol.OutfitCount {
 		p.UnlockedOutfits |= 1 << (def.RewardOutfit - 1)
 	}
 	p.EvaluateAchievements()
