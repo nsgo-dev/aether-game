@@ -465,12 +465,12 @@ func (p *Profile) SpendCrystals(amount int) error {
 // OutfitCrystalCost returns the canonical server-authoritative Starlight Crystal
 // price required to unlock cosmetic outfit outfitIdx (0..11).
 func OutfitCrystalCost(outfitIdx uint8) int {
-	switch outfitIdx % 12 {
+	switch outfitIdx % protocol.OutfitCount {
 	case 0, 1, 2, 3:
 		return 0
 	case 4, 5, 8, 9:
 		return 600
-	case 6, 7, 10, 11:
+	case 6, 7, 10, 11, 12:
 		return 800
 	default:
 		return 800
@@ -481,7 +481,7 @@ func OutfitCrystalCost(outfitIdx uint8) int {
 // before unlocking cosmetic outfit outfitIdx. Already unlocked outfits cost 0.
 func (p *Profile) UnlockOutfit(outfitIdx uint8) (int, error) {
 	p.EnsureEconomyInitialized()
-	idx := outfitIdx % 12
+	idx := outfitIdx % protocol.OutfitCount
 	if p.UnlockedOutfits&(1<<idx) != 0 {
 		return 0, nil
 	}

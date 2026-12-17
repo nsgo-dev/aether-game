@@ -607,6 +607,9 @@ const (
 // DefaultUnlockedOutfits grants every character the first 4 wardrobe outfits by default.
 const DefaultUnlockedOutfits uint16 = 0x000F
 
+// OutfitCount is the number of wardrobe outfits; OutfitColor indexes them and each has one bit in the uint16 UnlockedOutfits mask, so it must stay at most 16.
+const OutfitCount = 13
+
 // Gear visual bitfield packed into PlayerSnapshot.GearVisual so every client renders
 // equipped weapons, helms, pauldrons, cloaks, and chest/tabard tiers in 3D in real time.
 const (
@@ -873,7 +876,7 @@ func (a Appearance) Normalize() Appearance {
 		a.EyeSize = 2
 	}
 	a.SkinTone %= 4
-	a.OutfitColor %= 12
+	a.OutfitColor %= OutfitCount
 	if a.BodyScale > 4 {
 		a.BodyScale = 2
 	}

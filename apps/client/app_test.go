@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -4438,6 +4439,27 @@ func TestCreationOutfitSwatchesAreUnlockedCatalogEntries(t *testing.T) {
 		}
 		if int(def.id) >= len(aeloriaOutfits) || aeloriaOutfits[def.id].name != def.name || aeloriaOutfits[def.id].topHex != def.topHex {
 			t.Fatalf("swatch %d %s does not map to the same wardrobe catalog entry", def.id, def.name)
+		}
+	}
+}
+
+func TestWardrobeMatchesServerOutfitCatalog(t *testing.T) {
+	if len(aeloriaOutfits) != protocol.OutfitCount || len(progression.OutfitCatalog) != protocol.OutfitCount {
+		t.Fatalf("client wardrobe has %d outfits, server catalog %d, protocol.OutfitCount %d", len(aeloriaOutfits), len(progression.OutfitCatalog), protocol.OutfitCount)
+	}
+	for i, def := range aeloriaOutfits {
+		srv := progression.OutfitCatalog[i]
+		if int(def.id) != i || int(srv.Idx) != i || def.name != srv.Name {
+			t.Errorf("outfit %d: client %d %q, server %d %q", i, def.id, def.name, srv.Idx, srv.Name)
+		}
+		if def.crystalCost != progression.OutfitCrystalCost(uint8(i)) {
+			t.Errorf("outfit %d %s: client price %d, server price %d", i, def.name, def.crystalCost, progression.OutfitCrystalCost(uint8(i)))
+		}
+		if !isKnownOutfitKey(def.modelKey) {
+			t.Errorf("outfit %d %s draws unknown model %q", i, def.name, def.modelKey)
+		}
+		if !slices.Contains(outfitModelKeys, def.modelKey) {
+			t.Errorf("outfit %d %s model %q is not downloaded with the lobby zone", i, def.name, def.modelKey)
 		}
 	}
 }

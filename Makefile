@@ -1,4 +1,4 @@
-.PHONY: kiln-tool install-kiln-skill preview-hub preview-districts build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
+.PHONY: kiln-tool install-kiln-skill preview-hub preview-districts build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-wayfinder pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -82,6 +82,14 @@ pack-hero:
 pack-outfit:
 	@test -n "$(IN)" -a -n "$(OUT)" || { echo "usage: make pack-outfit IN=<kiln assemble -exclude hero output .glb> OUT=apps/client/resources/zones/lobby/wardrobe/outfit_<name>.glb"; exit 2; }
 	go run ./assets_src/wardrobe/pack_outfit.go -in $(IN) -out $(OUT) $(PACK_FLAGS)
+
+# Blender-authored outfits are rebuilt only on demand (not part of build-models), with the Blender version pinned here.
+BLENDER_VERSION := 5.2
+BLENDER ?= blender
+
+pack-wayfinder:
+	@$(BLENDER) --version | head -1 | grep -q "^Blender $(BLENDER_VERSION)" || { echo "pack-wayfinder needs Blender $(BLENDER_VERSION) (set BLENDER=<path>)"; exit 2; }
+	$(BLENDER) -b --factory-startup --python assets_src/wardrobe/wayfinder/build_outfit.py -- --seren assets_src/wardrobe/wayfinder/seren.blend --tex assets_src/wardrobe/wayfinder/tex --hero apps/client/assets/models/aeloria_hero.glb --out apps/client/resources/zones/lobby/wardrobe/outfit_wayfinder.glb
 
 pack-mount:
 	@test -n "$(IN)" -a -n "$(OUT)" || { echo "usage: make pack-mount IN=<raw .glb> OUT=apps/client/resources/zones/world/mounts/<name>.glb [PACK_FLAGS=...]"; exit 2; }

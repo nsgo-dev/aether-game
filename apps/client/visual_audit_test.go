@@ -460,6 +460,20 @@ func TestCaptureWardrobeGPUAudit(t *testing.T) {
 	app.Advance(time.Second / 30)
 	saveGPU(app, "id:char-3d-gpu", "04_paperdoll_starfall_outfit")
 
+	// 4b. Unlock & equip 星径游侠 (original wayfinder ranger outfit) + 银翼连弩, front then back.
+	state.equipOrUnlockOutfit(12)
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: 5})
+	state.charOrbitYaw = 0.22
+	waitSim(func() bool {
+		ap := state.activeAppearance()
+		return ap.OutfitColor == 12 && ap.WeaponSkin == 5
+	})
+	app.Advance(time.Second / 30)
+	saveGPU(app, "id:char-3d-gpu", "04b_paperdoll_wayfinder")
+	state.charOrbitYaw = 2.75
+	app.Advance(time.Second / 30)
+	saveGPU(app, "id:char-3d-gpu", "04c_paperdoll_wayfinder_back")
+
 	// 5. Back view of 晨曦圣殿 showcasing floating celestial halo ring with zero hair clipping!
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: 0})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: 0})

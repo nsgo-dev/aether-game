@@ -92,15 +92,16 @@ func readModelFile(model string) ([]byte, error) {
 	return os.ReadFile(matches[0])
 }
 
-// vrmPackedModels are the hero and her outfits. They are skinned to the 25-bone VRoid humanoid rig and carry the VRMC_vrm extension that pkg/toonchar's VRM loader needs, which no Kiln format (sculpt, cad or assembly) can express, so they come from CC0 VRoid sample models through the committed Go packers instead (credited in assets/models/wardrobe/PROVENANCE.md). The test still requires each one's packer to be committed, and fails if a model is added to this group without one.
+// vrmPackedModels are the hero and her outfits. They are skinned to the 25-bone VRoid humanoid rig and carry the VRMC_vrm extension that pkg/toonchar's VRM loader needs, which no Kiln format (sculpt, cad or assembly) can express, so they come from CC0 VRoid sample models through the committed Go packers, or from a committed Blender script, instead (credited in assets/models/wardrobe/PROVENANCE.md). The test still requires each one's packer to be committed, and fails if a model is added to this group without one.
 var vrmPackedModels = map[string]string{
-	"aeloria_hero.glb":             "wardrobe/pack_hero.go",
-	"wardrobe/outfit_royal.glb":    "wardrobe/pack_outfit.go",
-	"wardrobe/outfit_sakura.glb":   "wardrobe/pack_outfit.go",
-	"wardrobe/outfit_shino.glb":    "wardrobe/pack_outfit.go",
-	"wardrobe/outfit_starfall.glb": "wardrobe/pack_outfit.go",
-	"wardrobe/outfit_tide.glb":     "wardrobe/pack_outfit.go",
-	"wardrobe/outfit_verdant.glb":  "wardrobe/pack_outfit.go",
+	"aeloria_hero.glb":              "wardrobe/pack_hero.go",
+	"wardrobe/outfit_royal.glb":     "wardrobe/pack_outfit.go",
+	"wardrobe/outfit_sakura.glb":    "wardrobe/pack_outfit.go",
+	"wardrobe/outfit_shino.glb":     "wardrobe/pack_outfit.go",
+	"wardrobe/outfit_starfall.glb":  "wardrobe/pack_outfit.go",
+	"wardrobe/outfit_tide.glb":      "wardrobe/pack_outfit.go",
+	"wardrobe/outfit_verdant.glb":   "wardrobe/pack_outfit.go",
+	"wardrobe/outfit_wayfinder.glb": "wardrobe/wayfinder/build_outfit.py",
 }
 
 // shippedModels lists every .glb under the shipped model roots, keyed by its path relative to the root ("enemies/gale-slime.glb").

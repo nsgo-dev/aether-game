@@ -464,7 +464,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, protocol.Noticef("服装外观已恢复为跟随当前装备"))
 			return
 		}
-		outfitIdx := cmd.Arg % 12
+		outfitIdx := cmd.Arg % protocol.OutfitCount
 		if p.profile.UnlockedOutfits&(1<<outfitIdx) == 0 {
 			w.markProfileDirty(p.peerID, protocol.Noticef("请先在商城或衣橱解锁该时装"))
 			return
@@ -521,7 +521,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		if p.profile == nil {
 			return
 		}
-		outfitIdx := cmd.Arg % 12
+		outfitIdx := cmd.Arg % protocol.OutfitCount
 		cost, err := p.profile.UnlockOutfit(outfitIdx)
 		if err != nil {
 			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainVendor, protocol.VendorFailRefused, err))

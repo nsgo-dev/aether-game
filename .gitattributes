@@ -4,6 +4,7 @@
 *.webp binary
 *.jpg binary
 *.glb binary
+*.blend binary
 *.ktx2 binary
 *.ogg binary
 *.wav binary

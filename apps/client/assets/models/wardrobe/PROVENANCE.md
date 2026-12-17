@@ -17,6 +17,8 @@ Assembled and fitted to `aeloria_hero.glb`'s 25-bone VRoid humanoid rig using `k
 - **`outfit_sakura.glb`** — Clothing & pastel academy cardigan-skirt dress extracted from **Sendagaya Shibu** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).
 - **`outfit_shino.glb`** — Clothing & academy sailor ribbon dress extracted from **Sendagaya Shino** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).
 
+- **`outfit_wayfinder.glb`** (星径游侠) — Original Aether design. The body and costume were modelled with Blender scripts, the cloth was painted by projecting `gpt-image-2` paint-overs of our own renders (`assets_src/concepts/wayfinder/`, prompts in `provenance.yaml`) with `kiln project`, and `assets_src/wardrobe/wayfinder/build_outfit.py` (`make pack-wayfinder`) refits it onto `aeloria_hero.glb`'s rig.
+
 Aether repaints the outfit UVs with cobalt and ivory compass embroidery, emerald vine borders, plum moonflowers, teal filigree, red blossoms and a winged academy star. The original clothing silhouettes and alpha masks are retained.
 
 ## Fantasy Weapons & Offhands (`weapon_*.glb`, `offhand_*.glb`)

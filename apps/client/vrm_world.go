@@ -113,7 +113,7 @@ type vrmWardrobeCPUData struct {
 
 func isKnownOutfitKey(key string) bool {
 	switch key {
-	case "royal", "tide", "starfall", "verdant", "sakura", "shino":
+	case "royal", "tide", "starfall", "verdant", "sakura", "shino", "wayfinder":
 		return true
 	}
 	return false
