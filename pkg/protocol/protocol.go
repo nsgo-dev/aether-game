@@ -607,6 +607,9 @@ const (
 // DefaultUnlockedOutfits grants every character the first 4 wardrobe outfits by default.
 const DefaultUnlockedOutfits uint16 = 0x000F
 
+// OutfitCount is the number of wardrobe outfits; OutfitColor indexes them and each has one bit in the uint16 UnlockedOutfits mask, so it must stay at most 16.
+const OutfitCount = 13
+
 // Gear visual bitfield packed into PlayerSnapshot.GearVisual so every client renders
 // equipped weapons, helms, pauldrons, cloaks, and chest/tabard tiers in 3D in real time.
 const (
@@ -845,7 +848,7 @@ type Appearance struct {
 	EyeStyle      uint8 `json:"eyeStyle"`                // 0..3 (0=Almond, 1=Gentle, 2=Sharp, 3=Starlight)
 	EyeSize       uint8 `json:"eyeSize"`                 // 0..4 (2 = 1.00x default)
 	SkinTone      uint8 `json:"skinTone"`                // 0..3 (0=Porcelain, 1=Ivory, 2=Peach, 3=Sunlit)
-	OutfitColor   uint8 `json:"outfitColor"`             // 0..11 (12 full 3D wardrobe outfits)
+	OutfitColor   uint8 `json:"outfitColor"`             // 0..OutfitCount-1 (full 3D wardrobe outfits)
 	BodyScale     uint8 `json:"bodyScale"`               // 0..4 (2 = 1.00x default height)
 	CosmeticFlags uint8 `json:"cosmeticFlags,omitempty"` // CosmeticHide* visibility flags
 	WeaponSkin    uint8 `json:"weaponSkin,omitempty"`    // 0=Follow Equipped, 1..6=Transmog Weapon
@@ -873,7 +876,7 @@ func (a Appearance) Normalize() Appearance {
 		a.EyeSize = 2
 	}
 	a.SkinTone %= 4
-	a.OutfitColor %= 12
+	a.OutfitColor %= OutfitCount
 	if a.BodyScale > 4 {
 		a.BodyScale = 2
 	}

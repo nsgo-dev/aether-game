@@ -4,7 +4,7 @@ import "github.com/nsgo-dev/aether-game/pkg/protocol"
 
 // aeloriaOutfitDef defines one complete 3D wardrobe outfit backed by a real
 // artist-modeled CC0 VRoid fantasy garment GLB (outfit_royal, outfit_tide,
-// outfit_starfall, outfit_verdant) plus optional gentle palette tinting and
+// outfit_starfall, outfit_verdant, …) plus optional gentle palette tinting and
 // celestial tiara/halo trim colors.
 type aeloriaOutfitDef struct {
 	id          uint8
@@ -93,6 +93,12 @@ var aeloriaOutfits = []aeloriaOutfitDef{
 		desc:   "苍穹霜雪学园典藏礼裙，冰蓝绸缎配星银滚边。",
 		topHex: 0xb8dcff, skirtHex: 0x9ec8f8, shoeHex: 0x8cb8e8,
 		trimHex: 0xe8f4ff, cloakHex: 0x8cd0ff, gemHex: 0x62ecff,
+	},
+	{
+		id: 12, name: "星径游侠", tag: "典藏外观", crystalCost: 800, modelKey: "wayfinder",
+		desc:   "风起平原星径游侠旅装，翡翠羽缘披肩配束腰金纹燕尾外裙、蕾丝衬裙、喇叭长袖与铆钉长靴。",
+		topHex: 0xffffff, skirtHex: 0xffffff, shoeHex: 0xffffff,
+		trimHex: 0xe6cf8c, cloakHex: 0x3fb59a, gemHex: 0x7ef0d8,
 	},
 }
 

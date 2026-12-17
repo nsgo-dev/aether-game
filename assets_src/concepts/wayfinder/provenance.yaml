@@ -1,0 +1,21 @@
+# Concept paint-overs for the 星径游侠 (wayfinder) outfit, projected onto the cloth with `kiln project` before the outfit was refitted by assets_src/wardrobe/wayfinder/build_outfit.py.
+model: gpt-image-2
+endpoint: /v1/images/edits
+size: 1024x1536
+quality: high
+date: 2026-12-17
+design: Original Aether design (Seren Aldwind, Starlight Wayfinder of the Windrise Plains); no existing game character, outfit or logo was used as a reference.
+references: Each request's first reference image was an orthographic, unlit render of our own untextured-detail model from the same side; left, right and back also took front.png as a style reference.
+views:
+  front:
+    file: front.png
+    prompt: "Repaint this exact character as a finished hand-painted anime action-RPG character texture reference, orthographic front view, identical T-pose, silhouette, proportions, position in frame and costume layout, same colours (jade green, cream, navy, brown leather, gold, lilac hair). Add painted cloth folds, fabric gradients, crisp gold embroidery and filigree on hems and panels, stitched leather, lace detail. Keep the face and hair as they are. Flat even frontal lighting with only soft painted form shading, no cast shadows, no rim light, plain flat grey background, no text."
+  back: &side
+    file: back.png
+    prompt: "The first image is a <view> view render of a character model; the second image is the finished painted front view of the same character. Repaint the first image as the matching finished hand-painted <view> view in exactly the style, colours and detail of the second image. Keep the first image's exact pose, silhouette, proportions, position in frame and costume layout for the <view> view. Painted cloth folds, fabric gradients, crisp gold embroidery and filigree, stitched leather, lace. Flat even lighting with only soft painted form shading, no cast shadows, no rim light, plain flat grey background, no text."
+  left:
+    <<: *side
+    file: left.png
+  right:
+    <<: *side
+    file: right.png

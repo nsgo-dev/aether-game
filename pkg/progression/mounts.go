@@ -1,6 +1,10 @@
 package progression
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+)
 
 const (
 	// DefaultUnlockedMounts unlocks Mount 1 (Windrunner Steed / 风鸣白驹) for all adventurers.
@@ -224,8 +228,8 @@ type OutfitDef struct {
 // crystalVendor is the named vendor that sells wardrobe outfits for Starlight Crystals (OutfitCrystalCost).
 var crystalVendor = CollectibleSource{Kind: SourceVendor, Name: "星辉衣橱 · 结晶商店", Ref: "vendor-wardrobe"}
 
-// OutfitCatalog lists the 12 wardrobe appearances in OutfitColor order with every source that grants them. Outfits 0..3 are protocol.DefaultUnlockedOutfits.
-var OutfitCatalog = [12]OutfitDef{
+// OutfitCatalog lists the protocol.OutfitCount wardrobe appearances in OutfitColor order with every source that grants them. Outfits 0..3 are protocol.DefaultUnlockedOutfits.
+var OutfitCatalog = [protocol.OutfitCount]OutfitDef{
 	{Idx: 0, Name: "晨曦圣殿", Sources: []CollectibleSource{{Kind: SourceStarter, Name: "圣殿新兵礼装", Ref: "starter"}}},
 	{Idx: 1, Name: "绯红骑士", Sources: []CollectibleSource{{Kind: SourceStarter, Name: "圣殿新兵礼装", Ref: "starter"}}},
 	{Idx: 2, Name: "潮汐礼装 · 星澜", Sources: []CollectibleSource{{Kind: SourceStarter, Name: "圣殿新兵礼装", Ref: "starter"}}},
@@ -238,6 +242,7 @@ var OutfitCatalog = [12]OutfitDef{
 	{Idx: 9, Name: "圣殿学园", Sources: []CollectibleSource{crystalVendor}},
 	{Idx: 10, Name: "蔷薇秘法", Sources: []CollectibleSource{crystalVendor}},
 	{Idx: 11, Name: "苍蓝星澜", Sources: []CollectibleSource{crystalVendor}},
+	{Idx: 12, Name: "星径游侠", Sources: []CollectibleSource{crystalVendor}},
 }
 
 // WorldBossCollectible lists the collectibles a World Boss drops to every player it credits with the kill (contribution above the threshold), as personal loot: each one drops on the first credited kill that the player does not own it yet.

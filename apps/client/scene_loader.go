@@ -608,7 +608,7 @@ type assetZone struct {
 }
 
 // outfitModelKeys are the wardrobe outfits, wardrobe/outfit_<key>.glb (isKnownOutfitKey accepts exactly these).
-var outfitModelKeys = []string{"royal", "tide", "starfall", "verdant", "sakura", "shino"}
+var outfitModelKeys = []string{"royal", "tide", "starfall", "verdant", "sakura", "shino", "wayfinder"}
 
 // petModelFiles are the battle pet, hunter beast and summon models under pets/ (pets_3d.go's load specs name them).
 var petModelFiles = []string{
