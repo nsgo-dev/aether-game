@@ -3,17 +3,19 @@ package main
 import (
 	"errors"
 	"fmt"
+	"image"
 	"log"
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
 
-// enemyModelStyle is how one enemy type's Kiln model (assets/models/enemies/<type>.glb, sculpted from assets_src/enemies/<type>.sculpt.yaml) is drawn: its toon colors, uniform scale and idle motion.
+// enemyModelStyle is how one enemy type's Kiln model (assets/models/enemies/<type>.glb, sculpted from assets_src/enemies/<type>.sculpt.yaml) is drawn: its toon colors, uniform scale and idle motion. base colors only a model without a baked colour texture; shadow and rim apply to both.
 type enemyModelStyle struct {
 	base   [4]float32
 	shadow [3]float32
@@ -66,14 +68,21 @@ type enemyModelGPU struct {
 // enemyDrawnKind replaces an add's Kind in the renderer's add switch once its enemy model was drawn, so the Kind fallbacks are skipped.
 const enemyDrawnKind uint8 = 0xFF
 
-// initEnemyModels uploads every enemy type's Kiln model and material. A model that fails to load is logged and left out: monsters of that type keep the procedural look of their Kind. Enemy models download with the world zone, so at renderer setup they are usually still pending; syncZoneModels uploads them once the zone arrives.
-func (r *toonRenderer) initEnemyModels(uploadMesh func(string, render3d.Mesh) (*render3d.GPUMesh, error), makeEnv func(string, toonchar.EnvMaterialDesc) (*toonchar.EnvMaterial, error)) error {
-	r.enemyModels = make(map[string]*enemyModelGPU, len(world.EnemyTypes))
-	return r.loadEnemyModels(uploadMesh, makeEnv)
+// enemyModelUploads are the GPU upload callbacks the enemy model loader needs: a mesh, an sRGB colour texture and an environment material.
+type enemyModelUploads struct {
+	mesh    func(string, render3d.Mesh) (*render3d.GPUMesh, error)
+	texture func(string, image.Image) (*render3d.GPUTexture, error)
+	env     func(string, toonchar.EnvMaterialDesc) (*toonchar.EnvMaterial, error)
 }
 
-// loadEnemyModels uploads the enemy models not uploaded yet. Pending zone downloads are skipped silently and picked up by a later call.
-func (r *toonRenderer) loadEnemyModels(uploadMesh func(string, render3d.Mesh) (*render3d.GPUMesh, error), makeEnv func(string, toonchar.EnvMaterialDesc) (*toonchar.EnvMaterial, error)) error {
+// initEnemyModels uploads every enemy type's Kiln model and material. A model that fails to load is logged and left out: monsters of that type keep the procedural look of their Kind. Enemy models download with the world zone, so at renderer setup they are usually still pending; syncZoneModels uploads them once the zone arrives.
+func (r *toonRenderer) initEnemyModels(up enemyModelUploads) error {
+	r.enemyModels = make(map[string]*enemyModelGPU, len(world.EnemyTypes))
+	return r.loadEnemyModels(up)
+}
+
+// loadEnemyModels uploads the enemy models not uploaded yet. Pending zone downloads are skipped silently and picked up by a later call. A model with a baked colour texture (a sculpt with materials compiled with -color-texture) is drawn with that texture under a white base colour; a model without one is drawn in its style's base colour.
+func (r *toonRenderer) loadEnemyModels(up enemyModelUploads) error {
 	for _, et := range world.EnemyTypes {
 		if r.enemyModels[et.ID] != nil {
 			continue
@@ -83,27 +92,72 @@ func (r *toonRenderer) loadEnemyModels(uploadMesh func(string, render3d.Mesh) (*
 			log.Printf("aether: enemy type %s has no model style (using the fallback model)", et.ID)
 			continue
 		}
-		m, err := loadEmbeddedGLBMesh(enemyModelFile(et.ID))
+		file := enemyModelFile(et.ID)
+		doc, err := embeddedGLB(file)
 		if errors.Is(err, errZoneAssetPending) {
 			continue
+		}
+		var m render3d.Mesh
+		if err == nil {
+			m, err = modelMesh(file, doc)
 		}
 		if err != nil {
 			log.Printf("aether: enemy model %s: %v (using the fallback model)", et.ID, err)
 			continue
 		}
-		gm, err := uploadMesh("aether.enemy."+et.ID, m)
+		gm, err := up.mesh("aether.enemy."+et.ID, m)
 		if err != nil {
 			return fmt.Errorf("upload enemy model %s: %w", et.ID, err)
 		}
-		mat, err := makeEnv("env.enemy."+et.ID, toonchar.EnvMaterialDesc{
+		desc := toonchar.EnvMaterialDesc{
 			BaseColor: style.base, ShadowColor: style.shadow, SpecStrength: 0.45, RimColor: style.rim, RimPower: 2.4, FogStrength: 0.6,
-		})
+		}
+		img, err := enemyModelTexture(doc)
+		if err != nil {
+			return fmt.Errorf("enemy model %s: %w", et.ID, err)
+		}
+		if img != nil {
+			tex, err := up.texture("aether.enemy."+et.ID+".color", img)
+			if err != nil {
+				return fmt.Errorf("upload enemy texture %s: %w", et.ID, err)
+			}
+			desc.BaseColor, desc.BaseTexture = [4]float32{1, 1, 1, 1}, tex
+		}
+		mat, err := up.env("env.enemy."+et.ID, desc)
 		if err != nil {
 			return fmt.Errorf("enemy material %s: %w", et.ID, err)
 		}
 		r.enemyModels[et.ID] = &enemyModelGPU{mesh: gm, mat: mat, style: style}
 	}
 	return nil
+}
+
+// enemyModelTexture returns the baked colour texture of an enemy model: the base colour texture shared by every primitive. It returns nil for a model without one, and an error for a model whose primitives use different textures, which the single enemy material cannot draw.
+func enemyModelTexture(doc *gltf.Document) (image.Image, error) {
+	source := -1
+	for _, mesh := range doc.Meshes {
+		for _, prim := range mesh.Primitives {
+			src := -1
+			if prim.Material >= 0 && prim.Material < len(doc.Materials) {
+				if bt := doc.Materials[prim.Material].BaseColorTexture; bt != nil && bt.TextureIndex >= 0 && bt.TextureIndex < len(doc.Textures) {
+					src = doc.Textures[bt.TextureIndex].Source
+				}
+			}
+			if source == -1 {
+				source = src
+			} else if src != source {
+				return nil, errors.New("primitives use different colour textures")
+			}
+		}
+	}
+	if source < 0 {
+		return nil, nil
+	}
+	img, err := doc.DecodeImage(source)
+	if err != nil {
+		return nil, fmt.Errorf("decode colour texture: %w", err)
+	}
+	return img, nil
 }
 
 // enemyTypeForAdd returns the enemy type of an open-world monster in the snapshot (its camp name names it), or false for dungeon adds, World Bosses and unknown names.

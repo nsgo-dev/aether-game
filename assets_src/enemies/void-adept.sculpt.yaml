@@ -1,43 +1,166 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+# kiln-flags: -center -ground -smooth 2 -target-tris 3600 -color-texture 1024
 version: 1
 name: void-adept
-resolution: 50
-smoothness: 0.11
+resolution: 150
+smoothness: 0.05
 mirror: x
 color: '#6b4fa6'
-roughness: 0.55
+roughness: 0.8
+colorBlend: 0.015
+materials:
+  - {name: robe, color: '#5b3f98', sheen: {color: '#b49ae8', strength: 0.4, roughness: 0.5}}
+  - {name: robe_dark, color: '#2b1f50', roughness: 0.9}
+  - {name: trim, color: '#d9b864', roughness: 0.3, metallic: 1}
+  - {name: void, color: '#0c0718', roughness: 1}
+  - {name: glow, color: '#d8b8ff', roughness: 0.2, emissive: '#b98cff', emissiveStrength: 2.5}
+  - {name: crystal, color: '#9b6cf0', roughness: 0.15, emissive: '#7a3cff', emissiveStrength: 1.4}
+groups:
+  # Layered robe tiers and the cowl each keep their own surface so their hems stay distinct
+  - {name: cloth, surface: separate, shells: member, resolution: 110, smooth: 2}
+  # Crisp void shards and the gold mantle plates
+  - {name: shards, surface: separate, shells: member, resolution: 64}
 primitives:
-  # Floating robe flaring at the hem
-  - shape: capsule
-    a: [0, 0.30, 0]
-    b: [0, 1.40, 0]
-    radius: 0.52
-    radiusB: 0.26
+  # Body core inside the robe
+  - name: core
+    shape: capsule
+    a: [0, 0.5, 0]
+    b: [0, 1.46, 0]
+    radius: 0.36
+    radiusB: 0.24
     mirror: false
-  # Deep cowl with an empty face
-  - shape: ellipsoid
-    pos: [0, 1.72, 0.02]
-    radii: [0.30, 0.34, 0.30]
-    k: 0.10
+    material: robe_dark
+  # Inner robe flaring to a ragged hem, vertical folds
+  - name: robe
+    shape: tube
     mirror: false
-  - shape: ellipsoid
-    pos: [0, 1.68, 0.24]
-    radii: [0.18, 0.22, 0.16]
-    op: subtract
     k: 0.04
-    mirror: false
-  # Wide sleeves raised in casting
-  - shape: capsule
-    a: [0.28, 1.40, 0]
-    b: [0.66, 1.22, 0.30]
-    radius: 0.12
-    radiusB: 0.20
-    k: 0.08
-  # Orbiting void shards
+    material: robe
+    section: ellipse
+    points:
+      - {pos: [0, 0.08, 0], radius: 0.56}
+      - {pos: [0, 0.5, 0], radius: 0.46}
+      - {pos: [0, 1.0, 0], radius: 0.34}
+      - {pos: [0, 1.42, 0], radius: 0.26}
+    detail:
+      - {type: stripes, amplitude: 0.022, scale: 0.18, dir: [1, 0, 0], ridge: true}
+      - {type: fbm, amplitude: 0.012, scale: 0.16, seed: 3}
   - shape: ellipsoid
-    pos: [0.86, 1.72, -0.10]
-    radii: [0.10, 0.20, 0.10]
-  - shape: sphere
-    pos: [0, 2.26, -0.10]
-    radius: 0.12
+    pos: [0, 0.08, 0]
+    radii: [0.62, 0.2, 0.62]
+    op: paint
     mirror: false
+    colorBlend: 0.08
+    material: robe_dark
+  # Gold-trimmed outer tabard tier, front and back
+  - shape: panel
+    group: cloth
+    material: robe_dark
+    thickness: 0.03
+    conform: 0.012
+    roll: 0.01
+    trim: {width: 0.035, inset: 0.025, color: '#d9b864'}
+    wrap: [[0.3, 1.36], [0.4, 0.9], [0.5, 0.36]]
+    outline: [[-0.36, 0], [0.36, 0], [0.4, 0.86], [0.18, 1.0], [0, 0.9], [-0.18, 1.0], [-0.4, 0.86]]
+    mirror: false
+  # Gold sash band round the waist
+  - shape: torus
+    pos: [0, 0.98, 0]
+    radius: 0.33
+    tubeRadius: 0.035
+    mirror: false
+    k: 0
+    material: trim
+  # Mantle: two layered collar plates on the shoulders
+  - shape: box
+    group: shards
+    pos: [0.24, 1.5, 0]
+    size: [0.3, 0.05, 0.42]
+    round: 0.01
+    rot: [0, 0, -0.42]
+    sharp: true
+    k: 0
+    material: trim
+  - shape: box
+    group: shards
+    pos: [0.34, 1.42, 0]
+    size: [0.24, 0.04, 0.36]
+    round: 0.01
+    rot: [0, 0, -0.7]
+    sharp: true
+    k: 0
+    material: robe_dark
+  # Deep pointed cowl with an empty face and two glowing eyes in the dark
+  - name: cowl
+    shape: ellipsoid
+    pos: [0, 1.74, 0.0]
+    radii: [0.3, 0.34, 0.31]
+    k: 0.06
+    mirror: false
+    material: robe
+    detail:
+      - {type: stripes, amplitude: 0.01, scale: 0.12, dir: [1, 0, 0], ridge: true}
+  - shape: capsule
+    a: [0, 1.9, -0.1]
+    b: [0, 2.16, -0.3]
+    radius: 0.14
+    radiusB: 0.02
+    k: 0.08
+    mirror: false
+    material: robe
+  - shape: ellipsoid
+    pos: [0, 1.7, 0.26]
+    radii: [0.19, 0.23, 0.18]
+    op: subtract
+    k: 0.02
+    mirror: false
+    material: void
+  - shape: ellipsoid
+    pos: [0.075, 1.73, 0.15]
+    radii: [0.04, 0.02, 0.03]
+    mirror: true
+    k: 0
+    material: glow
+  # Wide sleeves raised in casting, gold cuffs, dark hands
+  - name: sleeve
+    shape: tube
+    k: 0.06
+    material: robe
+    section: ellipse
+    points:
+      - {pos: [0.26, 1.42, 0], radius: 0.1}
+      - {pos: [0.5, 1.32, 0.14], radius: 0.13}
+      - {pos: [0.66, 1.24, 0.32], radius: 0.2}
+    detail:
+      - {type: stripes, amplitude: 0.01, scale: 0.1, flow: {tube: true}, ridge: true}
+  - shape: torus
+    pos: [0.67, 1.24, 0.34]
+    radius: 0.19
+    tubeRadius: 0.03
+    rot: [1.1, 0.5, 0]
+    k: 0
+    material: trim
+  - shape: sphere
+    pos: [0.7, 1.24, 0.4]
+    radius: 0.07
+    k: 0.02
+    material: void
+  # Orbiting void shards: faceted crystals with knife edges
+  - shape: box
+    group: shards
+    pos: [0.9, 1.74, -0.06]
+    size: [0.1, 0.36, 0.1]
+    rot: [0.2, 0.785, 0.3]
+    round: 0
+    sharp: true
+    k: 0
+    material: crystal
+  - shape: box
+    group: shards
+    pos: [0, 2.42, -0.12]
+    size: [0.16, 0.16, 0.16]
+    rot: [0.615, 0.785, 0]
+    round: 0
+    sharp: true
+    k: 0
+    mirror: false
+    material: crystal

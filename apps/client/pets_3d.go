@@ -81,7 +81,10 @@ func (r *toonRenderer) syncZoneModels(dev *gpu.Device) {
 		}
 		return pm.envPipe.NewMaterial(pm.cx, dev, pm.defaults, d, label)
 	}
-	if err := r.loadEnemyModels(uploadMesh, makeEnv); err != nil {
+	uploadTexture := func(label string, img image.Image) (*render3d.GPUTexture, error) {
+		return render3d.UploadTexture(pm.cx, dev, img, render3d.TextureUpload{Label: label, SRGB: true, Mipmaps: true, Retained: true})
+	}
+	if err := r.loadEnemyModels(enemyModelUploads{mesh: uploadMesh, texture: uploadTexture, env: makeEnv}); err != nil {
 		log.Printf("aether: enemy models after zone download: %v", err)
 	}
 	if r.loadKilnBosses != nil {

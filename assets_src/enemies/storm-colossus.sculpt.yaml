@@ -1,53 +1,218 @@
-# kiln-flags: -center -ground -smooth 3 -target-tris 1300 -unwrap-uv
+# kiln-flags: -center -ground -target-tris 4200 -color-texture 1024
 version: 1
 name: storm-colossus
-resolution: 56
-smoothness: 0.12
+resolution: 150
+smoothness: 0.05
 mirror: x
 color: '#8f9bb0'
-roughness: 0.65
+roughness: 0.8
+colorBlend: 0.02
+materials:
+  - {name: stone, color: '#9aa6b9'}
+  - {name: stone_dark, color: '#5f6a7e'}
+  - {name: stone_edge, color: '#b9c3d2'}
+  - {name: moss, color: '#7da266', roughness: 0.95}
+  - {name: rune, color: '#8fe8ff', roughness: 0.3, emissive: '#5fd8ff', emissiveStrength: 2.2}
+groups:
+  # Faceted boulders floating above the shoulders, each its own crisp shell
+  - {name: orbit, surface: separate, shells: member, resolution: 72}
 primitives:
-  # Massive boulder torso
-  - shape: ellipsoid
-    pos: [0, 1.80, 0]
-    radii: [0.90, 0.80, 0.66]
+  # Boulder torso: a broad chest block over a narrower waist, cracked weathered stone
+  - name: chest
+    shape: box
+    pos: [0, 1.92, 0]
+    size: [1.56, 1.06, 1.06]
+    round: 0.16
+    rot: [0.08, 0, 0]
     mirror: false
-  - shape: ellipsoid
-    pos: [0, 1.04, 0.04]
-    radii: [0.60, 0.36, 0.48]
-    k: 0.14
-    mirror: false
-  # Pillar legs
-  - shape: capsule
-    a: [0.40, 0.96, 0]
-    b: [0.46, 0.14, 0.04]
-    radius: 0.28
-    radiusB: 0.32
-    k: 0.10
-  # Floating shoulder stones
-  - shape: sphere
-    pos: [1.22, 2.46, -0.06]
-    radius: 0.36
-  # Long gorilla arms ending in stone fists
-  - shape: capsule
-    a: [0.92, 2.10, 0.02]
-    b: [1.12, 1.00, 0.22]
-    radius: 0.22
-    radiusB: 0.20
-    k: 0.10
-  - shape: sphere
-    pos: [1.16, 0.78, 0.26]
-    radius: 0.34
+    material: stone
+    detail:
+      - {type: cracks, amplitude: 0.022, scale: 0.26, invert: false, seed: 3}
+      - {type: fbm, amplitude: 0.018, scale: 0.34, seed: 7}
+  - name: waist
+    shape: box
+    pos: [0, 1.22, -0.02]
+    size: [1.0, 0.5, 0.78]
+    round: 0.12
     k: 0.08
-  # Small head sunk into the shoulders with a storm-rune brow
-  - shape: ellipsoid
-    pos: [0, 2.66, 0.22]
-    radii: [0.34, 0.28, 0.30]
-    k: 0.12
     mirror: false
+    material: stone_dark
+    detail:
+      - {type: cracks, amplitude: 0.018, scale: 0.22, seed: 11}
+  # Chest plate: a separate hard slab with a storm rune cut into it
+  - name: chestplate
+    shape: box
+    pos: [0, 2.02, 0.56]
+    size: [1.02, 0.66, 0.14]
+    round: 0.02
+    rot: [0.1, 0, 0]
+    k: 0
+    sharp: true
+    mirror: false
+    material: stone_edge
+    detail:
+      - {type: fbm, amplitude: 0.008, scale: 0.12, seed: 5}
   - shape: box
-    pos: [0, 2.70, 0.50]
-    size: [0.36, 0.06, 0.12]
+    pos: [0, 2.0, 0.64]
+    size: [0.09, 0.46, 0.1]
+    rot: [0.1, 0, 0]
     op: subtract
-    k: 0.01
+    k: 0
+    sharp: true
     mirror: false
+    material: rune
+  - shape: box
+    pos: [0, 2.1, 0.63]
+    size: [0.42, 0.08, 0.1]
+    rot: [0.1, 0, 0.0]
+    op: subtract
+    k: 0
+    sharp: true
+    mirror: false
+    material: rune
+  - shape: box
+    pos: [0.12, 1.88, 0.66]
+    size: [0.24, 0.07, 0.1]
+    rot: [0.1, 0, -0.7]
+    op: subtract
+    k: 0
+    sharp: true
+    material: rune
+  # Pauldron slabs on the shoulders, moss growing on top
+  - name: pauldron
+    shape: box
+    pos: [0.86, 2.36, 0]
+    size: [0.62, 0.34, 0.86]
+    round: 0.02
+    rot: [0, 0, -0.32]
+    k: 0
+    sharp: true
+    material: stone_edge
+    detail:
+      - {type: cracks, amplitude: 0.012, scale: 0.18, seed: 2}
+  - shape: ellipsoid
+    pos: [0.82, 2.6, -0.04]
+    radii: [0.4, 0.14, 0.5]
+    op: paint
+    colorBlend: 0.05
+    material: moss
+  - shape: ellipsoid
+    pos: [0.3, 2.5, -0.2]
+    radii: [0.4, 0.1, 0.5]
+    op: paint
+    colorBlend: 0.05
+    material: moss
+  # Long arms of stacked stone segments
+  - name: upperarm
+    shape: capsule
+    a: [1.0, 2.1, 0]
+    b: [1.12, 1.48, 0.12]
+    radius: 0.24
+    radiusB: 0.21
+    k: 0.06
+    material: stone_dark
+    detail:
+      - {type: fbm, amplitude: 0.014, scale: 0.16, seed: 4}
+  - name: forearm
+    shape: box
+    pos: [1.18, 1.12, 0.2]
+    size: [0.46, 0.62, 0.46]
+    round: 0.03
+    rot: [0.12, 0.3, 0.06]
+    k: 0
+    sharp: true
+    material: stone
+    detail:
+      - {type: cracks, amplitude: 0.014, scale: 0.2, seed: 8}
+  - shape: box
+    pos: [1.18, 1.36, 0.2]
+    size: [0.5, 0.06, 0.5]
+    rot: [0.12, 0.3, 0.06]
+    op: paint
+    material: rune
+  # Blocky fists
+  - name: fist
+    shape: box
+    pos: [1.2, 0.62, 0.3]
+    size: [0.58, 0.5, 0.56]
+    round: 0.04
+    rot: [0.15, 0.3, 0.1]
+    k: 0
+    sharp: true
+    material: stone_dark
+    detail:
+      - {type: cracks, amplitude: 0.014, scale: 0.18, seed: 9}
+  - shape: box
+    pos: [1.2, 0.5, 0.56]
+    size: [0.5, 0.12, 0.12]
+    rot: [0.15, 0.3, 0.1]
+    k: 0
+    sharp: true
+    material: stone_edge
+  # Pillar legs with a heavy foot slab
+  - name: thigh
+    shape: box
+    pos: [0.36, 0.78, 0]
+    size: [0.48, 0.56, 0.52]
+    round: 0.04
+    rot: [0, 0, 0.06]
+    k: 0.04
+    material: stone
+    detail:
+      - {type: cracks, amplitude: 0.012, scale: 0.18, seed: 12}
+  - name: foot
+    shape: box
+    pos: [0.4, 0.2, 0.06]
+    size: [0.6, 0.4, 0.72]
+    round: 0.03
+    k: 0
+    sharp: true
+    material: stone_dark
+    detail:
+      - {type: fbm, amplitude: 0.01, scale: 0.14, seed: 13}
+  # Small head sunk between the shoulders, a heavy brow over a glowing visor slit
+  - name: head
+    shape: box
+    pos: [0, 2.62, 0.3]
+    size: [0.5, 0.42, 0.46]
+    round: 0.04
+    k: 0.04
+    mirror: false
+    material: stone_dark
+  - name: brow
+    shape: box
+    pos: [0, 2.76, 0.52]
+    size: [0.6, 0.12, 0.16]
+    round: 0.01
+    rot: [0.25, 0, 0]
+    k: 0
+    sharp: true
+    mirror: false
+    material: stone_edge
+  - shape: box
+    pos: [0, 2.62, 0.54]
+    size: [0.34, 0.07, 0.1]
+    op: subtract
+    k: 0
+    sharp: true
+    mirror: false
+    material: rune
+  # Floating storm boulders
+  - shape: box
+    group: orbit
+    pos: [1.3, 2.9, -0.3]
+    size: [0.32, 0.28, 0.3]
+    round: 0.01
+    rot: [0.5, 0.7, 0.3]
+    sharp: true
+    k: 0
+    material: stone
+  - shape: box
+    group: orbit
+    pos: [0.62, 3.12, -0.5]
+    size: [0.22, 0.2, 0.24]
+    round: 0.01
+    rot: [0.9, 0.2, 0.6]
+    sharp: true
+    k: 0
+    material: stone_edge

@@ -43,3 +43,28 @@ func TestEveryEnemyTypeHasAnEmbeddedModel(t *testing.T) {
 		}
 	}
 }
+
+// An enemy model compiled with a baked colour texture hands that texture to its material; one compiled without keeps its style colour.
+func TestEnemyModelTexture(t *testing.T) {
+	// marsh-slime still has a single style colour.
+	plain, err := embeddedGLB(enemyModelFile("marsh-slime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if img, err := enemyModelTexture(plain); err != nil || img != nil {
+		t.Fatalf("untextured enemy model: has texture %v, err %v", img != nil, err)
+	}
+	baked, err := embeddedGLB("boss_frost_drake.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := enemyModelTexture(baked)
+	if err != nil || img == nil || img.Bounds().Dx() < 64 {
+		t.Fatalf("model with a baked colour texture: has texture %v, err %v", img != nil, err)
+	}
+	baked.Meshes[0].Primitives = append(baked.Meshes[0].Primitives, baked.Meshes[0].Primitives[0])
+	baked.Meshes[0].Primitives[1].Material = -1
+	if _, err := enemyModelTexture(baked); err == nil {
+		t.Fatal("primitives with and without the colour texture must be refused")
+	}
+}

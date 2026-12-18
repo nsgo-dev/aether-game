@@ -1,0 +1,27 @@
+# Written by kiln gen: how right.png was generated.
+license: generated
+provider: openai
+model: gpt-image-2
+endpoint: https://api.everyapi.ai/v1/images/edits
+operation: edit
+prompt: |-
+  The same character as in the reference image, identical design, face, proportions, colours, outfit, accessories and props; redraw it as the right side view: an exact profile seen from the character's right side, the character facing the right edge of the image.
+  Original fantasy RPG monster concept art: the Gale Slime, a small round wind-spirit slime from grassy plains. A glossy translucent mint-green jelly dome with a flared skirt-like base rim, a pale mint belly band, a darker teal crown patch on top, three curved white wind crests rising from the crown like swept horns, two small dark teal fin-wings on its sides, two big glossy dark eyes and a tiny round mouth. Keep exactly the body shape, proportions, colours, crests and fins of the reference image. It has no arms or legs: ignore any pose wording about arms, hands or feet and keep the reference's shape. Finished hand-painted anime action-RPG concept style with soft gel highlights and subsurface glow.
+  Pose: standing upright in a neutral A-pose: arms straight and angled about 45 degrees down and away from the body, palms facing the thighs, fingers together, legs straight and slightly apart, feet flat, neutral expression, mouth closed.
+  Framing: the whole figure from the top of the head to the soles of the feet, centred, nothing cropped, orthographic camera at chest height, no perspective distortion, same scale as a model sheet.
+  Background: plain pure white (#FFFFFF), no floor, no shadow, no scenery, no text, no labels, no watermark, no border.
+  Lighting: even, soft and frontal, so colours read true.
+  Avoid: extra limbs, extra fingers, multiple characters, cropped feet, dynamic pose, motion blur.
+params:
+  quality: high
+  size: 1024x1536
+inputs:
+  - role: front
+    name: front.png
+    sha256: 965417e39fa7faad0eaf102c8f9f4fdae200533ca423a73e7ad4205152ca6201
+requestKey: f5938ee06f6f9cb86c053f348ffd86e5855367c800e2aa63580343a84dda6264
+generated: "2026-12-18T02:47:20Z"
+terms: https://openai.com/policies/terms-of-use
+file: right.png
+sha256: 8197e4340c2fef73e3d583789373dada0493a69299af93a3a87703612e55c1c9
+size: 581163

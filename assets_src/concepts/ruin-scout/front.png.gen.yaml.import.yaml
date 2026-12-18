@@ -1,0 +1,7 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/import.v1.json
+version: 1
+credit:
+  author: OpenAI-compatible images gpt-image-2
+  license: LicenseRef-Kiln-Generated
+  source: https://openai.com/policies/terms-of-use
+  notice: Generated with OpenAI-compatible images gpt-image-2 through kiln gen; see front.png.gen.yaml.

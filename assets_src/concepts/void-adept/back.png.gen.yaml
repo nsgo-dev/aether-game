@@ -1,0 +1,27 @@
+# Written by kiln gen: how back.png was generated.
+license: generated
+provider: openai
+model: gpt-image-2
+endpoint: https://api.everyapi.ai/v1/images/edits
+operation: edit
+prompt: |-
+  The same character as in the reference image, identical design, face, proportions, colours, outfit, accessories and props; redraw it as the back view: seen directly from behind, the back of the head and outfit fully visible, the face not visible.
+  Original fantasy RPG enemy concept art: the Void Adept, a hooded spellcaster of the void. A long violet robe flaring to a ragged dark hem, a pointed hood hiding a pitch-black void face with two small glowing white eyes, a dark front tabard bordered in gold trim, a gold beaded belt, gold collar bars, wide sleeves with gold cuffs and dark void hands, and three floating glowing purple crystals around its head. Keep exactly the silhouette, proportions and colours of the reference image and the reference's pose with the arms held forward. Add cloth folds, embroidered gold trim and crystal glow. Finished hand-painted anime action-RPG concept style. Plain pure white (#FFFFFF) background across the whole image, exactly like the front reference image: no black or dark backdrop, no glow halo or light bloom around the figure, any glow stays on the body itself.
+  Pose: standing upright in a neutral A-pose: arms straight and angled about 45 degrees down and away from the body, palms facing the thighs, fingers together, legs straight and slightly apart, feet flat, neutral expression, mouth closed.
+  Framing: the whole figure from the top of the head to the soles of the feet, centred, nothing cropped, orthographic camera at chest height, no perspective distortion, same scale as a model sheet.
+  Background: plain pure white (#FFFFFF), no floor, no shadow, no scenery, no text, no labels, no watermark, no border.
+  Lighting: even, soft and frontal, so colours read true.
+  Avoid: extra limbs, extra fingers, multiple characters, cropped feet, dynamic pose, motion blur.
+params:
+  quality: high
+  size: 1024x1536
+inputs:
+  - role: front
+    name: front.png
+    sha256: 2442d0695806938846178ff0066072fee10f993ee237b0de11616a3713c59c93
+requestKey: 09da4586d75435fc0fe78bd50ac3c8582cd8faf342ec8162a0aa94b14cc9d838
+generated: "2026-12-18T02:57:24Z"
+terms: https://openai.com/policies/terms-of-use
+file: back.png
+sha256: fcb48f3891200e003d6837a7b7cc9d65f3ea04429cdaff26a68826a50f89b25e
+size: 1355226
