@@ -2,7 +2,7 @@
 
 Aether's own source code is licensed under the Apache License 2.0 (see `LICENSE`). The client embeds third-party assets under their own licenses, listed below. Per-directory details and the packing scripts are recorded in the `PROVENANCE.md` file next to each asset group.
 
-The `THIRD_PARTY_NOTICES.txt` that `nsgo build` / `nsgo package` put into a packaged client covers linked Go modules only: `nsgo.yaml` has no way to declare notices for non-Go assets ([nsgo-dev/nsgo#4159](https://github.com/nsgo-dev/nsgo/issues/4159)). Until it does, the asset sections below are maintained by hand in this file, and `internal/notices` checks the Go module table against `go.mod`.
+The `THIRD_PARTY_NOTICES.txt` that `nsgo build` / `nsgo package` put into a packaged client covers linked Go modules only. `nsgo.yaml`'s `licenses.notices` bundles extra notice files only from inside `apps/client`, and this file lives at the repository root, so the asset sections below are not bundled yet. `internal/notices` checks the Go module table against `go.mod`.
 
 ## Go modules
 
