@@ -1,0 +1,19 @@
+# Concept turnaround for the ruin-scout enemy model (apps/client/resources/zones/world/enemies/ruin-scout.glb). Each view also has kiln gen's own sidecars (<view>.png.gen.yaml with the exact prompt and request, <view>.png.import.yaml with the credit).
+tool: kiln gen turnaround (pinned Kiln e8f2a060bb6a)
+model: gpt-image-2
+service: EveryAPI relay (OpenAI-compatible images API, https://api.everyapi.ai), billed to the project owner's account
+endpoint: /v1/images/edits
+size: 1024x1536
+quality: high
+date: 2026-12-18
+design: Original Aether design; no existing game character, creature or logo was used as a reference.
+references: >-
+  The model was sculpted first (iterations 1-3 of #90); the concept was drawn afterwards to hold it to the AGENTS.md
+  quality bar. front.png was edited from an orthographic lit front render of our own model (kiln render -view front,
+  white background); back, left and right were edited from front.png by kiln gen turnaround. Subject prompts are in
+  each view's .gen.yaml.
+check: >-
+  kiln reference (-height 2.860 m, the model's height) and kiln compare against the shipped model, 2026-12-18.
+  Silhouette IoU: front 0.915, right 0.479, left 0.556, back 0.833.
+notes: >-
+  The side views overlap less because the concept's spear and shield sit differently in profile than on the model.

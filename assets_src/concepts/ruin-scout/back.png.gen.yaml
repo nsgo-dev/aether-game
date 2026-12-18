@@ -1,0 +1,27 @@
+# Written by kiln gen: how back.png was generated.
+license: generated
+provider: openai
+model: gpt-image-2
+endpoint: https://api.everyapi.ai/v1/images/edits
+operation: edit
+prompt: |-
+  The same character as in the reference image, identical design, face, proportions, colours, outfit, accessories and props; redraw it as the back view: seen directly from behind, the back of the head and outfit fully visible, the face not visible.
+  Original fantasy RPG enemy concept art: the Ruin Scout, a squat animated stone sentinel from ancient ruins. A blocky sandstone body with a boxy bronze helmet with a glowing cyan visor slit, a bronze breastplate and backplate, bronze pauldrons, bronze greaves and boots, a brown leather belt pouch with gold trim, holding a tall wooden spear with a steel leaf blade in its right hand and a round slate-blue shield with a gold rim and boss on its left arm. Keep exactly the silhouette, proportions, armour layout and colours of the reference image. Keep the reference's pose with the spear and shield. Add weathered stone texture, chipped edges, engraved bronze plates with rivets. Finished hand-painted anime action-RPG concept style.
+  Pose: standing upright in a neutral A-pose: arms straight and angled about 45 degrees down and away from the body, palms facing the thighs, fingers together, legs straight and slightly apart, feet flat, neutral expression, mouth closed.
+  Framing: the whole figure from the top of the head to the soles of the feet, centred, nothing cropped, orthographic camera at chest height, no perspective distortion, same scale as a model sheet.
+  Background: plain pure white (#FFFFFF), no floor, no shadow, no scenery, no text, no labels, no watermark, no border.
+  Lighting: even, soft and frontal, so colours read true.
+  Avoid: extra limbs, extra fingers, multiple characters, cropped feet, dynamic pose, motion blur.
+params:
+  quality: high
+  size: 1024x1536
+inputs:
+  - role: front
+    name: front.png
+    sha256: d2daa28ddbc964a6e000f4ce929e177ef11fa37fc5d9706ed1fd3f24e5326ef6
+requestKey: 89ac5eb56c5f49f2720aa0f3499f2f2842a6cb755e8d6e27ee059b37d016f784
+generated: "2026-12-18T02:46:30Z"
+terms: https://openai.com/policies/terms-of-use
+file: back.png
+sha256: a7893c34c510516a5444c60c13d82e7e9cbaebdc7035feb33edd11b92f68d742
+size: 1433064
