@@ -90,16 +90,8 @@ var uiGPUTrees = []string{
 
 // frameworkEdges are the only imports of a denied package that the headless graph may contain from a package that is not itself denied. Every one of them is an NSGo Game data/simulation package that couples to NSGo's UI core, GPU or audio packages for helper types, so the headless roots reach them only through NSGo Game, never through code in this repository. No package of this module may appear here. An entry that the graph no longer contains fails the test, so the list shrinks as soon as NSGo Game drops the coupling (https://github.com/nsgo-dev/nsgo-game/issues/3932).
 var frameworkEdges = map[string][]string{
-	// world3d's heightmaps pull in quality's device classification, which takes a *gpu.Device and *core.Env (quality/device.go).
-	gameMod + "/pkg/quality": {nsgoMod + "/core", nsgoMod + "/gpu"},
-	// world3d → tilemap → sprite: tile layers carry sprite atlases and core colors.
-	gameMod + "/pkg/tilemap": {nsgoMod + "/core", gameMod + "/pkg/sprite"},
-	// physics and physics3d expose core.Point/core.Color debug-draw helpers.
-	gameMod + "/pkg/physics":   {nsgoMod + "/core"},
-	gameMod + "/pkg/physics3d": {nsgoMod + "/core"},
-	gameMod + "/pkg/math2d":    {nsgoMod + "/core"},
-	// sprite's tint helpers.
-	gameMod + "/internal/flashcolor": {nsgoMod + "/core"},
+	// math2d converts its affine transforms to and from core matrices.
+	gameMod + "/pkg/math2d": {nsgoMod + "/core"},
 	// progression's save files go through pkg/save, which stores mixer volumes from pkg/sound, which plays through nsgo/audio.
 	gameMod + "/pkg/save":  {nsgoMod + "/core"},
 	gameMod + "/pkg/sound": {nsgoMod + "/audio", nsgoMod + "/core"},
