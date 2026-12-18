@@ -1,6 +1,6 @@
 # Operator runbook
 
-How to deploy, configure, watch and moderate the dedicated server (`cmd/server`), and what to do when something breaks. Backups and character rollback are covered in more detail in [backup.md](backup.md); room internals and capacity in [server-runtime.md](server-runtime.md) and [loadtest.md](loadtest.md).
+How to deploy, configure, watch and moderate the dedicated server (`cmd/server`), and what to do when something breaks. Backups and character rollback are covered in more detail in [backup.md](backup.md); room internals and capacity in [server-runtime.md](architecture/server-runtime.md) and [loadtest.md](loadtest.md).
 
 ## Listeners
 
@@ -33,6 +33,8 @@ export AETHER_AUTH_SECRET AETHER_ADMIN_TOKEN   # 32+ random bytes each, e.g. fro
 ```
 
 The binary is pure Go (no cgo) and embeds the gameplay data. Run it under a supervisor that sends `SIGTERM` to stop (systemd `KillSignal=SIGTERM`, `TimeoutStopSec=40`): on `SIGTERM` or `SIGINT` the server refuses new logins, broadcasts a countdown for `-shutdown-countdown` (default 10 s), stops the rooms and writes every queued character, social, sanction and report write within 10 s. It exits with status 1 if the writes did not finish.
+
+`deploy/aether-server.service` is a hardened systemd unit for this setup behind a proxy on the same host: it runs as the `aether` user, reads secrets from `/etc/aether/aether.env`, keeps the listeners on loopback and takes a backup every 6 hours.
 
 For local development, `make run-server` starts an anonymous server on loopback.
 
@@ -70,51 +72,56 @@ Without a proxy, pass `-tls-cert` and `-tls-key`: the WebSocket, account and non
 
 ## Flags
 
-| Flag | Default | Meaning |
-| --- | --- | --- |
-| `-ws` | `:8443` | WebSocket listen address; empty disables |
-| `-udp` | `:8444` | UDP listen address; empty disables |
-| `-auth-addr` | `:8445` | Account API listen address; empty disables |
-| `-metrics` | `127.0.0.1:8081` | Health, metrics and admin listen address; empty disables |
-| `-admin-token` | empty | Bearer token (`Authorization: Bearer` or `X-Admin-Token`) for `/admin/*`; empty denies every admin request; required when `-metrics` is not loopback |
-| `-gm-users` | empty | Comma-separated character names allowed to use in-game GM tools (`/gm`, GM panel) |
-| `-auth-secret` | empty | HMAC secret for account sessions and join tokens; required on non-loopback addresses unless `-allow-anonymous` |
-| `-allow-anonymous` | `false` | Development only: join without accounts on non-loopback addresses |
-| `-tls-cert`, `-tls-key` | empty | PEM certificate and key for `wss://` and `https://` |
-| `-behind-proxy` | `false` | Listeners sit behind a TLS-terminating proxy: allow plaintext on non-loopback addresses |
-| `-allowed-origins` | empty | Comma-separated browser Origins allowed to open WebSockets and call the account API (and `/auth/motd`) cross-origin |
-| `-allow-any-origin` | `false` | Development only: accept WebSockets from any Origin |
-| `-trusted-proxies` | empty | CIDRs or IPs whose `X-Forwarded-For` is trusted for login throttling |
-| `-bcrypt-cost` | production minimum | bcrypt work factor for new password hashes |
-| `-register-limit` | package default | Account registrations allowed per client IP per hour |
-| `-token-prefix` | empty | Optional required handshake token prefix |
-| `-room-size` | `5` | Players per tagged (private lobby) room |
-| `-hub-size` | `50` | Players per open-world hub shard |
-| `-instance-size` | raid size | Players per dungeon/raid instance room |
-| `-max-rooms` | `64` | Concurrent active rooms |
-| `-max-instance-rooms` | `0` | Concurrent instance rooms; parties wait in a queue when reached (`0`: only `-max-rooms` limits them) |
-| `-shutdown-countdown` | `10s` | Countdown shown to players before a stop |
-| `-rate` | `30` | Simulation tick rate (Hz) |
-| `-bots` | `true` | Fill missing party roles with AI companions |
-| `-hub` | `true` | Open-world hub shards plus per-party instances (`false`: legacy dungeon-only rooms) |
-| `-save-dir` | `./saves` | Directory of the default SQLite database `aether.db`; empty with no `-db` keeps characters in memory only |
-| `-db` | empty | Database DSN or SQLite path (`./saves/aether.db`, `sqlite://…`). PostgreSQL DSNs need a binary built with a PostgreSQL driver registered; the stock binary only ships SQLite |
-| `-backup-dir` | empty | Directory for online SQLite backups; enables the backup admin routes |
-| `-backup-interval` | `0` | Scheduled backup period (`0`: none) |
-| `-backup-keep` | `14` | Newest backups kept |
-| `-log-level` | `info` | `debug`, `info`, `warn` or `error` |
-| `-log-json` | `false` | JSON log lines |
-| `-idle` | `2m` | Stop an empty room's encounter after this long |
-| `-heartbeat-timeout` | `15s` | Drop a WebSocket or UDP connection that answers no heartbeat for this long (3 s to 30 s; the server pings every third of it) |
-| `-afk-timeout` | `15m` | Flag a player idle this long as AFK: removed from the dungeon finder, role queue and PvP queue; no World Boss or PvP credit until it acts |
-| `-afk-kick-after` | `0` | Save and disconnect a player idle this long (`0`: 5 minutes after `-afk-timeout`) |
-| `-cheat-strikes` | `5` | Anti-cheat strikes within `-cheat-window` that kick a player |
-| `-cheat-window` | `1m` | Window for counting strikes |
-| `-cheat-lockout` | `10m` | How long a kicked player may not log in |
-| `-min-client-version` | `2` | Oldest client protocol version accepted (clients without a version field count as v2; this server speaks v3) |
-| `-motd-file` | empty | JSON login message applied at startup (format below); `POST /admin/motd` changes it live |
+This table is generated from `aether-server -h`; `internal/docscheck` fails when it drifts from `cmd/server/main.go`.
 
-`aether-server -h` prints the same list with the exact defaults of the build.
+<!-- generated:server-flags begin (internal/docscheck) -->
+| Flag | Default | Purpose |
+|---|---|---|
+| `-admin-token` | `""` | required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback, then at least 32 bytes). Prefer -admin-token-file or AETHER_ADMIN_TOKEN: command-line arguments are visible to every local user |
+| `-admin-token-file` | `""` | read -admin-token from this file (surrounding whitespace trimmed) |
+| `-afk-kick-after` | `0s` | save and disconnect a player idle this long (0: 5 minutes after -afk-timeout) |
+| `-afk-timeout` | `15m0s` | flag a player idle this long as AFK: out of the group finders, no World Boss or PvP credit |
+| `-allow-anonymous` | `false` | development only: allow joining without accounts on non-loopback addresses when -auth-secret is empty |
+| `-allow-any-origin` | `false` | development only: accept WebSockets from any web page on a public authenticated -ws without -allowed-origins |
+| `-allowed-origins` | `""` | comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API cross-origin; required for a public authenticated -ws unless -allow-any-origin |
+| `-auth-addr` | `":8445"` | HTTP listen address for the account API: POST /auth/register, /auth/login, /auth/password, GET/POST /auth/characters, POST /auth/characters/delete and /auth/characters/restore (empty disables) |
+| `-auth-secret` | `""` | HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous, then at least 32 bytes. Prefer -auth-secret-file or AETHER_AUTH_SECRET: command-line arguments are visible to every local user |
+| `-auth-secret-file` | `""` | read -auth-secret from this file (surrounding whitespace trimmed) |
+| `-backup-dir` | `""` | directory for online SQLite backups taken by -backup-interval and POST /admin/backup (empty disables backups) |
+| `-backup-interval` | `0s` | take a scheduled backup into -backup-dir this often (0 disables the schedule) |
+| `-backup-keep` | `14` | number of newest backups to keep in -backup-dir |
+| `-bcrypt-cost` | `10` | bcrypt work factor for new password hashes (10..31) |
+| `-behind-proxy` | `false` | the WebSocket, account and metrics listeners sit behind a TLS-terminating reverse proxy: allow plaintext on non-loopback addresses (without it, or -tls-cert/-tls-key, the server refuses to start) |
+| `-bots` | `true` | fill missing Tank/Healer/DPS roles with AI party companions |
+| `-cheat-lockout` | `10m0s` | how long a character kicked by the anti-cheat escalation may not log in |
+| `-cheat-strikes` | `5` | anti-cheat strikes within -cheat-window that kick a player |
+| `-cheat-window` | `1m0s` | window in which -cheat-strikes anti-cheat strikes escalate to a temporary kick |
+| `-db` | `""` | database DSN or SQLite path (e.g. ./saves/aether.db, sqlite://..., or postgres://...) |
+| `-gm-users` | `""` | comma-separated list of authorized GM character names (default: none) |
+| `-heartbeat-timeout` | `15s` | drop a WebSocket or UDP connection that answers no heartbeat ping for this long (3s..30s; the server pings every third of it) |
+| `-hub` | `true` | quick-join large open-world hub shards and run every dungeon in its own per-party instance room (false: legacy dungeon-only rooms) |
+| `-hub-size` | `50` | maximum players per open-world hub shard (with -hub) |
+| `-idle` | `2m0s` | stop an empty room's encounter after this duration |
+| `-instance-size` | `10` | maximum players per dungeon/raid instance room (with -hub) |
+| `-log-json` | `false` | write logs as JSON lines instead of text |
+| `-log-level` | `"info"` | minimum log level: debug, info, warn or error |
+| `-max-instance-rooms` | `0` | maximum concurrent dungeon/raid instance rooms, counted separately from -max-rooms; parties entering while it is reached wait in a queue (0: instances are limited by -max-rooms only) |
+| `-max-rooms` | `64` | maximum concurrent active rooms (DoS protection) |
+| `-metrics` | `"127.0.0.1:8081"` | HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables) |
+| `-min-client-version` | `2` | oldest client protocol version accepted (this server speaks v3; clients without a version field count as v2) |
+| `-motd-file` | `""` | JSON file with the login message and version notes ({"text":{"zh-CN":…,"en":…},"notes":{…},"version":…}), applied at startup; POST /admin/motd edits it live |
+| `-rate` | `30` | fixed authoritative simulation tick rate in Hz (10..120) |
+| `-register-limit` | `20` | account registrations allowed per client IP per hour |
+| `-room-size` | `5` | maximum players per tagged (private lobby) room |
+| `-save-dir` | `"./saves"` | directory for default SQLite DB (empty uses in-memory store unless -db is set) |
+| `-shutdown-countdown` | `10s` | on SIGTERM/SIGINT, refuse new logins and broadcast a shutdown countdown to online players for this long before the rooms stop and every save is flushed |
+| `-tls-cert` | `""` | PEM certificate for wss:// and https:// on the WebSocket, account and non-loopback metrics listeners (requires -tls-key) |
+| `-tls-key` | `""` | PEM private key matching -tls-cert |
+| `-token-prefix` | `""` | optional required handshake token prefix |
+| `-trusted-proxies` | `""` | comma-separated CIDRs or IPs of reverse proxies in front of the account API; only their X-Forwarded-For names the client for login throttling |
+| `-udp` | `":8444"` | UDP listen address (empty disables UDP; UDP sessions are always encrypted) |
+| `-ws` | `":8443"` | WebSocket listen address (empty disables WebSocket) |
+<!-- generated:server-flags end -->
 
 ## Backup and restore
 

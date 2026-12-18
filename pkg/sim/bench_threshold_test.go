@@ -37,7 +37,7 @@ type ceiling struct {
 	bench  func(b *testing.B)
 }
 
-// checkCeiling runs c's benchmark and fails when it is slower or allocates more than its ceiling. The time ceilings are set well above the reference numbers in docs/server-runtime.md so ordinary CI variance passes and real regressions (an accidental O(n²), a per-tick allocation storm) fail.
+// checkCeiling runs c's benchmark and fails when it is slower or allocates more than its ceiling. The time ceilings are set well above the reference numbers in docs/architecture/server-runtime.md so ordinary CI variance passes and real regressions (an accidental O(n²), a per-tick allocation storm) fail.
 func checkCeiling(t *testing.T, c ceiling) {
 	t.Helper()
 	if testing.Short() {
@@ -201,7 +201,7 @@ func BenchmarkHubAOIQuery50(b *testing.B) {
 	}
 }
 
-// The ceilings sit roughly 15x above the reference numbers recorded in docs/server-runtime.md (blackmac, Ryzen 9 3900X) so slower CI runners pass while an order-of-magnitude regression fails; the hub tick ceiling also never exceeds the 3 ms per-tick budget of a 50-player shard.
+// The ceilings sit roughly 15x above the reference numbers recorded in docs/architecture/server-runtime.md (blackmac, Ryzen 9 3900X) so slower CI runners pass while an order-of-magnitude regression fails; the hub tick ceiling also never exceeds the 3 ms per-tick budget of a 50-player shard.
 func TestBenchmarkCeilingHubTick50(t *testing.T) {
 	checkCeiling(t, ceiling{name: "50-player hub tick", perOp: time.Millisecond, allocs: 64, bench: BenchmarkWorldStepHub50})
 }

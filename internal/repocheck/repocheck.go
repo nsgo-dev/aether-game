@@ -1,4 +1,4 @@
-// Package repocheck scans the repository for content that must never ship: names borrowed from existing games (Aether is an original setting, see "Naming" in README.md) and stub markers that would put unfinished features in front of players.
+// Package repocheck scans the repository for content that must never ship: names borrowed from existing games (Aether is an original setting, see "Naming" in ARCHITECTURE.md) and stub markers that would put unfinished features in front of players.
 package repocheck
 
 import (
@@ -75,7 +75,7 @@ func DeniedTerms(line string) []string {
 }
 
 // denylistRoots are the repository paths the name denylist covers.
-var denylistRoots = []string{"data", "pkg", "cmd", "apps/client", "assets_src", "docs", "README.md", "README.zh-CN.md", "AGENTS.md", "ARCHITECTURE.md"}
+var denylistRoots = []string{"data", "pkg", "cmd", "apps/client", "assets_src", "docs", "README.md", "AGENTS.md", "ARCHITECTURE.md"}
 
 // legacyFiles may spell renamed save IDs because they map old saves onto the current names.
 var legacyFiles = map[string]bool{

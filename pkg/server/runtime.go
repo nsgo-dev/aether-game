@@ -128,7 +128,7 @@ func (s *Server) ResetLatencyStats() {
 	s.snapHist.reset()
 }
 
-// RoomPanics returns how many room ticks panicked and were recovered (see the room panic isolation in docs/server-runtime.md).
+// RoomPanics returns how many room ticks panicked and were recovered (see the room panic isolation in docs/architecture/server-runtime.md).
 func (s *Server) RoomPanics() uint64 { return s.roomPanics.Load() }
 
 // RuntimeCollector returns a collector for gameserver.Health.AddCollector that exports, summed over servers, the recovered room panics as aether_room_panics_total, the live rooms by kind as aether_rooms{kind=...}, and the tick and snapshot fan-out latency quantiles as aether_room_tick_seconds and aether_snapshot_fanout_seconds summaries (quantiles of the busiest server). It writes the Prometheus text format directly for the reason given on SaveQueueCollector (https://github.com/nsgo-dev/nsgo-game/issues/3901).

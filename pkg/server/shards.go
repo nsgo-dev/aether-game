@@ -460,7 +460,7 @@ func newSnapshotSender() *snapshotSender {
 	return &snapshotSender{aoi: sim.NewHubAOI(32.0, 2), deltas: make(map[netplay.PeerID]*peerDelta)}
 }
 
-// hubSnapshotEvery is the snapshot cadence, in ticks, of a hub shard populated enough for AOI filtering (more than hubAOIMinPlayers observers): 10 Hz at the default 30 Hz tick. Clients interpolate between snapshots, combat events stay in the world for eventTTL ticks so none is skipped, and together with delta compression this keeps a full shard inside the downstream budget (docs/server-runtime.md). Instances and quiet shards keep a snapshot every tick.
+// hubSnapshotEvery is the snapshot cadence, in ticks, of a hub shard populated enough for AOI filtering (more than hubAOIMinPlayers observers): 10 Hz at the default 30 Hz tick. Clients interpolate between snapshots, combat events stay in the world for eventTTL ticks so none is skipped, and together with delta compression this keeps a full shard inside the downstream budget (docs/architecture/server-runtime.md). Instances and quiet shards keep a snapshot every tick.
 const hubSnapshotEvery = 3
 
 // Spread the per-observer encodes and writes across ticks. A peer's phase stays stable when other players join or leave.

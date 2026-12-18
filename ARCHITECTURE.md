@@ -1,55 +1,89 @@
-# Architecture
+# Aether architecture
 
-## Overview
-
-Aether follows a strict server-authoritative architecture from day one while keeping solo iteration instant: running `apps/client` without `-ws` embeds the exact same `pkg/server.Server` and `pkg/sim.World` in-process over `netplay` loopback, with optional AI companions filling missing Tank/Healer/DPS roles. A dedicated server splits its population into open-world hub shards and per-party dungeon/raid instances that share one social layer, one live-ops hub, and one database.
+Aether is a server-authoritative MMORPG. One headless simulation (`pkg/sim`) decides everything; the dedicated server (`cmd/server`) hosts it in rooms, and the NSGo client (`apps/client`) only sends input and renders snapshots. Solo play embeds the same server in the client process over a loopback transport, so offline and online play run the same code.
 
 ```text
-+--------------------------------------+     +------------------------------------------+
-|       apps/client (NSGo App)         |     |      cmd/server (Dedicated Server)       |
-|  3D Toon Renderer + 3D Combat VFX    |     |  WebSocket :8443 · UDP :8444             |
-|  Login screen (pkg/auth client)      |     |  Account API :8445 (pkg/auth)            |
-|  Snapshot Interpolation + MMO HUD    |     |  /healthz /readyz /metrics /admin/*      |
-+------------------+-------------------+     +--------------------+---------------------+
-                   |                                              |
-                   v                                              v
-+--------------------------------------+     +------------------------------------------+
-|     pkg/client (Session Layer)       |     |      pkg/server (gameserver.Host)        |
-|  Join handshake, Input seq, Lerp     |<--->|  Hub shards (-hub-size) · Instances      |
-+--------------------------------------+     |  (-instance-size) · Room transfers       |
-         Loopback | WebSocket | UDP          |  Name locks · Chat hub · Save queue      |
-                                             +--------------------+---------------------+
-                                                                  |
-                                                                  v
-                                             +------------------------------------------+
-                                             |      pkg/sim (Authoritative Worlds)      |
-                                             |  30 Hz Step · Threat · Boss rotations    |
-                                             |  LiveOpsHub → SocialHub · Mail courier   |
-                                             +--------------------+---------------------+
-                                                                  |
-                                     +----------------------------+----------------------------+
-                                     v                                                         v
-                     +--------------------------------+                    +--------------------------------------+
-                     |  data/ (Embedded YAML & Yarn)  |                    |  pkg/progression (SQLite / Memory)   |
-                     +--------------------------------+                    +--------------------------------------+
+apps/client (NSGo UI, 3D renderer, HUD)        cmd/server (WebSocket, UDP, account API, admin)
+        |                                                  |
+pkg/client (handshake, input, interpolation) <--> pkg/server (hub shards, instances, transfers)
+        loopback | WebSocket | UDP                         |
+                                                  pkg/sim (worlds, LiveOpsHub, SocialHub)
+                                                           |
+                                      data/ (embedded YAML, Yarn)   pkg/progression (store)
 ```
 
-## Key Subsystems
+## Code map
 
-1. **`data/`**: Embedded YAML & Yarn data parsed through NSGo Game's `pkg/stats`, `pkg/ability`, `pkg/inventory` (items + `recipes.yaml`, 11 tier-ordered shard recipes), `pkg/loot` (6 boss tables plus legendary sub-tables with hard pity, and wild-mob tables), `pkg/quest` (58 quests across main, side, daily, weekly, and world categories), and `pkg/dialogue` (`npc.yarn`), plus `classes.yaml` (3 classes, 18 skills), `encounters.yaml` (3 five-player wings + 3 ten-player raid bosses, each with a signature mechanic and phase-specific rotations built from 7 mechanic primitives), `talents.yaml` (18 class talents), and `shop.yaml` (merchant catalog). Load cross-validates every reference, and data tests check quest targets, boss coverage, phase variety, and loot depth.
-2. **`pkg/world/`**: Shared deterministic 640 m × 640 m four-biome `world3d.Heightmap` continent (`Windrise Plains`, `Dragonfrost Peaks`, `Amber Canyon`, `Emerald Wetlands`) used identically by `pkg/sim` physics and `apps/client` 8×8 chunked terrain rendering, defining Sanctuary Town, 6 Gale updrafts, 8 Aether Obelisks / waypoints, 16 treasure chests, 12 Skyseeds, 16 gathering nodes, 10 NPCs, 33 open-world monster camps + 2 World Bosses, and five walled travel districts with walkable roofs, bridges and canal decks (`DistrictAt`, `DistrictRoof`, `FastTravelSpots`) that the World Map travels to directly.
-3. **`pkg/progression/`**: Character profiles tracking Level/XP, Gold, 48-slot bag and bank, 18-slot equipment with `+0..+10` enhancement, talents, skill ranks, professions, quests, achievements, guild membership, friends, parties, and mail; `SQLStore` (pure-Go SQLite in WAL mode; PostgreSQL DSNs are recognized but need a registered driver) and `MemoryStore` persistence, with a write-behind `SaveQueue` so commands never wait on the database. The same store holds accounts, sanctions, and the social registries.
-4. **`pkg/auth/`**: Account service (bcrypt passwords, HMAC-signed session tokens, per-IP login throttling with trusted proxies, 8 characters per account), the signed join-token verifier the game server uses, and the HTTP client the game client uses for its login screen (`-auth-url`, `-auth-token`).
-5. **`pkg/protocol/`**: Little-endian binary codec with strict bounds and finite-float checks covering `Join`, `Welcome`, `Input`, `Snapshot` (3D positions, stamina, elemental energy, combo step, difficulty, auras, boss/adds/wild mobs, a combat event stream), `Command`, `ProfileUpdate`, chat, room transfers, and `RoomList`.
-6. **`pkg/sim/`**: Deterministic 30 Hz authoritative simulation: 3D heightfield movement (jump, gliding, updrafts, dodge i-frames, mounts, flight), the 6-slot skill system, elemental reactions and crits, 33 roaming monster camps + 2 World Bosses, data-driven boss rotations across 4 difficulty tiers (`Normal`, `Heroic`, `Mythic`, `Mythic Ascent` with keystone affixes), 3 dungeon wings + 3 raid bosses, `HubAOI` spatial interest, chat and slash commands, and AI trinity companions. World roles split rooms into hub shards (`RoleHub`, never leave the open world), per-party instances (`RoleInstance`, leader-gated), and standalone tagged rooms; shard and instance transfers are requested by the World and carried out by the server. The `LiveOpsHub` (announcements, reports, persisted bans and mutes, anti-cheat alerts) owns the server-wide `SocialHub` (presence, guilds, friends, whispers and guild chat, Auction House with escrowed listings, leaderboards, PvP and LFG queues) and the mail courier that delivers letters to characters in any room or offline.
-7. **`pkg/server/`**: Wraps `pkg/online/gameserver.Host` with quick-join hub shards (`-hub-size`, default 50), per-party instance rooms (`-instance-size`, default 10), tagged standalone rooms, room transfers between them, `MsgRoomList`, a rate guard, cross-transport name locks and chat hub, the shared save queue, and `HubAOI` (`netplay.GridInterest`) snapshot filtering once a shard passes 12 players.
-8. **`pkg/sfx/`**: Pure-Go 16-bit mono WAV procedural SFX with a cue for every protocol combat event kind (hits, crits, heals, player hurt, dodge, cast fail, absorb, HoT/DoT ticks, phase changes, loot, achievements) and seamless looping BGM for the hub, dungeons, and boss fights selected by `SetZoneKey` (`SetZoneBGM(bool)` still switches hub/dungeon), played via `pkg/sound.Mixer`. On js/wasm the tracks render in per-bar chunks that yield to the browser.
-9. **`pkg/toonchar/`**: Stylized environment renderer (`EnvRenderer` with 3×3 PCF directional shadow mapping, aerial perspective fog, hemisphere ambient, GPU vertex wind sway, Filmic tone mapping, and opaque/alpha/additive passes), skinned cel-shaded character pipeline (`SkinnedToonWGSL` / `SkinnedToonOutlineWGSL`, tracked upstream at [nsgo-dev/nsgo-game#3636](https://github.com/nsgo-dev/nsgo-game/issues/3636)), procedural anime 1D ramps, 6-part sculpted 16-bone character rigs with `anim3d.SpringBones` hair and cape physics, and pure-Go custom `.glb` avatar loading (`LoadCustomAvatarGLB` via `-avatar`).
-10. **`assets_src/` & Kiln `.glb` Pipeline**: `make build-field` runs the standard-library Python authoring scripts (`field.py`, `districts.py`) and Kiln to produce the field, district, boss and glider GLBs. It needs a [Kiln build](https://github.com/nsgo-dev/headless-kiln/pull/251) with `cad -palette-atlas`, `pathScales` and `profileAxis`. `make build-sanctuary` rebuilds the town props, mounts and companions (`sanctuary.py`). `make build-models` includes both targets, the wardrobe and the remaining SDF/Metaball sculpt sources (`kiln sculpt`, with per-file `# kiln-flags:` headers) for the enemies, the skinned raid bosses, biome props and the remaining mount. The client decodes the checked-in assets with pure-Go `pkg/gltf`; enemy models, pets and outfits ship in downloadable resource zones rather than the binary.
-11. **`apps/client/`**: Maximized Chinese-first GUI with the Aether crest logo, embedded hand-painted art (`assets/art/`: sky panorama, grass, stone, roof and timber textures, floor mosaics, class portraits, dungeon banners, bag art), painted skill emblems and item icons downloaded after login with the world zone (`resources/zones/world/icons/`) and terrain, building and foliage sheets with the landscape zone (`resources/zones/landscape/`), icons drawn as vector art by Go code (`icons_gen.go`) for items without painted art and until the painted icons arrive, 3×3 PCF directional shadows, `render3d.PostStack3D` with half-resolution Bloom (SSAO disabled for performance) followed by FXAA, `render3d.TrailRenderer` ribbons, Sanctuary Town and Windrise Plains landmarks, Kiln-sculpted bosses and props, 3D-projected nameplates and floating combat numbers, a login screen for dedicated servers, character select, radar minimap and World Map (`M`), Character (`C`), 48-slot Bag/Enhancement/Forge (`B`), Talents (`N`), Quest Log (`L`), social, party, guild, auction, LFG and profession panels, Yarn NPC dialogue (`E`), DPS/HPS meter (`P`), and local persistent saves.
-12. **`cmd/server/` & `cmd/loadtest/`**: The dedicated server binary (flags, TLS, origin allow-list, admin API, and deployment notes in the README's "Running a server" section; `Dockerfile` at the repository root) and a headless multi-room WebSocket load-test runner.
+| Path | Responsibility |
+| --- | --- |
+| `data/` | Embedded, cross-validated gameplay tables (classes, skills, items, loot, quests, encounters, talents, shop, NPC dialogue) |
+| `pkg/world/` | The deterministic 640 m × 640 m continent: heightmap, biomes, towns, districts, waypoints, collectibles, camps and NPC placement |
+| `pkg/sim/` | Authoritative simulation: movement, combat, reactions, bosses, dungeons, AI companions, world roles, live ops and the social hub |
+| `pkg/protocol/` | Binary wire protocol with strict bounds and finite-float checks |
+| `pkg/server/` | Multi-room host on `pkg/online/gameserver.Host`: hub shards, per-party instances, tagged rooms, transfers and AOI filtering |
+| `pkg/client/` | Transport-agnostic client session: handshake, input sequencing, snapshot interpolation, chat and transfers |
+| `pkg/progression/` | Characters, inventory, guilds, mail and accounts, persisted by `SQLStore` or `MemoryStore` behind a write-behind `SaveQueue` |
+| `pkg/auth/` | Accounts, session and join tokens, login throttling, and the client the login screen uses |
+| `pkg/sfx/` | Procedural SFX and looping BGM rendered in Go |
+| `pkg/toonchar/` | Cel-shaded environment and skinned character renderer, rigs and custom `.glb` avatars |
+| `apps/client/` | The NSGo game client: UI panels, 3D scenes, input, art and downloadable resource zones |
+| `cmd/server/`, `cmd/loadtest/` | Dedicated server binary and the WebSocket load-test bots |
+| `assets_src/` | Kiln and packer sources for every `.glb` model under `apps/client` |
+| `internal/` | Repository checks: architecture, docs, naming denylist, third-party notices and upstream issue links |
+| `deploy/` | Compose, Caddy and systemd deployments of the server |
 
-## Next Planned Milestones
+## Boundaries
 
-- **Upstream Renderer Convergence**: Move `pkg/toonchar`'s custom WGSL pipelines onto `nsgo-dev/game/pkg/render3d` once [#3636](https://github.com/nsgo-dev/nsgo-game/issues/3636) lands.
-- **Larger Open-World Population**: Connect `HubAOI` spatial filtering to `pkg/world3d` streaming terrain chunks and route hub shards across server processes for 100+ player shared hubs.
+- Keep the repository pure Go with no `cgo`, buildable for macOS, Windows, Linux, iOS, Android and `js/wasm`.
+- `data/`, `pkg/protocol`, `pkg/sim`, `pkg/server`, `pkg/client` and `pkg/auth` never import NSGo UI or GPU packages, so servers and headless tests build fast.
+- Gameplay rules live only in `pkg/sim`: movement validation, cast timers, cooldowns, mana, threat, damage and telegraphs. `apps/client` reads `pkg/sim` constants and types but never calls the simulation.
+- `pkg/world` is shared by the simulation and the renderer, so terrain, collisions and placement cannot drift between them.
+- Every model is built from a committed source under `assets_src/` with the pinned tools; see [Kiln models](docs/architecture/kiln-models.md).
+- Report NSGo or NSGo Game defects upstream and link the issue from any comment about working around them.
+
+## Core flows
+
+**Solo and online.** Without `-ws`, the client starts `pkg/server` with `pkg/sim` in-process over `netplay` loopback, and AI companions fill missing Tank, Healer and DPS roles. With `-ws`, the same `pkg/client` session talks to a dedicated server over WebSocket or UDP.
+
+**Rooms.** A dedicated server quick-joins players into open-world hub shards. Entering a dungeon portal asks the server to move the party into a fresh per-party instance, and leaving moves it back to a shard. Tagged rooms (`-room`) stay standalone and switch between the open world and a dungeon together. See [Server runtime](docs/architecture/server-runtime.md).
+
+**Login.** The account API (`pkg/auth`) checks passwords and issues a session token, then signs a join token per character. The game server verifies that token on `Join`.
+
+**Social and live ops.** One `LiveOpsHub` per server owns the `SocialHub` (presence, guilds, friends, whispers, Auction House escrow, queues, leaderboards) and the mail courier, shared by every room.
+
+## Data and state
+
+- The server keeps all persistent state in one database: characters, accounts, guilds, friends, auction listings, mail, sanctions, reports and the admin audit log. The stock binary ships pure-Go SQLite in WAL mode.
+- Schema migrations run on open and are idempotent; a binary refuses a database newer than itself.
+- Commands never wait on the database: `SaveQueue` writes behind, and shutdown flushes it before exit.
+- Leaderboards are recomputed from saved characters, never stored.
+- The client keeps local saves in SQLite under the OS config directory, or in browser storage on the web.
+- Gameplay data is embedded in both binaries. Enemy models, pets, outfits, painted icons and terrain sheets ship in resource zones under `apps/client/resources/zones/`, downloaded after login.
+
+## Naming
+
+Aether is an original setting. Every place, character, element, reaction, item and system name is our own and never borrowed from an existing game:
+
+- Elements: `Ember` (火), `Frost` (冰), `Storm` (雷), `Gale` (风), `Tide` (水).
+- Reactions: `Steamburst` (蒸爆, Ember + Frost), `Flashfire` (闪燃, Ember + Storm), `Brittlecharge` (脆雷, Frost + Storm), `Galespread` (风散, Gale + any).
+- World: the `Windrise` (风起) plains around Sanctuary Town, `Aether Obelisks` (以太方尖碑) as waypoints, `Skyseeds` (灵种) as stamina collectibles and `Gale Updrafts` for gliding.
+- Systems: `Mythic Ascent` (史诗秘境) keystone dungeons, `秘法战技` / `奥义爆发` for the elemental skill and burst slots, and the `Sanctuary Homestone` (归乡石) recall item.
+
+`internal/repocheck` fails when a denied name appears in code, data, assets or docs. Renamed save IDs are remapped on load only in `data/items.yaml` `renamed:` and `pkg/progression/legacy_ids.go`, the only places allowed to spell the old names.
+
+## Verification
+
+- `pkg/*` tests cover the simulation, protocol fuzzing, loopback and WebSocket integration, persistence and benchmark ceilings.
+- `apps/client` headless tests drive gameplay through the UI and compare 3D pixel renders.
+- `internal/archcheck` enforces the import boundaries above, and `internal/docscheck` checks documented counts, the server flag table and key tables against the code (`docs/facts.yaml` lists every count).
+- `internal/notices` keeps `THIRD_PARTY_NOTICES.md` in step with `go.mod`, and `internal/upstreamcheck` requires an issue link on every upstream workaround.
+- Visual quality of models and scenes, and play on iOS, Android and real networks, still need manual review.
+
+## Subjects
+
+| Document | When to read |
+| --- | --- |
+| [Server runtime](docs/architecture/server-runtime.md) | Changing rooms, transfers, sessions, bandwidth or performance ceilings |
+| [Kiln models](docs/architecture/kiln-models.md) | Authoring, rebuilding or reviewing any `.glb` model |
+
+Operators read the [runbook](docs/operations.md), [backups](docs/backup.md) and [load testing](docs/loadtest.md); players read the [player guide](docs/player-guide.md).

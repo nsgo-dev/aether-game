@@ -14,7 +14,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
-// Downstream budget of one client in a full hub shard (docs/server-runtime.md), in decimal kilobytes so the check holds under either reading of "KB".
+// Downstream budget of one client in a full hub shard (docs/architecture/server-runtime.md), in decimal kilobytes so the check holds under either reading of "KB".
 const (
 	budgetBytesPerSec = 12_000
 	budgetMaxSnapshot = 16_000

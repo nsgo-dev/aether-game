@@ -114,10 +114,7 @@ func TestGeneratedDocBlocks(t *testing.T) {
 	blocks := []struct {
 		file, name, want string
 	}{
-		{"README.md", "server-flags", flagTable},
-		{"README.zh-CN.md", "server-flags", flagTable},
-		{"README.md", "keys", enKeys},
-		{"README.zh-CN.md", "keys", zhKeys},
+		{"docs/operations.md", "server-flags", flagTable},
 		{"docs/player-guide.md", "keys", enKeys},
 		{"docs/player-guide.zh-CN.md", "keys", zhKeys},
 	}
@@ -184,7 +181,7 @@ var countPatterns = map[string][]string{
 var requiredInReadmes = []string{"quests", "monsterCamps", "items", "talents", "waypoints", "recipes", "keybinds", "schemaVersion"}
 
 // countedDocs are the documents whose stated counts are checked.
-var countedDocs = []string{"README.md", "README.zh-CN.md", "ARCHITECTURE.md", "AGENTS.md", "docs/player-guide.md", "docs/player-guide.zh-CN.md"}
+var countedDocs = []string{"README.md", "docs/readme/README.zh-CN.md", "ARCHITECTURE.md", "AGENTS.md", "docs/player-guide.md", "docs/player-guide.zh-CN.md"}
 
 func parseCount(s string) int {
 	if n, err := strconv.Atoi(s); err == nil {
@@ -222,7 +219,7 @@ func TestDocCountsMatchData(t *testing.T) {
 			}
 		}
 	}
-	for _, rel := range []string{"README.md", "README.zh-CN.md"} {
+	for _, rel := range []string{"README.md", "docs/readme/README.zh-CN.md"} {
 		for _, key := range requiredInReadmes {
 			if !stated[rel][key] {
 				t.Errorf("%s does not state the %s count (%d); phrase it as one of %q", rel, key, facts[key], countPatterns[key])
@@ -290,16 +287,16 @@ func bulletSignature(line string) string {
 	return strconv.Itoa(indent) + " nums=" + strings.Join(nums, ",") + " code=" + strings.Join(sortedSet(codes), ",")
 }
 
-// TestChineseFeatureListMatchesEnglish keeps README.zh-CN.md's feature list a translation of README.md's: the same bullets in the same order, each with the same numbers and code tokens.
+// TestChineseFeatureListMatchesEnglish keeps docs/readme/README.zh-CN.md's feature list a translation of README.md's: the same bullets in the same order, each with the same numbers and code tokens.
 func TestChineseFeatureListMatchesEnglish(t *testing.T) {
 	root := repoRoot(t)
 	en := featureBullets(readDoc(t, root, "README.md"))
-	zh := featureBullets(readDoc(t, root, "README.zh-CN.md"))
+	zh := featureBullets(readDoc(t, root, "docs/readme/README.zh-CN.md"))
 	if len(en) == 0 {
 		t.Fatal("README.md has no feature bullets")
 	}
 	if len(en) != len(zh) {
-		t.Fatalf("README.md has %d feature bullets, README.zh-CN.md has %d", len(en), len(zh))
+		t.Fatalf("README.md has %d feature bullets, docs/readme/README.zh-CN.md has %d", len(en), len(zh))
 	}
 	for i := range en {
 		if a, b := bulletSignature(en[i]), bulletSignature(zh[i]); a != b {
