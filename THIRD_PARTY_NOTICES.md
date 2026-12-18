@@ -10,11 +10,11 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 
 | Module | Version | License |
 |---|---|---|
-| `github.com/nsgo-dev/game` | `v0.5.4` | Apache-2.0 |
-| `github.com/nsgo-dev/nsgo` | `v0.6.0` | Apache-2.0 |
+| `github.com/nsgo-dev/game` | `v0.6.0` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo` | `v0.7.0` | Apache-2.0 |
 | `go.yaml.in/yaml/v3` | `v3.0.6` | MIT AND Apache-2.0 |
-| `golang.org/x/crypto` | `v0.60.0` | BSD-3-Clause |
-| `golang.org/x/text` | `v0.44.0` | BSD-3-Clause |
+| `golang.org/x/crypto` | `v0.61.0` | BSD-3-Clause |
+| `golang.org/x/text` | `v0.45.0` | BSD-3-Clause |
 | `modernc.org/sqlite` | `v1.64.0` | BSD-3-Clause |
 | `cloud.google.com/go/compute/metadata` | `v0.10.0` | Apache-2.0 |
 | `github.com/MoeForge/moego` | `v0.1.0-alpha.3` | MIT |
@@ -39,10 +39,10 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `github.com/lucasb-eyer/go-colorful` | `v1.4.1` | MIT |
 | `github.com/makiuchi-d/gozxing` | `v0.1.1` | MIT |
 | `github.com/mattn/go-isatty` | `v0.0.24` | MIT |
-| `github.com/modelcontextprotocol/go-sdk` | `v1.9.0` | Apache-2.0 AND MIT |
+| `github.com/modelcontextprotocol/go-sdk` | `v1.9.1` | Apache-2.0 AND MIT |
 | `github.com/ncruces/go-strftime` | `v1.1.0` | MIT |
-| `github.com/nsgo-dev/game/pkg/launcher/launcherassets` | `v0.0.0-20261209232507-3ba4ed21c954` | Apache-2.0 |
-| `github.com/nsgo-dev/nsgo-tsx` | `v0.0.0-20261209112431-ae58df1c4950` | Apache-2.0 |
+| `github.com/nsgo-dev/game/pkg/launcher/launcherassets` | `v0.0.0-20261218105858-08d8bc883839` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo-tsx` | `v0.2.0` | Apache-2.0 |
 | `github.com/quic-go/qpack` | `v0.6.0` | MIT |
 | `github.com/quic-go/quic-go` | `v0.66.0` | MIT |
 | `github.com/quic-go/webtransport-go` | `v0.13.0` | MIT |
@@ -59,13 +59,13 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `github.com/xuri/nfp` | `v0.0.2-0.20250530014748-2ddeb826f9a9` | BSD-3-Clause |
 | `github.com/yosida95/uritemplate/v3` | `v3.0.2` | BSD-3-Clause |
 | `github.com/yuin/goldmark` | `v1.8.7` | MIT |
-| `golang.org/x/image` | `v0.48.0` | BSD-3-Clause |
-| `golang.org/x/mod` | `v0.43.0` | BSD-3-Clause |
+| `golang.org/x/image` | `v0.49.0` | BSD-3-Clause |
+| `golang.org/x/mod` | `v0.44.0` | BSD-3-Clause |
 | `golang.org/x/net` | `v0.64.0` | BSD-3-Clause |
 | `golang.org/x/oauth2` | `v0.38.0` | BSD-3-Clause |
 | `golang.org/x/sync` | `v0.25.0` | BSD-3-Clause |
-| `golang.org/x/sys` | `v0.50.0` | BSD-3-Clause |
-| `golang.org/x/term` | `v0.48.0` | BSD-3-Clause |
+| `golang.org/x/sys` | `v0.51.0` | BSD-3-Clause |
+| `golang.org/x/term` | `v0.49.0` | BSD-3-Clause |
 | `golang.org/x/time` | `v0.16.0` | BSD-3-Clause |
 | `golang.org/x/xerrors` | `v0.0.0-20240903120638-7835f813f4da` | BSD-3-Clause |
 | `modernc.org/libc` | `v1.80.1` | BSD-3-Clause |
