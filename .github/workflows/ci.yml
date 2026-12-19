@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # A draft starts no job: its skipped checks count as passed, and marking it ready for review starts them. Converting it back to a draft cancels a run in progress.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -13,6 +15,7 @@ concurrency:
 jobs:
   # gofmt -l must print nothing: any listed file fails the job.
   gofmt:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -31,6 +34,7 @@ jobs:
           fi
 
   test-and-vet:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,6 +84,7 @@ jobs:
 
   # Statement coverage floors (scripts/coverage-check.sh): 75% for pkg/sim, pkg/protocol, pkg/server, pkg/progression and pkg/auth, 50% for the apps/client logic files. The numbers are printed in the log and in the job summary; any package below its floor fails the job.
   coverage:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +113,7 @@ jobs:
 
   # The release web client (GOOS=js GOARCH=wasm, go tool nsgo build -target web) must stay within 25 MiB gzip for everything the browser downloads before the login screen (scripts/web-size-check.sh).
   web-size:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -120,6 +126,7 @@ jobs:
 
   # Cross-target vet from one host: every desktop GOOS plus WebAssembly, all with cgo off (the repository is pure Go).
   vet-cross:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +161,7 @@ jobs:
 
   # Every pkg/protocol decoder has a native fuzz target (scripts/fuzz-protocol.sh runs them one by one): 30 s each on main, a short smoke on pull requests.
   protocol-fuzz:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -176,6 +184,7 @@ jobs:
 
   # A real dedicated server binary (CGO_ENABLED=0) on loopback, driven by cmd/loadtest bots over WebSocket; any BREACH fails the job.
   loadtest-smoke:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -188,6 +197,7 @@ jobs:
 
   # The distroless server image: builds, stays under 40 MB, runs as non-root, and exits 0 on SIGTERM (docker stop).
   container:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ${{ vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -196,6 +206,7 @@ jobs:
 
   # Each desktop OS builds its own client package with the Makefile target and uploads it.
   package-desktop:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -243,6 +254,7 @@ jobs:
 
   # Android vets on Linux with cgo off; ios/arm64 links through cgo, so its vet needs Xcode's iOS SDK on macOS.
   mobile-vet:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
