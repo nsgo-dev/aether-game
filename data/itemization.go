@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nsgo-dev/game/pkg/inventory"
-	"github.com/nsgo-dev/game/pkg/loot"
+	"github.com/nsgo-dev/nsgo-game/pkg/inventory"
+	"github.com/nsgo-dev/nsgo-game/pkg/loot"
 	"go.yaml.in/yaml/v3"
 )
 

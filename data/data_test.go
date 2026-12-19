@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
-	"github.com/nsgo-dev/game/pkg/dialogue"
+	"github.com/nsgo-dev/nsgo-game/pkg/dialogue"
 )
 
 func TestLoadEmbeddedData(t *testing.T) {

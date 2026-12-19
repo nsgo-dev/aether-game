@@ -9,7 +9,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/nsgo-game/pkg/quest"
 )
 
 // questDriver plays one quest objective through the same sim entry points a client reaches: commands, the overworld tick, monster kills and dungeon victories.

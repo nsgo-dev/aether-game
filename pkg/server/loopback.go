@@ -4,8 +4,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/online/gameserver"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/gameserver"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // LoopbackTransport adapts an in-memory netplay.LoopbackHub endpoint into a

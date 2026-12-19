@@ -9,7 +9,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // lagLink is a deterministic simulated network between one client and one server: every packet is delayed by base plus a uniform jitter in [-jitter, +jitter], so unreliable packets may also arrive out of order. Time only moves when the test advances now.

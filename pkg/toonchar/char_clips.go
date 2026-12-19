@@ -3,8 +3,8 @@ package toonchar
 import (
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/anim3d"
-	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/anim3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
 
 // CharAnimState is the clip a player character plays. The client derives it from the player's authoritative snapshot (apps/client/anim_states.go) and passes it in AnimState.State.

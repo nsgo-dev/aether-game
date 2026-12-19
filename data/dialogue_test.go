@@ -8,7 +8,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/dialogue"
+	"github.com/nsgo-dev/nsgo-game/pkg/dialogue"
 )
 
 var yarnJump = regexp.MustCompile(`<<jump\s+([A-Za-z0-9_]+)\s*>>`)

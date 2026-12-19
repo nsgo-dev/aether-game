@@ -1,6 +1,6 @@
 package sim
 
-import "github.com/nsgo-dev/game/pkg/online/netplay"
+import "github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 
 // skipWingToFinalBoss jumps a wing run straight to its final boss stage (packs and mini-bosses counted as done, nothing paid), for tests about the boss fight itself rather than the route.
 func (w *World) skipWingToFinalBoss() {

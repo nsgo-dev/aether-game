@@ -15,9 +15,9 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/gltf"
-	"github.com/nsgo-dev/game/pkg/math3d"
-	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/gltf"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -561,7 +561,7 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"tex_stone.jpg",
 		"tex_timber.jpg",
 		"tex_roof.jpg",
-		"floor_plaza.jpg", "floor_frost.jpg", "floor_astral.jpg",
+		"floor_plaza.jpg",
 		"portrait_vanguard.jpg",
 		"portrait_cleric.jpg",
 		"portrait_arcanist.jpg",

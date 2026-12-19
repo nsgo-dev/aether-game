@@ -5,7 +5,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/nsgo-game/pkg/quest"
 )
 
 // questObjectiveBiome resolves the overworld biome an objective sends the player to, from the location of its camp, waypoint, wind current, chest, gather node or NPC.

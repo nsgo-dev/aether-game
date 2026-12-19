@@ -7,7 +7,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // noBossMechanic stands in for the active cast's parameters while the boss is idle, so bot positioning reads zero radii instead of a nil pointer.

@@ -1,6 +1,6 @@
 # Server runtime
 
-How the dedicated server (`pkg/server`) keeps rooms isolated, moves players between rooms, enforces one session per character, stays inside its bandwidth budget, and how its performance is guarded in CI. Capacity numbers live in [loadtest.md](loadtest.md).
+How the dedicated server (`pkg/server`) keeps rooms isolated, moves players between rooms, enforces one session per character, stays inside its bandwidth budget, and how its performance is guarded in CI. Capacity numbers live in [loadtest.md](../loadtest.md).
 
 ## Rooms
 
@@ -18,8 +18,9 @@ Every room tick runs under a `recover` in `newMatch` (`pkg/server/server.go`). W
 
 1. The room is marked poisoned; its later ticks do nothing.
 2. `aether_room_panics_total` (and `Server.RoomPanics()`) is incremented and the panic is logged with room ID, kind, value and stack through `Config.Logf` (default `log.Printf`).
-3. Every seated player is evacuated: an open trade is cancelled, the combat state is captured for carry-over, the profile is queued for saving, and the player is removed from the world. Each step runs under its own `recover`, so a corrupted world still gives up as many saves as it can. The save queue is then flushed.
-4. The room's members are queued for re-homing and the room is ended. The host moves them to a fresh hub shard (or another hub shard with room when the room cap is reached); a player that cannot be placed anywhere is disconnected with `JoinRejectServerFull`.
+3. Every seated player is evacuated: an open trade is cancelled, the combat state is captured for carry-over, the profile is queued for saving, and the player leaves the world. Each step has its own `recover`, so a corrupted world still gives up as many saves as it can.
+4. The save queue is flushed.
+5. The room's members are queued for re-homing and the room is ended. The host moves them to a fresh hub shard (or another hub shard with room when the room cap is reached); a player that cannot be placed anywhere is disconnected with `JoinRejectServerFull`.
 
 Other rooms keep ticking throughout. `TestRoomPanicIsIsolatedSavedAndRehomed` injects a panic through `Config.BeforeStep` and checks all of the above.
 
@@ -39,7 +40,9 @@ Every seat in an open-world room ends with `World.SettleHubArrival`, which steps
 
 ### Carry-over between rooms
 
-When a world removes a character, the server captures its `sim.CarryState`: current HP and mana, stamina, Elemental Energy, ability cooldowns and the global cooldown, potion, gadget and recall cooldowns, and timed buffs and debuffs with their remaining duration and stacks. The next world that seats the same character applies it. The state is stored by canonical name for `SeatHold`, so it also covers reconnects. Saved state (bag, quests, party and the rest) travels through the profile save. A carry never revives a dead character and never applies to another character. Starting an instance run keeps the carried state instead of refilling the party.
+When a world removes a character, the server captures its `sim.CarryState`: current HP and mana, stamina, Elemental Energy, ability cooldowns and the global cooldown, potion, gadget and recall cooldowns, and timed buffs and debuffs with their remaining duration and stacks. The next world that seats the same character applies it.
+
+The state is stored by canonical name for `SeatHold`, so it also covers reconnects. Saved state (bag, quests, party and the rest) travels through the profile save. A carry never revives a dead character and never applies to another character. Starting an instance run keeps the carried state instead of refilling the party.
 
 ## One session per character
 
@@ -54,8 +57,9 @@ Budget for one client in a full 50-player hub shard: **at most 12 KB/s downstrea
 Three mechanisms keep it inside the budget:
 
 - **AOI filtering** (`sim.HubAOI`): a client only receives players near it.
-- **Delta compression** (`pkg/protocol/snapshot_delta.go`) uses the newest snapshot the client has acknowledged in this room. When the server advertises `ExtTagSnapshotAckOnInput` in its welcome, the client can append that tick as a little-endian uint64 to its next 27-byte input. Older servers and clients still use standalone `MsgSnapshotAck` packets. Polling without sending inputs for two ticks also flushes a pending receipt separately. The server keeps the last eight encodings for each client and sends a deflated XOR delta only when it has the acknowledged base and the result is smaller. Clients that never acknowledge keep receiving full snapshots.
-- **10 Hz cadence in crowded hub shards** spreads snapshot encoding and sending over three ticks when a hub has more than 12 observers. Each peer receives a snapshot every third tick at a stable offset based on its ID. The simulation still ticks at 30 Hz, and smaller shards and instances send snapshots at 30 Hz.
+- **Delta compression** (`pkg/protocol/snapshot_delta.go`) uses the newest snapshot the client has acknowledged in this room. Clients acknowledge by appending the tick to their next input when the server advertises `ExtTagSnapshotAckOnInput`, or with a standalone `MsgSnapshotAck`.
+- **Delta selection**: the server keeps the last eight encodings for each client and sends a deflated XOR delta only when it has the acknowledged base and the result is smaller. Clients that never acknowledge keep receiving full snapshots.
+- **10 Hz cadence in crowded hub shards** spreads snapshot encoding and sending over three ticks when a hub has more than 12 observers. Each peer receives every third tick at a stable offset. Smaller shards and instances keep 30 Hz snapshots.
 
 Input loss recovery is separate from the downstream budget: when the server advertises `ExtTagInputRepeatOnInput` in its welcome, the client appends the immediately preceding input (when it carried movement or an action) to each `MsgInput`, growing the packet from 27 or 35 bytes to 61 bytes at the same one-per-tick cadence so a lost packet's step is recovered by the next one. The server applies the echoed input before the carrying one. Older servers and clients keep the legacy layout.
 
@@ -92,7 +96,9 @@ The hub tick ceiling stays under the 3 ms budget of one 50-player shard tick. `T
 
 ## Soak
 
-`TestSoakChurnReturnsToBaseline` (`pkg/server/soak_test.go`) runs 12 bot slots over real WebSockets. Each slot repeatedly joins the hub and then leaves from the hub, chats, runs a dungeon instance and returns, or drops its connection inside the instance. One resident player keeps the hub alive. The server clock runs 10× faster so grace periods and seat holds expire during the run. After a warm-up of at least 15 s in which every bot slot plays each of its characters twice, and again after the churn, it waits until every instance has ended and closed, collects garbage, and requires the heap and goroutine count to be within 10% of the warm-up baseline and the live rooms to be back to the single hub.
+`TestSoakChurnReturnsToBaseline` (`pkg/server/soak_test.go`) runs 12 bot slots over real WebSockets. Each slot repeatedly joins the hub and then leaves from the hub, chats, runs a dungeon instance and returns, or drops its connection inside the instance. One resident player keeps the hub alive, and the server clock runs 10× faster so grace periods and seat holds expire during the run.
+
+After a warm-up of at least 15 s in which every bot slot plays each of its characters twice, and again after the churn, it waits until every instance has ended and closed, collects garbage, and requires the heap and goroutine count to be within 10% of the warm-up baseline and the live rooms to be back to the single hub.
 
 It churns for 3 minutes by default (the CI variant, run by the `-race` test job) and is skipped with `-short`. Run the full soak with `go test -run Soak -timeout 40m ./pkg/server -args -soak 30m`.
 

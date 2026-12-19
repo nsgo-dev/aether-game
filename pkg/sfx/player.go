@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/sound"
+	"github.com/nsgo-dev/nsgo-game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
 )

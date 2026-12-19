@@ -9,7 +9,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // sharedQueues maps each raw store a test hands to several worlds to the one write-behind queue they all use.

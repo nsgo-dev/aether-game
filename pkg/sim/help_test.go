@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // The merged command list is longer than one chat line, so /help answers in two lines that each fit protocol.MaxChatLen; the social half goes only to the asker.

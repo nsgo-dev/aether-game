@@ -6,7 +6,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // Animation states come from the authoritative snapshot: flags, move mode, mount, combo step, casting slot, health, emote trailer and combat events. The trackers below only remember enough of the previous snapshots to notice transitions (a new combo strike, a health drop, a phase change, a monster leaving the snapshot after taking damage) and how long the current state has been playing.

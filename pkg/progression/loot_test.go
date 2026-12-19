@@ -7,8 +7,8 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
-	"github.com/nsgo-dev/game/pkg/loot"
-	"github.com/nsgo-dev/game/pkg/random"
+	"github.com/nsgo-dev/nsgo-game/pkg/loot"
+	"github.com/nsgo-dev/nsgo-game/pkg/random"
 )
 
 // enemyLootTables lists every loot table an enemy or boss rolls: encounter bosses, their vanguard and crystal adds, wing mini-bosses and trash packs, and overworld monsters.

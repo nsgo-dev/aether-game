@@ -5,7 +5,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // A server-driven move names the destination's join tag; Room must follow it so a reconnect rejoins that room instead of the room the session first logged in to.

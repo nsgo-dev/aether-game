@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/gameserver"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/gameserver"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 func seatedSender(t testing.TB, guard *gameserver.Guard) (*Server, *gameserver.Room, netplay.PeerID, func([]byte)) {

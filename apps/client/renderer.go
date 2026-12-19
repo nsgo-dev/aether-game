@@ -12,12 +12,12 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/math3d"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
-	"github.com/nsgo-dev/game/pkg/particles"
-	"github.com/nsgo-dev/game/pkg/render3d"
-	"github.com/nsgo-dev/game/pkg/scene3d"
-	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/particles"
+	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/scene3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
@@ -796,11 +796,13 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return err
 	}
-	texFrost, err := uploadSRGB("tex.frost", texSet.frost)
+	// The dungeon floor mosaics download with the landscape zone; syncLandscape repaints these textures when they arrive.
+	floors, floorsPainted := newDungeonFloors()
+	texFrost, err := uploadSRGB("tex.frost", floors.frost)
 	if err != nil {
 		return err
 	}
-	texAstral, err := uploadSRGB("tex.astral", texSet.astral)
+	texAstral, err := uploadSRGB("tex.astral", floors.astral)
 	if err != nil {
 		return err
 	}
@@ -935,6 +937,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	// The landscape sheets download after the login screen appears; until then these textures hold placeholders that syncLandscape repaints.
 	r.landscape = newLandscapeTextures()
+	r.landscape.frost, r.landscape.astral, r.landscape.floorsPainted = texFrost, texAstral, floorsPainted
 	zoneLoader.request(zoneLandscape)
 	ground := r.landscape.sheets.ground
 	terrainAtlas, err := uploadSRGB("terrain.atlas", ground)

@@ -4,8 +4,8 @@ import (
 	"math"
 
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
-	"github.com/nsgo-dev/game/pkg/math3d"
-	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
 // Keep the key to camera left when inspecting the back of an outfit.

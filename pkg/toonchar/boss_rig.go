@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
 
 // BossAnimState is the action a boss model plays. The client derives it from the authoritative boss snapshot (apps/client/anim_states.go): a cast in progress, a phase change, a blow it just landed, zero health.

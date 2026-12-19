@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/inventory"
+	"github.com/nsgo-dev/nsgo-game/pkg/inventory"
 	"go.yaml.in/yaml/v3"
 )
 

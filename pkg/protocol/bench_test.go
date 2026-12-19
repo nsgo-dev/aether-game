@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 func sampleHubSnapshot() protocol.Snapshot {
@@ -234,7 +234,7 @@ func BenchmarkSnapshotDeltaFullHub(b *testing.B) {
 	}
 }
 
-// The snapshot encoders are on every observer's path every tick; these ceilings (well above the reference numbers in docs/server-runtime.md, scaled under -race) make a regression fail CI.
+// The snapshot encoders are on every observer's path every tick; these ceilings (well above the reference numbers in docs/architecture/server-runtime.md, scaled under -race) make a regression fail CI.
 func TestSnapshotEncodeCeilings(t *testing.T) {
 	if testing.Short() {
 		t.Skip("benchmark ceilings run without -short")

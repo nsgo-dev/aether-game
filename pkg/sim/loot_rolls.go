@@ -7,7 +7,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // Party loot rules (progression.PartyLoot*): with need/greed, every uncommon-or-better drop of an open-world monster or a dungeon trash pack goes to a roll among the party members in this room near the kill instead of to the player who rolled it. Each member answers need, greed or pass within protocol.LootRollTimeoutSec; a member who does not answer passes. Need is allowed only for an item the member can use (progression.Profile.CanNeedItem). Need beats greed; among the players who chose the best choice the highest d100 wins, and a tie re-rolls among the tied players (after lootRollMaxRerolls tied re-rolls the lowest PeerID wins). When everyone passes the item drops on the ground free for anyone to pick up. Boss and World Boss loot stays personal.

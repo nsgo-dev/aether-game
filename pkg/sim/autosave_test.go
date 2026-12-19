@@ -6,7 +6,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // autosaveBoundSec is the most progress a crash (kill -9) may lose: a changed profile must reach the store within this many seconds of game time even if its player does nothing else and never logs out.

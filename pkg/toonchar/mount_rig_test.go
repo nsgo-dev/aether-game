@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
-	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
 
 func TestMountRigSkinningAndAnimationsMoveLimbsWingsAndLantern(t *testing.T) {

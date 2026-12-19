@@ -27,7 +27,7 @@ var markers = []string{
 	"nsgo#",
 }
 
-// issueURL matches a link to an NSGo or NSGo Game issue; the NSGo Game repository is reachable both as nsgo-dev/game and as nsgo-dev/nsgo-game.
+// issueURL matches a link to an NSGo or NSGo Game issue; the NSGo Game repository is reachable both as nsgo-dev/nsgo-game and as nsgo-dev/nsgo-game.
 var issueURL = regexp.MustCompile(`https://github\.com/nsgo-dev/(?:nsgo|game|nsgo-game)/issues/(\d+)`)
 
 // bareRef matches an issue cited by number only ("nsgo#3572", "#3906"). Three digits or more keeps ordinals such as "slot #1" out; the scan only reads comments, so YAML color values like '#332964' never reach it.
@@ -284,7 +284,7 @@ func TestCheckFlagsUnlinkedMarkersAndBareNumbers(t *testing.T) {
 	}{
 		{"marker without link", "// Workaround: skip the cached bind group on Metal.", 1},
 		{"marker with link on another line of the block", "// Work around the Metal bind-group churn.\n// Tracked at https://github.com/nsgo-dev/nsgo/issues/3646.", 0},
-		{"game repository link", "// The framework bug is https://github.com/nsgo-dev/game/issues/12.", 0},
+		{"game repository link", "// The framework bug is https://github.com/nsgo-dev/nsgo-game/issues/12.", 0},
 		{"nsgo-game link", "// Remove once https://github.com/nsgo-dev/nsgo-game/issues/3907 is fixed upstream.", 0},
 		{"bare short reference is both an unlinked marker and a bare number", "// Avoids MTLBuffer churn (nsgo-dev/nsgo#3572).", 2},
 		{"bare number alone", "// Same limit as before, see #3906.", 1},

@@ -14,7 +14,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 func seedGold(t *testing.T, store progression.Store, name string, class uint8, gold int) {
@@ -42,7 +42,7 @@ func storedGoldOf(t *testing.T, store progression.Store, name string) int {
 	return snap.Gold
 }
 
-// One character can never be played by two sessions, whatever transport and Server they come through. The policy is reject-new (docs/server-runtime.md): while a session holds the character, a second login is refused with JoinRejectNameOnline and the first session plays on untouched. When the first session ends, its trade in flight is cancelled on both sides, its character saved, and of two logins racing for it exactly one wins; gold is neither lost nor duplicated.
+// One character can never be played by two sessions, whatever transport and Server they come through. The policy is reject-new (docs/architecture/server-runtime.md): while a session holds the character, a second login is refused with JoinRejectNameOnline and the first session plays on untouched. When the first session ends, its trade in flight is cancelled on both sides, its character saved, and of two logins racing for it exactly one wins; gold is neither lost nor duplicated.
 func TestOneSessionPerCharacterAcrossTransports(t *testing.T) {
 	store := progression.NewMemoryStore()
 	seedGold(t, store, "Amber", 2, 1000)

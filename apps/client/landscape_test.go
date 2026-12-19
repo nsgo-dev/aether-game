@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/nsgo-game/pkg/gltf"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
@@ -77,6 +77,65 @@ func TestLandscapeSheetsComeFromTheLandscapeZone(t *testing.T) {
 	}
 	if !newLandscapeTextures().painted {
 		t.Error("a renderer set up after the download should paint the real sheets at once")
+	}
+}
+
+// The dungeon floor mosaics are not embedded: the renderer uploads same-sized placeholders until the landscape zone downloads, then repaints them with the shipped files.
+func TestDungeonFloorsComeFromTheLandscapeZone(t *testing.T) {
+	if _, err := decodeEmbeddedArtImage("floor_frost.jpg"); err == nil {
+		t.Fatal("floor_frost.jpg is still embedded")
+	}
+	savedLoader, savedStore := zoneLoader, zoneAssets
+	t.Cleanup(func() { zoneLoader, zoneAssets = savedLoader, savedStore })
+	zoneAssets = newZoneAssetStore()
+	zoneLoader = newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	reader := &diskZoneReader{}
+	zoneLoader.attach(reader.read)
+
+	if _, err := downloadedDungeonFloors(); !errors.Is(err, errZoneAssetPending) {
+		t.Fatalf("before the download: err = %v, want errZoneAssetPending", err)
+	}
+	ph, painted := newDungeonFloors()
+	if painted {
+		t.Fatal("placeholders reported as painted")
+	}
+	for name, img := range map[string]*image.RGBA{"frost": ph.frost, "astral": ph.astral} {
+		if b := img.Bounds(); b.Dx() != dungeonFloorSize || b.Dy() != dungeonFloorSize {
+			t.Errorf("%s placeholder is %v; UpdateImage needs the mosaic size", name, b)
+		}
+	}
+
+	sr := gpu.NewSoftwareRendererWithConfig(32, 32, gpu.FormatRGBA8Unorm, gpu.FormatDepth32Float, 1)
+	defer sr.Close()
+	dev := sr.Device()
+	var r toonRenderer
+	if err := r.setup(nil, dev, ""); err != nil {
+		t.Fatal(err)
+	}
+	if r.landscape.floorsPainted || r.landscape.frost == nil || r.landscape.astral == nil {
+		t.Fatal("setup should hold placeholder floor textures while the zone is pending")
+	}
+	reader.flush()
+	r.syncLandscape(dev)
+	if !r.landscape.floorsPainted {
+		t.Fatal("syncLandscape did not repaint the floors after the download")
+	}
+	got, err := downloadedDungeonFloors()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, img := range map[string]*image.RGBA{"floor_frost.jpg": got.frost, "floor_astral.jpg": got.astral} {
+		raw, err := os.ReadFile(filepath.Join("resources", "zones", zoneLandscape, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := decodeArtBytes(file, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(img.Pix, want.Pix) {
+			t.Errorf("downloaded %s differs from the shipped file", file)
+		}
 	}
 }
 

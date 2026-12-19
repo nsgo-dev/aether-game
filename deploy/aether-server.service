@@ -1,4 +1,4 @@
-# systemd unit for the Aether dedicated server on a plain Linux host, behind a TLS-terminating reverse proxy on the same machine (see deploy/Caddyfile and the README's "TLS and reverse-proxy layout").
+# systemd unit for the Aether dedicated server on a plain Linux host, behind a TLS-terminating reverse proxy on the same machine (see deploy/Caddyfile and "Reverse proxy and TLS" in docs/operations.md).
 #
 # Install:
 #   sudo useradd --system --home /var/lib/aether --shell /usr/sbin/nologin aether

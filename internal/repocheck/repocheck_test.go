@@ -61,7 +61,7 @@ func TestRepositoryHasNoDeniedNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, h := range hits {
-		t.Errorf("%s:%d: denied name %q (Aether is an original setting, see Naming in README.md): %s", h.File, h.Line, h.Term, h.Text)
+		t.Errorf("%s:%d: denied name %q (Aether is an original setting, see Naming in ARCHITECTURE.md): %s", h.File, h.Line, h.Term, h.Text)
 	}
 }
 

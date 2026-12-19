@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/nsgo-game/pkg/quest"
 )
 
 const (

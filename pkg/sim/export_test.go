@@ -1,6 +1,6 @@
 package sim
 
-import "github.com/nsgo-dev/game/pkg/online/netplay"
+import "github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 
 // TeleportPlayerForTest moves a player to (x, z) the way a waypoint teleport does, so external tests can stand next to range-checked world objects.
 func (w *World) TeleportPlayerForTest(peer netplay.PeerID, x, z float32) {

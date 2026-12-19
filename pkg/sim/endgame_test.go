@@ -6,7 +6,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // lastDropTier returns the ladder rung of the last drop of p's last clear: the endgame piece is appended after the boss's loot table, so it is the last drop whenever the clear paid one.

@@ -7,8 +7,8 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/ability"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/ability"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // EmoteDef is one chat emote: the slash commands that play it, how long its animation runs (0 = it loops until the player moves or casts), and the line nearby players read in chat (%s is the player's name).

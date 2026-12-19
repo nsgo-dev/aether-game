@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nsgo-dev/game/pkg/ability"
-	"github.com/nsgo-dev/game/pkg/stats"
+	"github.com/nsgo-dev/nsgo-game/pkg/ability"
+	"github.com/nsgo-dev/nsgo-game/pkg/stats"
 )
 
 // TestCombatTuningPinsLegacyNumbers pins the class skill and boss numbers that used to be hardcoded in pkg/sim, so moving them into YAML kept combat numerically identical.

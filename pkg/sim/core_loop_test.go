@@ -8,7 +8,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // Leveling time model, documented here and asserted below: a player turns in every quest whose recommended level it has reached (each daily and weekly quest once), at questMinutes per quest, and otherwise grinds the open-world camp that pays the most kill XP after the level-gap multiplier (scaledWildXP), among regular camps at most grindLevelsAbove its level, at killsPerHour kills. Dungeon boss XP, quest-objective kills and rested bonuses are left out, so the estimate is an upper bound on the time a quest-and-grind player needs.

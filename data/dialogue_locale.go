@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/dialogue"
+	"github.com/nsgo-dev/nsgo-game/pkg/dialogue"
 )
 
 // npc_en.yarn is the English translation of npc.yarn: the same node titles, choices and commands with English text, so a locale switch changes the words and never the dialogue graph.

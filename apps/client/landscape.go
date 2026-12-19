@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/math3d"
-	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
@@ -116,12 +116,16 @@ type landscapeTextures struct {
 	sheets landscapeImages
 	// painted is set once the downloaded sheets are on the GPU, or once repainting failed (the placeholders then stay).
 	painted bool
-	tides   *render3d.GPUTexture // full-disc sanctuary mosaic
-	terrain *render3d.GPUTexture // the ground sheet as is
-	leaves  *render3d.GPUTexture // the leaf sheet as is
-	atlas   *landscapeAtlas      // district finishes and swatches
-	craft   *render3d.GPUTexture // atlas.image
-	houses  []houseTexture       // the cottage and inn atlases, which carry two craft finishes
+	// floorsPainted is painted's counterpart for the dungeon floor mosaics.
+	floorsPainted bool
+	frost         *render3d.GPUTexture // Frostspire floor mosaic
+	astral        *render3d.GPUTexture // Astral floor mosaic, also the lobby studio's floor
+	tides         *render3d.GPUTexture // full-disc sanctuary mosaic
+	terrain       *render3d.GPUTexture // the ground sheet as is
+	leaves        *render3d.GPUTexture // the leaf sheet as is
+	atlas         *landscapeAtlas      // district finishes and swatches
+	craft         *render3d.GPUTexture // atlas.image
+	houses        []houseTexture       // the cottage and inn atlases, which carry two craft finishes
 }
 
 type houseTexture struct {
@@ -180,10 +184,16 @@ func (lt *landscapeTextures) repaint(dev *gpu.Device, imgs landscapeImages) erro
 // visible while the download banner offers a retry for the missing files.
 func (r *toonRenderer) syncLandscape(dev *gpu.Device) {
 	lt := r.landscape
-	if lt == nil || (lt.painted && len(lt.pendingRelief) == 0) {
+	if lt == nil || (lt.painted && lt.floorsPainted && len(lt.pendingRelief) == 0) {
 		return
 	}
 	zoneLoader.request(zoneLandscape)
+	if !lt.floorsPainted && landscapeFilesReady(dungeonFloorFiles) {
+		lt.floorsPainted = true
+		if err := lt.repaintFloors(dev); err != nil {
+			log.Printf("aether: dungeon floors: %v (keeping placeholder colours)", err)
+		}
+	}
 	// The sheets and the models can finish independently, including on retry.
 	// Check the cache first so a missing sheet never causes per-frame decoding.
 	upload := len(lt.pendingRelief) != 0 && landscapeFilesReady(districtReliefFiles)
@@ -209,6 +219,83 @@ func (r *toonRenderer) syncLandscape(dev *gpu.Device) {
 			log.Printf("aether: relief swatches: %v", err)
 		}
 	}
+}
+
+// ---- Dungeon floor mosaics ----
+//
+// The Frostspire and Astral floor mosaics download with the landscape zone as well, keeping them out of the web download that reaches the login screen. Setup uploads flat placeholders in each mosaic's average tone, and syncLandscape repaints the same textures once the files arrive.
+
+// dungeonFloorFiles are the landscape zone's dungeon floor mosaics.
+var dungeonFloorFiles = []string{"floor_frost.jpg", "floor_astral.jpg"}
+
+// dungeonFloorSize is the edge in pixels of each floor mosaic.
+const dungeonFloorSize = 768
+
+// dungeonFloorImages are the dungeon floor mosaics, decoded.
+type dungeonFloorImages struct {
+	frost, astral *image.RGBA
+}
+
+// downloadedDungeonFloors decodes the floor mosaics. It fails with errZoneAssetPending until the zone has delivered both, and with a decode or size error for a damaged file.
+func downloadedDungeonFloors() (dungeonFloorImages, error) {
+	var out dungeonFloorImages
+	for _, s := range []struct {
+		file string
+		dst  **image.RGBA
+	}{{"floor_frost.jpg", &out.frost}, {"floor_astral.jpg", &out.astral}} {
+		raw, err := readZoneFile(s.file)
+		if err != nil {
+			return dungeonFloorImages{}, err
+		}
+		img, err := decodeArtBytes(s.file, raw)
+		if err != nil {
+			return dungeonFloorImages{}, err
+		}
+		if b := img.Bounds(); b.Dx() != dungeonFloorSize || b.Dy() != dungeonFloorSize {
+			return dungeonFloorImages{}, fmt.Errorf("dungeon floor %s is %dx%d, want %dx%d", s.file, b.Dx(), b.Dy(), dungeonFloorSize, dungeonFloorSize)
+		}
+		*s.dst = img
+	}
+	return out, nil
+}
+
+// placeholderDungeonFloors are flat images in each mosaic's average tone, at the mosaics' size.
+func placeholderDungeonFloors() dungeonFloorImages {
+	rect := image.Rect(0, 0, dungeonFloorSize, dungeonFloorSize)
+	fill := func(c color.RGBA) *image.RGBA {
+		img := image.NewRGBA(rect)
+		draw.Draw(img, rect, image.NewUniform(c), image.Point{}, draw.Src)
+		return img
+	}
+	return dungeonFloorImages{
+		frost:  fill(color.RGBA{R: 0x8b, G: 0xb3, B: 0xde, A: 0xff}),
+		astral: fill(color.RGBA{R: 0x68, G: 0x59, B: 0x75, A: 0xff}),
+	}
+}
+
+// newDungeonFloors picks the floor images setup uploads: the downloaded ones when the zone already arrived (painted is then true), placeholders otherwise.
+func newDungeonFloors() (imgs dungeonFloorImages, painted bool) {
+	if imgs, err := downloadedDungeonFloors(); err == nil {
+		return imgs, true
+	} else if !errors.Is(err, errZoneAssetPending) {
+		log.Printf("aether: dungeon floors: %v (using placeholder colours)", err)
+	}
+	return placeholderDungeonFloors(), false
+}
+
+// repaintFloors uploads the downloaded floor mosaics into the floor textures in place.
+func (lt *landscapeTextures) repaintFloors(dev *gpu.Device) error {
+	imgs, err := downloadedDungeonFloors()
+	if err != nil {
+		return err
+	}
+	if err := lt.frost.UpdateImage(dev, imgs.frost); err != nil {
+		return fmt.Errorf("frost floor: %w", err)
+	}
+	if err := lt.astral.UpdateImage(dev, imgs.astral); err != nil {
+		return fmt.Errorf("astral floor: %w", err)
+	}
+	return nil
 }
 
 func landscapeFilesReady(files []string) bool {

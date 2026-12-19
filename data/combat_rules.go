@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/stats"
+	"github.com/nsgo-dev/nsgo-game/pkg/stats"
 	"go.yaml.in/yaml/v3"
 )
 

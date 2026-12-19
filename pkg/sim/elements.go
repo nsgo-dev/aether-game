@@ -6,7 +6,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/stats"
+	"github.com/nsgo-dev/nsgo-game/pkg/stats"
 )
 
 // skillElement returns the elemental affinity (Ember, Frost, Storm, Gale) a skill's hits apply, from its classes.yaml element.

@@ -1,6 +1,6 @@
 package sim
 
-import "github.com/nsgo-dev/game/pkg/online/netplay"
+import "github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 
 // SetLevelForTest sets a player's character level and rebuilds its combat stats, so external tests can reach talent points and level-gated gear without grinding XP.
 func (w *World) SetLevelForTest(peer netplay.PeerID, level int) {

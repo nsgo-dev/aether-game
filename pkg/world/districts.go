@@ -3,7 +3,7 @@ package world
 import (
 	"math"
 
-	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/world3d"
 )
 
 // Each layout faces north from the arrival point. Keep the approach visible from the default chase camera.

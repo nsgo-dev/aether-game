@@ -6,7 +6,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
 
 // VRMMocapFrame holds one retargeted 18-bone humanoid pose frame in VRM 1.0 local bone space.

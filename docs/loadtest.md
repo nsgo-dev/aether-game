@@ -1,6 +1,6 @@
 # Load testing
 
-`cmd/loadtest` drives headless clients against a dedicated server over WebSocket and fails (exit status 1) when a capacity threshold is breached. Runtime mechanisms and the benchmark ceilings are described in [server-runtime.md](server-runtime.md).
+`cmd/loadtest` drives headless clients against a dedicated server over WebSocket and fails (exit status 1) when a capacity threshold is breached. Runtime mechanisms and the benchmark ceilings are described in [server-runtime.md](architecture/server-runtime.md).
 
 ## Running it
 

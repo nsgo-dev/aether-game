@@ -6,7 +6,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // TestSessionLearnsServerOffsetFromWelcome checks the session derives the server clock offset from the Welcome's server time, and reports none for a Welcome from an older server.
