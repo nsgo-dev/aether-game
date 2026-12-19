@@ -15,8 +15,6 @@ type proceduralTextureSet struct {
 	skyWeathers [weatherCount]*render3d.Cubemap
 	grass       image.Image
 	plaza       image.Image
-	frost       image.Image
-	astral      image.Image
 	masonry     image.Image
 	bark        *image.NRGBA
 	leafGreen   *image.NRGBA
@@ -65,8 +63,6 @@ func cachedProceduralTextures() (*proceduralTextureSet, error) {
 			dest *image.Image
 		}{
 			{"floor_plaza.jpg", &texCache.plaza},
-			{"floor_frost.jpg", &texCache.frost},
-			{"floor_astral.jpg", &texCache.astral},
 			{"tex_stone.jpg", &texCache.masonry},
 		} {
 			img, err := decodeEmbeddedArtImage(floor.file)

@@ -589,7 +589,7 @@ func (r *toonRenderer) emitBackdropNodeDraw(n *sceneBackdropNode, xf math3d.Mat4
 // The login screen only needs the models embedded under assets/models (hero, world props, bosses, mounts, wardrobe weapons and accessories) and the art embedded under assets/art. The rest ship as NSGo resources under resources/zones/<zone>/ and are fetched with cx.ReadAsset once the player gets near the zone that needs them, which keeps the web download that reaches the login screen small (scripts/web-size-check.sh). Background music needs no download: pkg/sfx synthesizes every zone's BGM and combat sound in Go at run time.
 
 const (
-	// zoneLandscape holds the painted sheets and district relief. Buildings keep their base meshes while it downloads.
+	// zoneLandscape holds the painted sheets, the dungeon floor mosaics and district relief. Buildings keep their base meshes while it downloads.
 	zoneLandscape = "landscape"
 	// zoneLobby holds the character-select lobby's outfits (resources/zones/lobby/).
 	zoneLobby = "lobby"
@@ -628,7 +628,7 @@ func outfitModelPending(key string) bool {
 
 // lazyAssetZones is the zone manifest: every file the client downloads after the login screen appears, grouped by the zone that first needs it.
 func lazyAssetZones() []assetZone {
-	landscape := assetZone{id: zoneLandscape, label: "地形与建筑材质", files: append(slices.Clone(landscapeSheetFiles), districtReliefFiles...)}
+	landscape := assetZone{id: zoneLandscape, label: "地形与建筑材质", files: slices.Concat(landscapeSheetFiles, dungeonFloorFiles, districtReliefFiles)}
 	lobby := assetZone{id: zoneLobby, label: "角色外观"}
 	for _, key := range outfitModelKeys {
 		lobby.files = append(lobby.files, outfitModelFile(key))

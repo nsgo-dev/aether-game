@@ -58,7 +58,7 @@ pkg/client (handshake, input, interpolation) <--> pkg/server (hub shards, instan
 - Commands never wait on the database: `SaveQueue` writes behind, and shutdown flushes it before exit.
 - Leaderboards are recomputed from saved characters, never stored.
 - The client keeps local saves in SQLite under the OS config directory, or in browser storage on the web.
-- Gameplay data is embedded in both binaries. Enemy models, pets, outfits, painted icons and terrain sheets ship in resource zones under `apps/client/resources/zones/`, downloaded after login.
+- Gameplay data is embedded in both binaries. Enemy models, pets, outfits, painted icons, terrain sheets and dungeon floors ship in resource zones under `apps/client/resources/zones/`, downloaded after login.
 
 ## Naming
 

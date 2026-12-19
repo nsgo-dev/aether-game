@@ -20,3 +20,7 @@ The first three sheets are new images made for Aether in #11, generated from tex
 ## Tide sanctuary
 
 `tides.jpg` is an original top-down floor mosaic generated from a text prompt with the coding agent's image generation tool. The design combines slate pavers, a compass rose and a wave border. The full 1254 px square maps onto the arena disc. It ships with the landscape download.
+
+## Dungeon floors
+
+`floor_frost.jpg` and `floor_astral.jpg` are the Frostspire and Astral dungeon floor mosaics, part of the original illustrations described in `THIRD_PARTY_NOTICES.md`. They ship with the landscape download rather than with the client.

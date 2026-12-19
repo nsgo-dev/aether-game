@@ -561,7 +561,7 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"tex_stone.jpg",
 		"tex_timber.jpg",
 		"tex_roof.jpg",
-		"floor_plaza.jpg", "floor_frost.jpg", "floor_astral.jpg",
+		"floor_plaza.jpg",
 		"portrait_vanguard.jpg",
 		"portrait_cleric.jpg",
 		"portrait_arcanist.jpg",
