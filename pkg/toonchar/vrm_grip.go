@@ -4,8 +4,8 @@ import (
 	"math"
 	"slices"
 
-	"github.com/nsgo-dev/game/pkg/math3d"
-	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
 // The wardrobe's T-pose extends the right fingers along -X, palm facing down. Both the curled fingers and the prop use this wrist-local pivot.

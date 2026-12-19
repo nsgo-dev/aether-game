@@ -9,8 +9,8 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
-	"github.com/nsgo-dev/game/pkg/online/gameserver"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/gameserver"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // Room kinds. With Config.StartInHub, quick-join rooms are large open-world hub shards and every dungeon or raid runs in its own per-party instance room; tagged rooms stay standalone rooms that switch everyone between the open world and an instance together.

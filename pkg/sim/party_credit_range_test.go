@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // TestPartyMembersShareWildKillCreditWithinPartyCreditRange checks the party rule for overworld kills: a party member who did not touch the monster gets its XP and kill quest credit when within PartyCreditRange (50 m) of the kill, and nothing from 55 m away.

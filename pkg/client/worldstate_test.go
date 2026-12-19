@@ -5,7 +5,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // The server sends the explored mask whole once, then only added cells, and the objective list only when it changes; every profile the session hands out still carries the full mask and the latest list.

@@ -8,9 +8,9 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/gltf"
-	"github.com/nsgo-dev/game/pkg/math3d"
-	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/nsgo-game/pkg/gltf"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/sceneformat"
 )
 
 func TestFieldModelCatalog(t *testing.T) {

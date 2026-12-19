@@ -10,9 +10,9 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/gltf"
-	"github.com/nsgo-dev/game/pkg/math3d"
-	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/gltf"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 )
 
 // enemyModelStyle is how one enemy type's Kiln model (assets/models/enemies/<type>.glb, sculpted from assets_src/enemies/<type>.sculpt.yaml) is drawn: its toon colors, uniform scale and idle motion. base colors only a model without a baked colour texture; shadow and rim apply to both.

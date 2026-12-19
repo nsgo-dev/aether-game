@@ -10,7 +10,7 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 
 | Module | Version | License |
 |---|---|---|
-| `github.com/nsgo-dev/game` | `v0.6.0` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo-game` | `v0.7.0` | Apache-2.0 |
 | `github.com/nsgo-dev/nsgo` | `v0.7.0` | Apache-2.0 |
 | `go.yaml.in/yaml/v3` | `v3.0.6` | MIT AND Apache-2.0 |
 | `golang.org/x/crypto` | `v0.61.0` | BSD-3-Clause |
@@ -41,7 +41,7 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `github.com/mattn/go-isatty` | `v0.0.24` | MIT |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.9.1` | Apache-2.0 AND MIT |
 | `github.com/ncruces/go-strftime` | `v1.1.0` | MIT |
-| `github.com/nsgo-dev/game/pkg/launcher/launcherassets` | `v0.0.0-20261218105858-08d8bc883839` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo-game/pkg/launcher/launcherassets` | `v0.0.0-20261218182545-5541870b0c3f` | Apache-2.0 |
 | `github.com/nsgo-dev/nsgo-tsx` | `v0.2.0` | Apache-2.0 |
 | `github.com/quic-go/qpack` | `v0.6.0` | MIT |
 | `github.com/quic-go/quic-go` | `v0.66.0` | MIT |

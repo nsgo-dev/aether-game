@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/sceneformat"
-	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/sceneformat"
+	"github.com/nsgo-dev/nsgo-game/pkg/world3d"
 )
 
 func previewFixture(t *testing.T) (string, func(string) []byte) {

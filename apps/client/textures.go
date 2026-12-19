@@ -6,7 +6,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 

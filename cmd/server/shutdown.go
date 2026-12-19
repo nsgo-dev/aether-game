@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/server"
-	"github.com/nsgo-dev/game/pkg/online/gameserver"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/gameserver"
 )
 
 // Shutdown notices broadcast to every online player.

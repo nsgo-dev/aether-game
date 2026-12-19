@@ -7,7 +7,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // snapshotTelegraphs returns the telegraphs in the room's snapshot as a client decodes them, with the snapshot's tick.

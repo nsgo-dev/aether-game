@@ -4,7 +4,7 @@ import (
 	"slices"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/nsgo-game/pkg/input"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gamepad"

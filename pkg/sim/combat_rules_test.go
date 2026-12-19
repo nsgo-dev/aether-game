@@ -9,9 +9,9 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
-	"github.com/nsgo-dev/game/pkg/stats"
-	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/stats"
+	"github.com/nsgo-dev/nsgo-game/pkg/world3d"
 )
 
 // newEncounterTestWorld seats one player per class index (peers 1..n) inside encounter encIdx at difficulty diff, with no AI companions.

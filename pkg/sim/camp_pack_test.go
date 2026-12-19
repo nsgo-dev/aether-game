@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // Camps spawn packs of 2-4 monsters for density, but clearing a pack must pay what one camp kill paid: gold and XP are split across the pack, and only the leader carries shards (and rolls loot and quest credit).

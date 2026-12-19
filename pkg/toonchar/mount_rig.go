@@ -4,8 +4,8 @@ import (
 	"math"
 	"time"
 
-	"github.com/nsgo-dev/game/pkg/anim3d"
-	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/anim3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
 
 // MountJointCount is the fixed skeletal bone budget shared across all 5 animated mounts.

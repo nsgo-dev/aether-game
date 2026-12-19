@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // TestSnapshotPublishesWildMobTarget publishes the player an engaged wild monster is attacking in the snapshot's ExtTagAddTargets field (the client's target-of-target frame), and drops it once the monster leashes home.

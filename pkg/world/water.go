@@ -3,7 +3,7 @@ package world
 import (
 	"math"
 
-	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/world3d"
 )
 
 // WaterBodyDef describes a circular swimmable lake or pond shared between

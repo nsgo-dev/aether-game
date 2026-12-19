@@ -6,7 +6,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
-	"github.com/nsgo-dev/game/pkg/inventory"
+	"github.com/nsgo-dev/nsgo-game/pkg/inventory"
 )
 
 func newRestoreProfile(t *testing.T) (*data.Bundle, *progression.Profile) {

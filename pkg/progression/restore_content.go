@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strconv"
 
-	"github.com/nsgo-dev/game/pkg/inventory"
+	"github.com/nsgo-dev/nsgo-game/pkg/inventory"
 )
 
 // ItemRestoreChange records one saved stack that Profile.Restore migrated because the current item catalog no longer defines its ID.

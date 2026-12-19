@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  基于 <a href="https://github.com/nsgo-dev/nsgo">NSGo</a> 与 <a href="https://github.com/nsgo-dev/game">NSGo Game</a> 用纯 Go 编写的卡通渲染 3D 副本 MMORPG，一套代码覆盖 macOS、Windows、Linux、iOS、Android 与网页。
+  基于 <a href="https://github.com/nsgo-dev/nsgo">NSGo</a> 与 <a href="https://github.com/nsgo-dev/nsgo-game">NSGo Game</a> 用纯 Go 编写的卡通渲染 3D 副本 MMORPG，一套代码覆盖 macOS、Windows、Linux、iOS、Android 与网页。
 </p>
 
 ## 功能

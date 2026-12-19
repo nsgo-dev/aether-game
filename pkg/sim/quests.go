@@ -7,7 +7,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/nsgo-game/pkg/quest"
 )
 
 // questReachInterval is how often (seconds) the hub checks players against the locations of their reach objectives.

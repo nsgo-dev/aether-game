@@ -2,7 +2,7 @@ package main
 
 import (
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
 
 // biomeAtmosphere is how a biome tints the weather it lies under: multipliers on the fog, sky and ambient colors of the weather preset, and on its fog density. The weather system blends it across biome borders (weatherSystem.Step) and composeAtmosphere applies it.

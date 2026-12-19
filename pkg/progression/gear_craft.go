@@ -6,7 +6,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/nsgo-game/pkg/quest"
 )
 
 // GearSlotCategory classifies each of the 18 paperdoll slots into the three

@@ -10,7 +10,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // raceEnabled reports whether the test binary was built with -race, which slows the simulation several times over; time ceilings are scaled by raceSlowdown then, while allocation ceilings stay exact.

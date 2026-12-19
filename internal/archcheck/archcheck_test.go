@@ -34,7 +34,7 @@ var headlessRoots = []string{
 
 const (
 	nsgoMod = "github.com/nsgo-dev/nsgo"
-	gameMod = "github.com/nsgo-dev/game"
+	gameMod = "github.com/nsgo-dev/nsgo-game"
 )
 
 // uiGPUExact are NSGo packages denied by exact import path: the nsgo root package is nsgo.Run, which opens the application window.

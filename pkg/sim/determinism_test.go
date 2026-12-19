@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // Determinism harness: two Worlds built from the same seed (the room ID, which seeds w.rollState and every derived roll) and the same injected clock replay one scripted input log for 10,000 ticks across the open world, a PvP duel and a dungeon, and every tick's encoded snapshot must be byte-identical.

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // TestWelcomeServerTimeIsOptional round-trips a Welcome carrying the server clock and checks a Welcome from an older server (no ext block) still decodes, reporting no server time.

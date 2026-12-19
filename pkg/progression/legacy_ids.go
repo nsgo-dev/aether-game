@@ -3,7 +3,7 @@ package progression
 import (
 	"strings"
 
-	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/nsgo-game/pkg/quest"
 )
 
 // This file is the only place that still spells the content IDs used before Aether renamed its collectibles and quests to original names (see the "Naming" section of README.md). Saves written by earlier builds carry those IDs, so Profile.Restore maps them here; internal/repocheck allows the legacy spellings in this file and nowhere else.

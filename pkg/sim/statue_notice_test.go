@@ -5,7 +5,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // A statue's blessing, which renews whenever it lapses near the statue, does not replace a gameplay notice pending on the same tick: a trade request raised that tick still reaches the player.

@@ -6,7 +6,7 @@ import (
 	"sync"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/game/pkg/quest"
+	"github.com/nsgo-dev/nsgo-game/pkg/quest"
 )
 
 // QuestCategory classifies a quest into one of the five core MMO quest tiers.

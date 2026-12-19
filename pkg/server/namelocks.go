@@ -5,7 +5,7 @@ import (
 	"sync/atomic"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
-	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo-game/pkg/online/netplay"
 )
 
 // NameLocks is a mutex-protected registry that keeps each canonical character name online at most once. Share one instance across every Server fronting the same character store (e.g. the WebSocket and UDP listeners of one process) so a name cannot log in on both transports at once.

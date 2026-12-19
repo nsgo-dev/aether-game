@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  A cel-shaded 3D dungeon MMORPG in pure Go on <a href="https://github.com/nsgo-dev/nsgo">NSGo</a> and <a href="https://github.com/nsgo-dev/game">NSGo Game</a>, from one codebase for macOS, Windows, Linux, iOS, Android and the web.
+  A cel-shaded 3D dungeon MMORPG in pure Go on <a href="https://github.com/nsgo-dev/nsgo">NSGo</a> and <a href="https://github.com/nsgo-dev/nsgo-game">NSGo Game</a>, from one codebase for macOS, Windows, Linux, iOS, Android and the web.
 </p>
 
 ## Features

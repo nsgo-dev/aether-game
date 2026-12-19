@@ -3,7 +3,7 @@ package toonchar
 import (
 	"math"
 
-	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/nsgo-game/pkg/math3d"
 )
 
 // MonsterFamily groups monster models that move alike. Every family has a clip for every MonsterAnimState.
