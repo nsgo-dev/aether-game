@@ -70,6 +70,10 @@ make container-check # Docker image size, user, volume and SIGTERM checks
 
 After changing game data, server flags or key bindings, regenerate the generated docs with `AETHER_WRITE_DOCS=1 go test ./internal/docscheck`. Read [ARCHITECTURE.md](ARCHITECTURE.md) before changing code and [AGENTS.md](AGENTS.md) for the working rules.
 
+## Sponsors
+
+<a href="https://blacksmith.sh"><img src=".github/sponsors/blacksmith-powered-wob.png" alt="CI powered by Blacksmith" width="300"></a>
+
 ## License
 
 Aether is licensed under the [Apache License 2.0](LICENSE). Bundled third-party assets and Go modules keep their own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -70,6 +70,10 @@ make container-check # Docker image size, user, volume and SIGTERM checks
 
 修改游戏数据、服务端参数或键位后，用 `AETHER_WRITE_DOCS=1 go test ./internal/docscheck` 重新生成文档中的生成内容。改代码前先读 [ARCHITECTURE.md](../../ARCHITECTURE.md)，协作规则见 [AGENTS.md](../../AGENTS.md)。
 
+## 赞助
+
+<a href="https://blacksmith.sh"><img src="../../.github/sponsors/blacksmith-powered-wob.png" alt="CI powered by Blacksmith" width="300"></a>
+
 ## 许可证
 
 Aether 采用 [Apache License 2.0](../../LICENSE) 许可。随附的第三方资源与 Go 模块遵循各自的许可证，列在 [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md) 中。
