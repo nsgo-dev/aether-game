@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo-game/pkg/input"
@@ -334,15 +336,72 @@ func bindDefaultKeys(actions *input.Actions) {
 		actions.Bind(fk.action, inputs...)
 	}
 	for _, kb := range rebindableKeybinds {
-		bindRebindableKey(actions, kb.action, kb.defaultKey)
+		bindRebindableKey(actions, kb.action, kb.defaultKey, false)
 	}
 }
 
-// bindRebindableKey binds action to keyboard key k (none when k is empty) plus its fixed controller buttons.
-func bindRebindableKey(actions *input.Actions, action, k string) {
+// usPunctuation maps the position of each punctuation key to what it types on the US keyboard.
+var usPunctuation = map[string]string{
+	"Backquote": "`", "Minus": "-", "Equal": "=", "BracketLeft": "[", "BracketRight": "]", "Backslash": "\\",
+	"Semicolon": ";", "Quote": "'", "Comma": ",", "Period": ".", "Slash": "/",
+}
+
+// usKeyName returns the letter or punctuation the US keyboard has at the position code, or "" for any other key.
+func usKeyName(code string) string {
+	if letter, ok := strings.CutPrefix(code, "Key"); ok && len(letter) == 1 {
+		return strings.ToLower(letter)
+	}
+	return usPunctuation[code]
+}
+
+// usKeyCode returns the position of the letter or punctuation k on the US keyboard, or "" for any other key.
+func usKeyCode(k string) string {
+	if isLatinLetter(k) {
+		return "Key" + strings.ToUpper(k)
+	}
+	for code, name := range usPunctuation {
+		if name == k {
+			return code
+		}
+	}
+	return ""
+}
+
+// latinKeyName returns ev's key name in lowercase. On a layout of another script, such as Cyrillic or Hebrew, a letter or punctuation key has the US keyboard's name for its position. Bindings are saved and compared by this name.
+func (a *clientApp) latinKeyName(ev core.KeyEvent) string {
+	k := strings.ToLower(strings.TrimSpace(ev.Key))
+	if name := usKeyName(ev.Code); name != "" && (isNonLatinLetter(k) || a.nonLatinKeys && !isLatinLetter(k)) {
+		return name
+	}
+	return k
+}
+
+// isNonLatinLetter reports whether the key name k is what a key types on a layout of another script than Latin.
+func isNonLatinLetter(k string) bool {
+	r, _ := utf8.DecodeRuneInString(k)
+	return r >= utf8.RuneSelf && r != utf8.RuneError && !unicode.In(r, unicode.Latin, unicode.Common, unicode.Inherited)
+}
+
+// isLatinLetter reports whether the key name k is a single letter a to z.
+func isLatinLetter(k string) bool { return len(k) == 1 && k[0] >= 'a' && k[0] <= 'z' }
+
+// followKeyboardLayout takes the names of held keys or of the whole layout. It binds letters and punctuation by key position while they are of a layout without Latin letters, whose keys no binding names, and by name again once one is a Latin letter, which AZERTY and QWERTZ place elsewhere.
+func (a *clientApp) followKeyboardLayout(names []string) {
+	nonLatin := slices.ContainsFunc(names, isNonLatinLetter)
+	if nonLatin == a.nonLatinKeys || !nonLatin && !slices.ContainsFunc(names, isLatinLetter) {
+		return
+	}
+	a.nonLatinKeys = nonLatin
+	a.applyAllKeybinds()
+}
+
+// bindRebindableKey binds action to keyboard key k (none when k is empty) plus its fixed controller buttons. With byPosition, a letter or punctuation is bound at its position on the US keyboard and not by name: Hebrew types "/" with the Q key.
+func bindRebindableKey(actions *input.Actions, action, k string, byPosition bool) {
 	inputs := make([]input.Input, 0, 3)
 	switch {
 	case k == "":
+	case byPosition && usKeyCode(k) != "":
+		inputs = append(inputs, input.KeyCode(usKeyCode(k)))
 	case action == "mount" && k == "z":
 		inputs = append(inputs, input.KeyCode("KeyZ"), input.Key("z"))
 	default:
@@ -397,7 +456,7 @@ func (a *clientApp) applyAllKeybinds() {
 		if !ok {
 			k = kb.defaultKey
 		}
-		bindRebindableKey(a.actions, kb.action, k)
+		bindRebindableKey(a.actions, kb.action, k, a.nonLatinKeys)
 	}
 }
 

@@ -77,7 +77,7 @@ build-wardrobe: kiln-tool $(GEAR_CAD)
 # The Go packers under assets_src normalize third-party source models; they read files that are not in the repository, so each target takes IN=<source file> (and OUT where the destination varies). PACK_FLAGS passes extra packer flags.
 pack-hero:
 	@test -n "$(IN)" || { echo "usage: make pack-hero IN=<Victoria_Rubin.glb>"; exit 2; }
-	go run ./assets_src/wardrobe/pack_hero.go -in $(IN) -out apps/client/assets/models/aeloria_hero.glb $(PACK_FLAGS)
+	go run ./assets_src/wardrobe/pack_hero.go -in $(IN) -out apps/client/resources/zones/hero/aeloria_hero.glb $(PACK_FLAGS)
 
 pack-outfit:
 	@test -n "$(IN)" -a -n "$(OUT)" || { echo "usage: make pack-outfit IN=<kiln assemble -exclude hero output .glb> OUT=apps/client/resources/zones/lobby/wardrobe/outfit_<name>.glb"; exit 2; }
@@ -89,7 +89,7 @@ BLENDER ?= blender
 
 pack-wayfinder:
 	@$(BLENDER) --version | head -1 | grep -q "^Blender $(BLENDER_VERSION)" || { echo "pack-wayfinder needs Blender $(BLENDER_VERSION) (set BLENDER=<path>)"; exit 2; }
-	$(BLENDER) -b --factory-startup --python assets_src/wardrobe/wayfinder/build_outfit.py -- --seren assets_src/wardrobe/wayfinder/seren.blend --tex assets_src/wardrobe/wayfinder/tex --hero apps/client/assets/models/aeloria_hero.glb --out apps/client/resources/zones/lobby/wardrobe/outfit_wayfinder.glb
+	$(BLENDER) -b --factory-startup --python assets_src/wardrobe/wayfinder/build_outfit.py -- --seren assets_src/wardrobe/wayfinder/seren.blend --tex assets_src/wardrobe/wayfinder/tex --hero apps/client/resources/zones/hero/aeloria_hero.glb --out apps/client/resources/zones/lobby/wardrobe/outfit_wayfinder.glb
 
 pack-mount:
 	@test -n "$(IN)" -a -n "$(OUT)" || { echo "usage: make pack-mount IN=<raw .glb> OUT=apps/client/resources/zones/world/mounts/<name>.glb [PACK_FLAGS=...]"; exit 2; }

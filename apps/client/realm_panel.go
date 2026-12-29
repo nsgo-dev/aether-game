@@ -214,7 +214,7 @@ func (a *clientApp) realmModal() core.Node {
 		}
 		duelRow := make([]core.Node, 0, len(sv.DuelCandidates)+1)
 		for i, name := range sv.DuelCandidates {
-			duelRow = append(duelRow, pvpBtn(fmt.Sprintf("realm-pvp-duel-%d", i), "切磋 "+name, aeNavy, protocol.RealmActDuelBase+uint8(i)))
+			duelRow = append(duelRow, pvpBtn("realm-pvp-duel-"+name, "切磋 "+name, aeNavy, protocol.RealmActDuelBase+uint8(i)))
 		}
 		if len(duelRow) == 0 {
 			duelRow = append(duelRow, core.Text{Content: "当前房间没有其他玩家可切磋", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}})
@@ -285,6 +285,7 @@ func (a *clientApp) realmModal() core.Node {
 		children = append(children, shopRows...)
 
 		return core.Scroll{
+			TestID:   "realm-scroll-pvp",
 			Style:    core.Style{MaxHeight: core.Pt(430)},
 			Children: []core.Node{core.View{Style: core.Style{Gap: 8}, Children: children}},
 		}
@@ -402,7 +403,8 @@ func (a *clientApp) realmModal() core.Node {
 		}
 
 		return core.Scroll{
-			Style: core.Style{MaxHeight: core.Pt(430)},
+			TestID: "realm-scroll-factions",
+			Style:  core.Style{MaxHeight: core.Pt(430)},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{Gap: 8},
@@ -574,6 +576,7 @@ func (a *clientApp) realmModal() core.Node {
 		}
 
 		return core.Scroll{
+			TestID:   "realm-scroll-homestead",
 			Style:    core.Style{MaxHeight: core.Pt(430)},
 			Children: []core.Node{core.View{Style: core.Style{Gap: 8}, Children: append([]core.Node{estateCard}, facRows...)}},
 		}
@@ -768,7 +771,8 @@ func (a *clientApp) realmModal() core.Node {
 		}
 
 		return core.Scroll{
-			Style: core.Style{MaxHeight: core.Pt(430)},
+			TestID: "realm-scroll-leaderboards",
+			Style:  core.Style{MaxHeight: core.Pt(430)},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{Gap: 8},
@@ -900,6 +904,7 @@ func (a *clientApp) realmModal() core.Node {
 		}
 
 		return core.Scroll{
+			TestID:   "realm-scroll-codex",
 			Style:    core.Style{MaxHeight: core.Pt(430)},
 			Children: []core.Node{core.View{Style: core.Style{Gap: 8}, Children: append([]core.Node{headerStrip}, rows...)}},
 		}

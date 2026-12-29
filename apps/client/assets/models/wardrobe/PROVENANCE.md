@@ -2,7 +2,7 @@
 
 All 3D wardrobe outfits, celestial accessories, and fantasy weapons in this directory are freely licensed for commercial and open-source distribution:
 
-## Heroine Character Model (`../aeloria_hero.glb`)
+## Heroine Character Model (`aeloria_hero.glb`, in `apps/client/resources/zones/hero/`, downloaded with the hero zone)
 - **`aeloria_hero.glb`** — High-craft studio anime head, sparkling jewel eyes, sculpted eyelashes, blush, and layered blonde-to-rose hair with emerald bow converted from **Victoria Rubin** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed) via `assets_src/wardrobe/pack_hero.go` (25-bone rig with SpringBone hair/skirt chains, 16 merged draw calls).
 
 The new iris and embroidered dress artwork uses the original UVs and opacity masks. The source skeleton, expression bindings and joint weights are unchanged.

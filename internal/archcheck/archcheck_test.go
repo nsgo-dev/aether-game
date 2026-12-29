@@ -94,7 +94,7 @@ var frameworkEdges = map[string][]string{
 	gameMod + "/pkg/math2d": {nsgoMod + "/core"},
 	// progression's save files go through pkg/save, which stores mixer volumes from pkg/sound, which plays through nsgo/audio.
 	gameMod + "/pkg/save":  {nsgoMod + "/core"},
-	gameMod + "/pkg/sound": {nsgoMod + "/audio", nsgoMod + "/core"},
+	gameMod + "/pkg/sound": {nsgoMod + "/audio", nsgoMod + "/audio/sequence", nsgoMod + "/core"},
 }
 
 func deniedUIGPU(path string) bool {

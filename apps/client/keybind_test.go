@@ -293,3 +293,82 @@ func TestDefaultKeysFireOnlyOneAction(t *testing.T) {
 		t.Fatalf("expected guild/restart swap, got guild=%q restart=%q", state.keybindKey("guild"), state.keybindKey("restart"))
 	}
 }
+
+// Windows, the web and macOS name a letter key by what the layout types, so a layout without Latin letters must reach the bindings by position, and AZERTY by name.
+func TestLetterKeybindsFollowTheKeyboardLayout(t *testing.T) {
+	for _, tc := range []struct {
+		layout, code string
+		names        map[string]string
+	}{
+		{"US", "KeyB", nil},
+		{"Russian", "KeyB", map[string]string{"KeyB": "и"}},
+		{"Hebrew", "KeyB", map[string]string{"KeyB": "נ"}},
+		{"Dvorak", "KeyN", map[string]string{"KeyN": "b", "KeyB": "x"}},
+	} {
+		t.Run(tc.layout, func(t *testing.T) {
+			restoreGlobals(t)
+			var state *clientApp
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				var node core.Node
+				state, node = newApp(cx, appOptions{room: "layout-room", name: "Keys", ephemeralSave: true})
+				return node
+			}, nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, KeyCodeNames: tc.names}), nsgotest.Size(1280, 800), nsgotest.NoGPU())
+			app.Advance(time.Second / 30)
+			// Firefox and Safari don't report the layout, so the held key alone must be enough.
+			state.nonLatinKeys = false
+			state.applyAllKeybinds()
+			app.KeyCodeDown(tc.code)
+			app.Advance(time.Second / 30)
+			app.KeyCodeUp(tc.code)
+			if !state.bagOpen.Get() {
+				t.Fatalf("the first press of %s did not open the bag", tc.code)
+			}
+		})
+	}
+}
+
+func TestRebindSavesTheLatinLetterOfANonLatinLayout(t *testing.T) {
+	state, app := startSettingsTestApp(t)
+	state.capturingKeyAction.Set("bag")
+	app.Advance(time.Second / 30)
+	state.onRootKeyDown(core.KeyEvent{Key: "л", Code: "KeyK"})
+	if got := state.keybindKey("bag"); got != "k" {
+		t.Fatalf("bag bound to %q, want k", got)
+	}
+}
+
+// Hebrew types punctuation with the Q and W keys, which must press only the binding at their position, even as the first key.
+func TestPunctuationOnALetterKeyMatchesOnlyItsPosition(t *testing.T) {
+	restoreGlobals(t)
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: "hebrew-room", name: "Keys", ephemeralSave: true})
+		return node
+	}, nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, KeyCodeNames: map[string]string{
+		"KeyQ": "/", "KeyW": "'", "KeyB": "נ", "KeyF": "כ", "Slash": ".", "Period": "ץ",
+	}}), nsgotest.Size(1280, 800), nsgotest.NoGPU())
+	app.Advance(time.Second / 30)
+	app.KeyCodeDown("KeyQ")
+	app.Advance(time.Second / 30)
+	if !state.actions.Pressed("use_hp") || state.actions.Pressed("toggle_walk") {
+		t.Error("the Q key must hold use_hp alone")
+	}
+	app.KeyCodeUp("KeyQ")
+	app.Advance(time.Second / 30)
+	if state.walkMode.Get() {
+		t.Fatal("the Q key toggled walking")
+	}
+	app.KeyCodeDown("Slash")
+	app.Advance(time.Second / 30)
+	app.KeyCodeUp("Slash")
+	if !state.walkMode.Get() {
+		t.Fatal("the slash key did not toggle walking")
+	}
+	state.capturingKeyAction.Set("bag")
+	app.Advance(time.Second / 30)
+	state.onRootKeyDown(core.KeyEvent{Key: "/", Code: "KeyQ"})
+	if got := state.keybindKey("bag"); got != "q" {
+		t.Fatalf("bag bound to %q, want q", got)
+	}
+}

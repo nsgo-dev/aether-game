@@ -197,7 +197,7 @@ func (a *clientApp) partyDetailCard() core.Node {
 					}))
 			}
 			chips = append(chips, core.View{
-				TestID:   fmt.Sprintf("party-detail-member-%d", i),
+				TestID:   "party-detail-member-" + name,
 				Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(4, 10)},
 				Children: kids,
 			})

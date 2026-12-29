@@ -53,8 +53,14 @@ func (r *toonRenderer) setupPetModels(
 		envRampTex: envRampTex,
 		zoneGen:    zoneLoader.generation(),
 	}
-	// Attached from this long-lived renderer scope because ReadAsset drops callbacks of disposed owners and reports no byte progress: https://github.com/nsgo-dev/nsgo/issues/4241
-	zoneLoader.attach(cx.ReadAsset)
+	attachZoneReader(cx)
+}
+
+// attachZoneReader has the zone loader read under cx. ReadAsset cancels a read when the running owner reruns or is disposed, whichever scope it is called on, so without Run a zone requested by an effect or a button would be lost with it.
+func attachZoneReader(cx *core.Scope) {
+	zoneLoader.attach(func(uri string, done func(data []byte, err error)) {
+		cx.Run(func() { cx.ReadAsset(uri, done) })
+	})
 }
 
 // syncZoneModels runs every world frame: it makes sure the world zone is downloading (a resumed session can enter the world without the loading screen that requests it) and, after a zone finishes, uploads the enemy and boss models that were still pending at renderer setup.

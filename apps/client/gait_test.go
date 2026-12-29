@@ -111,7 +111,7 @@ func TestFootstepSurfaces(t *testing.T) {
 }
 
 func TestFootstepClock(t *testing.T) {
-	raw, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
+	raw, err := readModelAsset(heroModelFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestRunningTurnAcrossRenderRates(t *testing.T) {
 
 // Run the actual snapshot filter and Aeloria foot solver through a rapid turn and reversal across the angle seam.
 func TestStandingPivot(t *testing.T) {
-	raw, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
+	raw, err := readModelAsset(heroModelFile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestStrideGapRecovery(t *testing.T) {
 }
 
 func TestFootstepAcrossStrideGap(t *testing.T) {
-	raw, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
+	raw, err := readModelAsset(heroModelFile)
 	if err != nil {
 		t.Fatal(err)
 	}

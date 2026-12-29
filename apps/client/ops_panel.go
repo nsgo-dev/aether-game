@@ -252,7 +252,8 @@ func (a *clientApp) opsModal() core.Node {
 		}
 
 		return core.Scroll{
-			Style: core.Style{MaxHeight: core.Pt(420)},
+			TestID: "ops-scroll-announce",
+			Style:  core.Style{MaxHeight: core.Pt(420)},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{Gap: 8},
@@ -431,7 +432,8 @@ func (a *clientApp) opsModal() core.Node {
 		}
 
 		return core.Scroll{
-			Style: core.Style{MaxHeight: core.Pt(420)},
+			TestID: "ops-scroll-report",
+			Style:  core.Style{MaxHeight: core.Pt(420)},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{Gap: 8},
@@ -649,7 +651,8 @@ func (a *clientApp) opsModal() core.Node {
 		}
 
 		return core.Scroll{
-			Style: core.Style{MaxHeight: core.Pt(420)},
+			TestID: "ops-scroll-anticheat",
+			Style:  core.Style{MaxHeight: core.Pt(420)},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{Gap: 8},
@@ -777,6 +780,7 @@ func (a *clientApp) opsModal() core.Node {
 				rp := ops.Reports[i]
 				stText, stCol := opsReportStatusBadge(rp.Status)
 				reviewRows = append(reviewRows, core.View{
+					TestID: fmt.Sprintf("ops-gm-report-%d", rp.ID),
 					Style: core.Style{
 						Direction:      core.Row,
 						AlignItems:     core.AlignCenter,
@@ -829,7 +833,8 @@ func (a *clientApp) opsModal() core.Node {
 		}
 
 		return core.Scroll{
-			Style: core.Style{MaxHeight: core.Pt(420)},
+			TestID: "ops-scroll-gm",
+			Style:  core.Style{MaxHeight: core.Pt(420)},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{Gap: 8},

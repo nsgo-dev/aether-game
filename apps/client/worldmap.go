@@ -559,7 +559,7 @@ func (a *clientApp) worldMapModal() core.Node {
 										a.mapDragging = false
 									}
 								},
-								OnWheel: func(ev core.WheelEvent) {
+								OnWheel: func(ev core.WheelEvent) bool {
 									factor := float32(1.0 - ev.Delta.Y*0.002)
 									if factor < 0.82 {
 										factor = 0.82
@@ -568,6 +568,7 @@ func (a *clientApp) worldMapModal() core.Node {
 										factor = 1.22
 									}
 									a.mapZoom.Set(clampF32Local(a.mapZoom.Get()*factor, 0.8, 3.0))
+									return true
 								},
 								Children: []core.Node{
 									core.Image{

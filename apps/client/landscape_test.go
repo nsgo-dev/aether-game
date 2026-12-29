@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo-game/pkg/gltf"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
@@ -187,6 +189,7 @@ func TestWorldEntryWaitsForTheLandscapeZone(t *testing.T) {
 	reader := &diskZoneReader{missing: map[string]bool{}}
 	zoneLoader.attach(reader.read)
 
+	zoneLoader.request(zoneHero)
 	zoneLoader.request(zoneWorld)
 	reader.flush()
 	if !zoneLoader.state(zoneWorld).complete() {
@@ -275,5 +278,77 @@ func TestLandscapeRepaintMatchesAFreshPaint(t *testing.T) {
 	}
 	if repainted.sheets.craft != shipped.craft {
 		t.Error("repaintImages did not record the downloaded sheets")
+	}
+}
+
+// The hero is not embedded: the renderer sets up without it and uploads it once its zone has downloaded, and the world waits for it.
+func TestHeroComesFromItsZone(t *testing.T) {
+	savedLoader, savedStore := zoneLoader, zoneAssets
+	t.Cleanup(func() { zoneLoader, zoneAssets = savedLoader, savedStore })
+	zoneAssets = newZoneAssetStore()
+	zoneLoader = newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	reader := &diskZoneReader{}
+	zoneLoader.attach(reader.read)
+
+	sr := gpu.NewSoftwareRendererWithConfig(32, 32, gpu.FormatRGBA8Unorm, gpu.FormatDepth32Float, 1)
+	defer sr.Close()
+	dev := sr.Device()
+	var r toonRenderer
+	if err := r.setup(nil, dev, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.syncHero(time.Now()); err != nil || len(r.vrmParts) != 0 {
+		t.Fatalf("before the download: %d hero parts, err %v", len(r.vrmParts), err)
+	}
+	snap := protocol.Snapshot{Zone: protocol.ZoneHub, Players: []protocol.PlayerSnapshot{{PeerID: 1}}}
+	build := func() int {
+		if _, err := r.buildScene(dev, 32, 32, snap, 1, 0, 0, .3, 8, 0, 0, 0, nil, time.Now(), false, 0, false); err != nil {
+			t.Fatal(err)
+		}
+		return len(r.charDraws)
+	}
+	before := build()
+	reader.flush()
+	if !zoneLoader.state(zoneHero).complete() {
+		t.Fatal("renderer setup did not request the hero zone")
+	}
+	if after := build(); len(r.vrmParts) == 0 || after <= before {
+		t.Fatalf("after the download: %d hero parts, %d character draws, %d before", len(r.vrmParts), after, before)
+	}
+}
+
+// The world has no retry button and the hero no fallback, so a failed hero download is tried again until it arrives.
+func TestFailedHeroIsRetried(t *testing.T) {
+	savedLoader, savedStore := zoneLoader, zoneAssets
+	t.Cleanup(func() { zoneLoader, zoneAssets = savedLoader, savedStore })
+	zoneAssets = newZoneAssetStore()
+	zoneLoader = newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	reader := &diskZoneReader{missing: map[string]bool{"zones/hero/" + heroModelFile: true}}
+	zoneLoader.attach(reader.read)
+	zoneLoader.request(zoneHero)
+	reader.flush()
+
+	uploaded := false
+	r := toonRenderer{loadHero: func() error { uploaded = true; return nil }}
+	now := time.Unix(1000, 0)
+	step := func(d time.Duration, wantReads int) {
+		t.Helper()
+		now = now.Add(d)
+		if err := r.syncHero(now); err != nil {
+			t.Fatal(err)
+		}
+		reader.flush()
+		if len(reader.urls) != wantReads {
+			t.Fatalf("%d reads, want %d", len(reader.urls), wantReads)
+		}
+	}
+	step(0, 1)
+	step(heroRetryDelay/2, 1)
+	step(heroRetryDelay/2, 2)
+	step(0, 2)
+	reader.missing = nil
+	step(heroRetryDelay, 3)
+	if step(0, 3); !uploaded {
+		t.Fatal("the hero was not uploaded after the retry succeeded")
 	}
 }

@@ -88,7 +88,7 @@ func renderToonLighting(t *testing.T, format gpu.TextureFormat) ([]byte, []byte)
 		t.Fatalf("NewRenderer: %v", err)
 	}
 
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatalf("read aeloria_hero.glb: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {
 }
 
 func TestLoadCustomAvatarMapsVRMSkinOntoRigBySide(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatalf("read aeloria_hero.glb: %v", err)
 	}
@@ -312,7 +312,7 @@ func TestLoadCustomAvatarMapsVRMSkinOntoRigBySide(t *testing.T) {
 }
 
 func TestLoadVRMAvatarGLBAndAnimate(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatalf("read aeloria_hero.glb: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestAppearancePalettesAndBodyScale(t *testing.T) {
 }
 
 func TestVRMWardrobeMeshesAndTexturesValidate(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Skipf("embedded VRM not found: %v", err)
 	}
@@ -420,7 +420,7 @@ func TestVRMWardrobeMeshesAndTexturesValidate(t *testing.T) {
 }
 
 func TestVRMMocapLibraryAndSpringBones(t *testing.T) {
-	rawVRM, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	rawVRM, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Skipf("embedded VRM not found: %v", err)
 	}
@@ -472,7 +472,7 @@ func TestVRMMocapLibraryAndSpringBones(t *testing.T) {
 }
 
 func TestVRMWeaponAndOffhandStancesProduceDistinctPoses(t *testing.T) {
-	rawVRM, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	rawVRM, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Skipf("embedded VRM not found: %v", err)
 	}
@@ -572,7 +572,7 @@ func TestVRMWeaponAndOffhandStancesProduceDistinctPoses(t *testing.T) {
 }
 
 func TestVRMMountPosesDifferAndBlendSmoothly(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatalf("read aeloria_hero.glb: %v", err)
 	}
@@ -686,7 +686,7 @@ func TestImageToRGBAInPlacePremultipliesNRGBA(t *testing.T) {
 }
 
 func BenchmarkVRMAnimatorUpdate(b *testing.B) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		b.Fatalf("read aeloria_hero.glb: %v", err)
 	}
@@ -710,7 +710,7 @@ func BenchmarkVRMAnimatorUpdate(b *testing.B) {
 }
 
 func BenchmarkLoadVRMAvatarBytes(b *testing.B) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		b.Fatalf("read aeloria_hero.glb: %v", err)
 	}
@@ -724,7 +724,7 @@ func BenchmarkLoadVRMAvatarBytes(b *testing.B) {
 }
 
 func TestJumpStartsFromTakeoffAndRecovers(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -771,7 +771,7 @@ func TestJumpStartsFromTakeoffAndRecovers(t *testing.T) {
 }
 
 func TestVRMTransitionClips(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -872,7 +872,7 @@ func TestVRMTransitionClips(t *testing.T) {
 }
 
 func TestVRMFeetOnTerrain(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -971,7 +971,7 @@ func TestVRMFeetOnTerrain(t *testing.T) {
 }
 
 func TestVRMGaitClock(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1064,7 +1064,7 @@ func TestVRMGaitClock(t *testing.T) {
 }
 
 func TestVRMStandingTurn(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1172,7 +1172,7 @@ func TestVRMStandingTurn(t *testing.T) {
 }
 
 func TestVRMStopRecovery(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1245,7 +1245,7 @@ func TestVRMStopRecovery(t *testing.T) {
 }
 
 func TestVRMLaunch(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1306,7 +1306,7 @@ func TestVRMLaunch(t *testing.T) {
 
 // Measure the same forefoot marker while it stays near the floor, including turns that cross the yaw seam. Also check the toe through the release.
 func TestVRMWalkingTurn(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1369,7 +1369,7 @@ func TestVRMWalkingTurn(t *testing.T) {
 
 // Check both ends of the rolling sole in world space. A solver that never lands or that drags both feet along the ground must fail too.
 func TestVRMRunningContacts(t *testing.T) {
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatal(err)
 	}

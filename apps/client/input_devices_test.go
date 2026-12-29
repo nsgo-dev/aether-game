@@ -388,3 +388,27 @@ func TestPlatformTouchControls(t *testing.T) {
 		}
 	}
 }
+
+func TestAFingerTapsAHUDButtonWhileAnotherHoldsTheStick(t *testing.T) {
+	app, state := startTouchApp(t, 844, 390, "stick-and-tap-room")
+	var stick core.Bounds
+	for _, c := range state.touch.Controls() {
+		if c.ID == "move" {
+			stick = c.Frame
+		}
+	}
+	at := core.Point{X: stick.Origin.X + stick.Size.Width/2, Y: stick.Origin.Y + stick.Size.Height/2}
+	thumb := app.Touch("id:aether-root", at)
+	thumb.Move(core.Point{X: at.X, Y: at.Y - 40})
+	app.Advance(time.Second / 30)
+	if !state.touch.Stick("move").Active() {
+		t.Fatal("the finger does not hold the stick")
+	}
+	b := app.Find("id:compact-map").Bounds()
+	app.Touch("id:compact-map", core.Point{X: b.Size.Width / 2, Y: b.Size.Height / 2}).Lift()
+	app.Advance(time.Second / 30)
+	if !state.worldMapOpen.Get() {
+		t.Fatal("a tap on the map button did nothing while the stick was held")
+	}
+	thumb.Lift()
+}
