@@ -850,6 +850,12 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		app.connect(opts.startInHub)
 	}
 
+	// Where the platform reports its layout, the first key already matches, even if it types punctuation. F is a letter in every script.
+	cx.Effect(func() {
+		name := strings.ToLower(core.KeyCodeLabel(cx, "KeyF"))
+		cx.Untrack(func() { app.followKeyboardLayout([]string{name}) })
+	})
+
 	cx.Cleanup(func() {
 		stopLayout()
 		stopKeys()
@@ -1194,7 +1200,7 @@ func (a *clientApp) focusWorldRoot() {
 
 func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 	if capAct := a.capturingKeyAction.Get(); capAct != "" {
-		k := latinKeyName(ev)
+		k := a.latinKeyName(ev)
 		if k == "escape" {
 			a.capturingKeyAction.Set("")
 			return true
@@ -1215,7 +1221,7 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 	case "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "F4", "F5", "F6", "F7", "F8", "F9":
 		return true
 	}
-	return a.keyIsBound(latinKeyName(ev)) || a.keyIsBound(strings.ToLower(ev.Key))
+	return a.keyIsBound(a.latinKeyName(ev))
 }
 
 func (a *clientApp) step() {
@@ -3870,6 +3876,8 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 	a.pad.devices.Attach(&root)
 	if a.touch != nil {
 		a.touch.Attach(&root)
+		// The claim Attach makes only keeps scroll views around root still, and there are none, but NSGo cancels every press under a claim, such as a tap on the map button while a thumb holds the stick. This can go once NSGo lets a claim keep the press: https://github.com/nsgo-dev/nsgo/issues/7300
+		root.Responder = nil
 	}
 	return root
 }

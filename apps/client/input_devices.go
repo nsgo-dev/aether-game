@@ -343,7 +343,7 @@ func equalBounds(x, y []core.Bounds) bool {
 	return slices.Equal(x, y)
 }
 
-// touchShieldLayer places one empty pressable view over each visible touch control. The root view's responder hands the finger to the controls, but presses are delivered separately to the innermost pressable view, so without a shield a tap on a control also presses whatever HUD element lies under it. Shields exist only while the controls are shown and accepting touches, so mouse and keyboard players reach the HUD as before.
+// touchShieldLayer places one empty pressable view over each visible touch control. The root view hands every touch to the controls, but presses are delivered separately to the innermost pressable view, so without a shield a tap on a control also presses whatever HUD element lies under it. Shields exist only while the controls are shown and accepting touches, so mouse and keyboard players reach the HUD as before.
 func (a *clientApp) touchShieldLayer() core.Node {
 	slots := make([]core.Node, len(aetherTouchLayout().Controls))
 	for i := range slots {

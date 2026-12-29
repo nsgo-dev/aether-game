@@ -10,7 +10,7 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 
 | Module | Version | License |
 |---|---|---|
-| `github.com/nsgo-dev/nsgo-game` | `v0.7.1-0.20261229075746-792e86b9f22a` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo-game` | `v0.7.1-0.20261229110722-4c1c08229c47` | Apache-2.0 |
 | `github.com/nsgo-dev/nsgo` | `v0.8.0` | Apache-2.0 |
 | `go.yaml.in/yaml/v3` | `v3.0.6` | MIT AND Apache-2.0 |
 | `golang.org/x/crypto` | `v0.61.0` | BSD-3-Clause |
@@ -37,6 +37,7 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `github.com/google/uuid` | `v1.6.0` | BSD-3-Clause |
 | `github.com/hschendel/stl` | `v1.0.5` | MIT |
 | `github.com/icza/bitio` | `v1.1.0` | Apache-2.0 |
+| `github.com/klauspost/compress` | `v1.21.0` | BSD-3-Clause AND Apache-2.0 AND MIT |
 | `github.com/lucasb-eyer/go-colorful` | `v1.4.1` | MIT |
 | `github.com/makiuchi-d/gozxing` | `v0.1.1` | MIT |
 | `github.com/mattn/go-isatty` | `v0.0.24` | MIT |

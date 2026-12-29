@@ -314,6 +314,9 @@ func TestLetterKeybindsFollowTheKeyboardLayout(t *testing.T) {
 				return node
 			}, nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, KeyCodeNames: tc.names}), nsgotest.Size(1280, 800), nsgotest.NoGPU())
 			app.Advance(time.Second / 30)
+			// Firefox and Safari don't report the layout, so the held key alone must be enough.
+			state.nonLatinKeys = false
+			state.applyAllKeybinds()
 			app.KeyCodeDown(tc.code)
 			app.Advance(time.Second / 30)
 			app.KeyCodeUp(tc.code)
@@ -331,5 +334,41 @@ func TestRebindSavesTheLatinLetterOfANonLatinLayout(t *testing.T) {
 	state.onRootKeyDown(core.KeyEvent{Key: "л", Code: "KeyK"})
 	if got := state.keybindKey("bag"); got != "k" {
 		t.Fatalf("bag bound to %q, want k", got)
+	}
+}
+
+// Hebrew types punctuation with the Q and W keys, which must press only the binding at their position, even as the first key.
+func TestPunctuationOnALetterKeyMatchesOnlyItsPosition(t *testing.T) {
+	restoreGlobals(t)
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: "hebrew-room", name: "Keys", ephemeralSave: true})
+		return node
+	}, nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, KeyCodeNames: map[string]string{
+		"KeyQ": "/", "KeyW": "'", "KeyB": "נ", "KeyF": "כ", "Slash": ".", "Period": "ץ",
+	}}), nsgotest.Size(1280, 800), nsgotest.NoGPU())
+	app.Advance(time.Second / 30)
+	app.KeyCodeDown("KeyQ")
+	app.Advance(time.Second / 30)
+	if !state.actions.Pressed("use_hp") || state.actions.Pressed("toggle_walk") {
+		t.Error("the Q key must hold use_hp alone")
+	}
+	app.KeyCodeUp("KeyQ")
+	app.Advance(time.Second / 30)
+	if state.walkMode.Get() {
+		t.Fatal("the Q key toggled walking")
+	}
+	app.KeyCodeDown("Slash")
+	app.Advance(time.Second / 30)
+	app.KeyCodeUp("Slash")
+	if !state.walkMode.Get() {
+		t.Fatal("the slash key did not toggle walking")
+	}
+	state.capturingKeyAction.Set("bag")
+	app.Advance(time.Second / 30)
+	state.onRootKeyDown(core.KeyEvent{Key: "/", Code: "KeyQ"})
+	if got := state.keybindKey("bag"); got != "q" {
+		t.Fatalf("bag bound to %q, want q", got)
 	}
 }
