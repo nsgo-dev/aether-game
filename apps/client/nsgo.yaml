@@ -15,7 +15,11 @@ dev:
 # The bundled THIRD_PARTY_NOTICES.txt covers Go modules only: licenses.notices reads notice files from inside apps/client only, and the notices of the non-Go assets (models, textures, animation) live in the repository's THIRD_PARTY_NOTICES.md.
 licenses:
   allow: [modernc.org/sqlite, modernc.org/memory]
+# Apple Silicon runs no unsigned binary, and `nsgo build` signs a macOS package only when told to: "-" is the ad hoc signature, which -sign replaces.
+sign:
+  identity: "-"
 build:
   output: dist
   open: false
+  tags: [nsgo_noflac, nsgo_noopus]
   targets: [windows_x64, linux_x64, linux_arm64, android_arm64, web]

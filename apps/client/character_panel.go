@@ -166,6 +166,18 @@ func (a *clientApp) itemSlotLevel(prof *protocol.ProfileUpdate, slotIdx int) int
 // (Main Hand | 8 Keystone Dungeon Medallions | Off Hand), and top-right Red/Gold Close button.
 func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 	pd := &paperdollRenderer{}
+	// pdDevice is the device still to set pd up on: setup waits for the hero, which a resumed session can still be downloading.
+	var pdDevice *gpu.Device
+	setupPaperdoll := func() {
+		if pdDevice == nil || modelAssetPending(heroModelFile) {
+			return
+		}
+		dev := pdDevice
+		pdDevice = nil
+		if err := pd.setup(cx, dev, a.opts.avatarPath); err != nil {
+			a.gpuStatus.Set(fmt.Sprintf("Paperdoll GPU setup failed: %v", err))
+		}
+	}
 	a.paperdoll = pd
 	cx.Cleanup(func() {
 		if a.paperdoll == pd {
@@ -1823,7 +1835,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				a.charOrbitYaw = a.charPanStartYaw - float32(ev.Translation.X)*dragTurnRate*1.4
 			}
 		},
-		OnWheel: func(ev core.WheelEvent) {
+		OnWheel: func(ev core.WheelEvent) bool {
 			a.charZoom += float32(ev.Delta.Y) * 0.012
 			if a.charZoom < 1.55 {
 				a.charZoom = 1.55
@@ -1831,6 +1843,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			if a.charZoom > 4.4 {
 				a.charZoom = 4.4
 			}
+			return true
 		},
 		Style: core.Style{
 			Width:          core.Pt(charWinMidW),
@@ -1853,11 +1866,11 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				PipelineCache:   a.pipelineCache,
 				Style:           viewportFill,
 				OnReady: func(dev *gpu.Device) {
-					if err := pd.setup(cx, dev, a.opts.avatarPath); err != nil {
-						a.gpuStatus.Set(fmt.Sprintf("Paperdoll GPU setup failed: %v", err))
-					}
+					pdDevice = dev
+					setupPaperdoll()
 				},
 				OnFrame: func(frame *gpu.Frame) {
+					setupPaperdoll()
 					if err := pd.draw(frame, a.activeClassIdx(), a.activeGender(), a.activeAppearance(), a.activeGearVisual(), a.activeEquipped(), a.charOrbitYaw, a.charZoom, time.Now()); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("Paperdoll GPU draw failed: %v", err))
 					}

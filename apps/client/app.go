@@ -341,6 +341,7 @@ type clientApp struct {
 	uiAddonVer         *core.Signal[int]
 	uiKeybindVer       *core.Signal[int]
 	capturingKeyAction *core.Signal[string]
+	nonLatinKeys       bool // the keyboard layout types letters of another script, so letter bindings follow key positions (ui_addons.go)
 	minimapZoom        *core.Signal[float32]
 	minimapRotate      *core.Signal[bool]
 	minimapFilters     *core.Signal[uint8]
@@ -552,6 +553,13 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.BindAxis("move_x", "left", "right")
 	actions.BindAxis("move_z", "forward", "backward")
 	bindGamepadControls(actions)
+	var app *clientApp
+	// This effect runs before the one WatchKeys adds, so the first letter of another script already finds its action.
+	stopLayout := cx.Effect(func() {
+		if keys := core.KeysDown(cx); app != nil {
+			cx.Untrack(func() { app.followKeyboardLayout(keys) })
+		}
+	})
 	stopKeys := actions.WatchKeys(cx)
 	actions.WatchLifecycle(cx)
 	actions.WatchGamepads(cx)
@@ -587,7 +595,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, zhSkill(clsDef.Skills[i]))
 	}
 
-	app := &clientApp{
+	app = &clientApp{
 		opts:    opts,
 		bundle:  bundle,
 		terrain: world.OverworldTerrain(),
@@ -843,6 +851,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	}
 
 	cx.Cleanup(func() {
+		stopLayout()
 		stopKeys()
 		app.sfx.StopBGM()
 		app.disconnect()
@@ -1185,7 +1194,7 @@ func (a *clientApp) focusWorldRoot() {
 
 func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 	if capAct := a.capturingKeyAction.Get(); capAct != "" {
-		k := strings.ToLower(strings.TrimSpace(ev.Key))
+		k := latinKeyName(ev)
 		if k == "escape" {
 			a.capturingKeyAction.Set("")
 			return true
@@ -1206,7 +1215,7 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 	case "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "F4", "F5", "F6", "F7", "F8", "F9":
 		return true
 	}
-	return a.keyIsBound(strings.ToLower(ev.Key))
+	return a.keyIsBound(latinKeyName(ev)) || a.keyIsBound(strings.ToLower(ev.Key))
 }
 
 func (a *clientApp) step() {
@@ -3448,20 +3457,17 @@ func (a *clientApp) onMouseUp(ev core.MouseButtonEvent) {
 	}
 }
 
-func (a *clientApp) onWheel(ev core.WheelEvent) {
+func (a *clientApp) onWheel(ev core.WheelEvent) bool {
 	if a.inLobby.Get() {
 		if ev.Delta.Y < -2 {
 			a.lobbyCloseup.Set(true)
 		} else if ev.Delta.Y > 2 {
 			a.lobbyCloseup.Set(false)
 		}
-		return
+		return true
 	}
-	if a.winStack.ContainsPoint(ev.Position) {
-		return
-	}
-	if a.anyModalOpen() {
-		return
+	if a.winStack.ContainsPoint(ev.Position) || a.anyModalOpen() {
+		return true
 	}
 	a.camDist += float32(ev.Delta.Y) * 0.02
 	if a.camDist < 6.5 {
@@ -3470,6 +3476,7 @@ func (a *clientApp) onWheel(ev core.WheelEvent) {
 	if a.camDist > 18.0 {
 		a.camDist = 18.0
 	}
+	return true
 }
 
 func (a *clientApp) view(cx *core.Scope) core.Node {
@@ -3544,6 +3551,9 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 								// Painted entry screens cover the scene. Keep the device and
 								// uploaded models ready, but skip the hidden world passes.
 								if a.entryStage.Get() != entryChars {
+									if err := a.renderer.syncHero(); err != nil {
+										a.gpuStatus.Set(fmt.Sprintf("GPU setup failed: %v", err))
+									}
 									return
 								}
 								if a.lobbyCreating.Get() {

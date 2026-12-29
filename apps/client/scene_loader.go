@@ -586,9 +586,11 @@ func (r *toonRenderer) emitBackdropNodeDraw(n *sceneBackdropNode, xf math3d.Mat4
 
 // ---- Zone asset streaming ----
 //
-// The login screen only needs the models embedded under assets/models (hero, world props, bosses, mounts, wardrobe weapons and accessories) and the art embedded under assets/art. The rest ship as NSGo resources under resources/zones/<zone>/ and are fetched with cx.ReadAsset once the player gets near the zone that needs them, which keeps the web download that reaches the login screen small (scripts/web-size-check.sh). Background music needs no download: pkg/sfx synthesizes every zone's BGM and combat sound in Go at run time.
+// The login screen covers the 3D view, so the binary only embeds the models under assets/models (world props, wardrobe weapons and accessories) and the art embedded under assets/art. The rest ship as NSGo resources under resources/zones/<zone>/ and are fetched with cx.ReadAsset once the player gets near the zone that needs them, which keeps the web download that reaches the login screen small (scripts/web-size-check.sh). Background music needs no download: pkg/sfx synthesizes every zone's BGM and combat sound in Go at run time.
 
 const (
+	// zoneHero holds the hero body every player character is drawn with. The renderer requests it at setup, ahead of the other zones.
+	zoneHero = "hero"
 	// zoneLandscape holds the painted sheets, the dungeon floor mosaics and district relief. Buildings keep their base meshes while it downloads.
 	zoneLandscape = "landscape"
 	// zoneLobby holds the character-select lobby's outfits (resources/zones/lobby/).
@@ -606,6 +608,9 @@ type assetZone struct {
 	label string
 	files []string
 }
+
+// heroModelFile is the hero zone's only file.
+const heroModelFile = "aeloria_hero.glb"
 
 // outfitModelKeys are the wardrobe outfits, wardrobe/outfit_<key>.glb (isKnownOutfitKey accepts exactly these).
 var outfitModelKeys = []string{"royal", "tide", "starfall", "verdant", "sakura", "shino", "wayfinder"}
@@ -628,6 +633,7 @@ func outfitModelPending(key string) bool {
 
 // lazyAssetZones is the zone manifest: every file the client downloads after the login screen appears, grouped by the zone that first needs it.
 func lazyAssetZones() []assetZone {
+	hero := assetZone{id: zoneHero, label: "主角模型", files: []string{heroModelFile}}
 	landscape := assetZone{id: zoneLandscape, label: "地形与建筑材质", files: slices.Concat(landscapeSheetFiles, dungeonFloorFiles, districtReliefFiles)}
 	lobby := assetZone{id: zoneLobby, label: "角色外观"}
 	for _, key := range outfitModelKeys {
@@ -653,7 +659,7 @@ func lazyAssetZones() []assetZone {
 	for _, f := range iconArtFiles() {
 		wild.files = append(wild.files, iconArtDir+f)
 	}
-	return []assetZone{landscape, lobby, wild}
+	return []assetZone{hero, landscape, lobby, wild}
 }
 
 // zoneOfModelFile maps each lazy file to its zone.
@@ -914,7 +920,7 @@ func (l *zoneAssetLoader) notify() {
 	}
 }
 
-// worldZoneReadyToEnter reports whether the loading screen may enter the world: the landscape and world zones each downloaded, or failed (the placeholder landscape colours, fallback monster and pet looks and drawn icons then stay), or there is no renderer to load them into.
+// worldZoneReadyToEnter reports whether the loading screen may enter the world: the hero, landscape and world zones each downloaded, or failed (a missing hero is not drawn until the banner's retry succeeds; the placeholder landscape colours, fallback monster and pet looks and drawn icons then stay), or there is no renderer to load them into.
 func worldZoneReadyToEnter() bool {
 	if !zoneLoader.attached() {
 		return true
@@ -927,8 +933,8 @@ func worldZoneReadyToEnter() bool {
 	return true
 }
 
-// worldEntryZones are the zones the world loading screen waits for, in the order it shows their downloads: the landscape sheets, then the world's monsters, pets and icons.
-var worldEntryZones = []string{zoneLandscape, zoneWorld}
+// worldEntryZones are the zones the world loading screen waits for, in the order it shows their downloads: the hero, the landscape sheets, then the world's monsters, pets and icons.
+var worldEntryZones = []string{zoneHero, zoneLandscape, zoneWorld}
 
 // worldEntryZoneState is the download the world loading screen shows: the first entry zone still downloading, otherwise the world zone (finished or failed).
 func worldEntryZoneState() zoneLoadState {
@@ -965,7 +971,7 @@ func (a *clientApp) zoneDownloadBanner() core.Node {
 		})
 		bannerZone := func() (string, zoneLoadState) {
 			tick.Get()
-			for _, id := range []string{zoneLandscape, zoneLobby, zoneWorld} {
+			for _, id := range []string{zoneHero, zoneLandscape, zoneLobby, zoneWorld} {
 				if st := zoneLoader.state(id); zoneProgressLabel(st) != "" {
 					return id, st
 				}
@@ -1072,7 +1078,7 @@ func (a *clientApp) worldLoadingProgressRow() core.Node {
 						core.View{
 							StyleFunc: func() core.Style {
 								tick.Get()
-								percent := worldLoadingBarPercent(zoneLoader.state(zoneLandscape), zoneLoader.state(zoneWorld))
+								percent := worldLoadingBarPercent(zoneLoader.state(zoneHero), zoneLoader.state(zoneLandscape), zoneLoader.state(zoneWorld))
 								return core.Style{Width: core.Pct(float32(percent)), Height: core.Pt(6), Background: aeGold}
 							},
 						},

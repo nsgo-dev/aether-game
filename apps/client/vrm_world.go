@@ -1238,6 +1238,29 @@ func (r *toonRenderer) setupAeloriaAssets(
 		return err
 	}
 
+	// The hero downloads in its own zone, so syncHero uploads it once it has arrived.
+	r.loadHero = func() error { return r.uploadHero(cx, dev, defaults, animeRampTex, uploadSRGB) }
+	zoneLoader.request(zoneHero)
+	return r.syncHero()
+}
+
+// syncHero uploads the hero model once its zone has downloaded. Until then characters are not drawn.
+func (r *toonRenderer) syncHero() error {
+	if r.loadHero == nil || modelAssetPending(heroModelFile) {
+		return nil
+	}
+	load := r.loadHero
+	r.loadHero = nil
+	return load()
+}
+
+func (r *toonRenderer) uploadHero(
+	cx *core.Scope,
+	dev *gpu.Device,
+	defaults *render3d.MaterialDefaults,
+	animeRampTex *render3d.GPUTexture,
+	uploadSRGB func(string, image.Image) (*render3d.GPUTexture, error),
+) error {
 	// Share the single cached CPU VRM avatar across World and Character Paperdoll
 	// so opening Character Window (C) never re-parses the 3.6 MB GLB & 16 PNGs.
 	vrm, err := cachedVRMAvatarCPU()

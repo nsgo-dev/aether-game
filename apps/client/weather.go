@@ -552,11 +552,11 @@ func composeAtmosphere(base weatherBlend, atmo biomeAtmosphere, dl dayLight) wea
 
 // scaleCoreColor multiplies the RGB channels of c by m (clamped to 0..255), keeping its alpha.
 func scaleCoreColor(c core.Color, m [3]float32) core.Color {
-	ch := func(shift uint, f float32) uint32 {
-		v := float32((uint32(c)>>shift)&0xff) * f
-		return uint32(min(max(math.Round(float64(v)), 0), 255))
+	ch := func(shift uint, f float32) core.Color {
+		v := float32((c>>shift)&0xff) * f
+		return core.Color(min(max(math.Round(float64(v)), 0), 255))
 	}
-	return core.Color(ch(24, m[0])<<24 | ch(16, m[1])<<16 | ch(8, m[2])<<8 | uint32(c)&0xff)
+	return ch(24, m[0])<<24 | ch(16, m[1])<<16 | ch(8, m[2])<<8 | c&0xff
 }
 
 // DayPhase returns the time of day in [0, 1) the weather currently follows (0 = midnight, 0.5 = noon).
@@ -566,12 +566,12 @@ func (ws *weatherSystem) DayPhase() float32 { return ws.dayPhase }
 func (ws *weatherSystem) ServerSynced() bool { return ws.serverSynced }
 
 func lerpCoreColor(a, b core.Color, t float32) core.Color {
-	ar := float32((uint32(a) >> 24) & 0xff)
-	ag := float32((uint32(a) >> 16) & 0xff)
-	ab := float32((uint32(a) >> 8) & 0xff)
-	br := float32((uint32(b) >> 24) & 0xff)
-	bg := float32((uint32(b) >> 16) & 0xff)
-	bb := float32((uint32(b) >> 8) & 0xff)
+	ar := float32((a >> 24) & 0xff)
+	ag := float32((a >> 16) & 0xff)
+	ab := float32((a >> 8) & 0xff)
+	br := float32((b >> 24) & 0xff)
+	bg := float32((b >> 16) & 0xff)
+	bb := float32((b >> 8) & 0xff)
 	r := uint32(math.Round(float64(ar + (br-ar)*t)))
 	g := uint32(math.Round(float64(ag + (bg-ag)*t)))
 	bl := uint32(math.Round(float64(ab + (bb-ab)*t)))

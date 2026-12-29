@@ -327,6 +327,7 @@ type toonRenderer struct {
 	defaults   *render3d.MaterialDefaults
 
 	rigBundle          *toonchar.RigBundle // allocated only when -avatar is set
+	loadHero           func() error        // uploads the hero; nil once syncHero has run it
 	vrmRig             *toonchar.RigBundle
 	vrmParts           []vrmGPUPart
 	vrmLooks           map[vrmLookKey]*vrmLookMats
@@ -1728,6 +1729,9 @@ func lobbyCameraPose(heroPos math3d.Vec3, heroScale, camYaw, camDist float32, vp
 func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, skyseedMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) (sceneFrame, error) {
 	buildStart := time.Now()
 	rs := activeRenderSettings()
+	if err := r.syncHero(); err != nil {
+		return sceneFrame{}, err
+	}
 	r.syncLandscape(dev)
 
 	dt := time.Second / 60

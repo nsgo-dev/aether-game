@@ -25,7 +25,7 @@ func loadTestMocap(t *testing.T) *toonchar.VRMMocapLibrary {
 
 func loadTestVRM(t *testing.T) *toonchar.VRMAvatar {
 	t.Helper()
-	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	raw, err := os.ReadFile("../../apps/client/resources/zones/hero/aeloria_hero.glb")
 	if err != nil {
 		t.Fatalf("read aeloria_hero.glb: %v", err)
 	}

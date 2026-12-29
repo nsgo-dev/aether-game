@@ -58,7 +58,8 @@ func (a *clientApp) guildBankTab() core.Node {
 			}
 			slot := i
 			items = append(items, core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(3, 9)},
+				TestID: fmt.Sprintf("guild-bank-item-%d-%s", slot, st.ItemID),
+				Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(3, 9)},
 				Children: []core.Node{
 					core.Text{Content: fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, st.ItemID), st.Count), Style: core.Style{Color: aeNavy, FontSize: 11}},
 					socialSmallBtn(fmt.Sprintf("guild-bank-take-%d", slot), a.tr("social.guild.take"), func() {

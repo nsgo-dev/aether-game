@@ -10,15 +10,15 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 
 | Module | Version | License |
 |---|---|---|
-| `github.com/nsgo-dev/nsgo-game` | `v0.7.0` | Apache-2.0 |
-| `github.com/nsgo-dev/nsgo` | `v0.7.0` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo-game` | `v0.7.1-0.20261229075746-792e86b9f22a` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo` | `v0.8.0` | Apache-2.0 |
 | `go.yaml.in/yaml/v3` | `v3.0.6` | MIT AND Apache-2.0 |
 | `golang.org/x/crypto` | `v0.61.0` | BSD-3-Clause |
 | `golang.org/x/text` | `v0.45.0` | BSD-3-Clause |
 | `modernc.org/sqlite` | `v1.64.0` | BSD-3-Clause |
 | `cloud.google.com/go/compute/metadata` | `v0.10.0` | Apache-2.0 |
 | `github.com/MoeForge/moego` | `v0.1.0-alpha.3` | MIT |
-| `github.com/MoeForge/moejs` | `v0.1.1` | Apache-2.0 |
+| `github.com/MoeForge/moejs` | `v0.2.0-alpha.5` | Apache-2.0 |
 | `github.com/andybalholm/brotli` | `v1.3.0` | MIT |
 | `github.com/clipperhouse/displaywidth` | `v0.11.0` | MIT |
 | `github.com/clipperhouse/uax29/v2` | `v2.7.0` | MIT |
@@ -36,13 +36,16 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `github.com/google/pprof` | `v0.0.0-20261016150608-1facf8f91b50` | Apache-2.0 |
 | `github.com/google/uuid` | `v1.6.0` | BSD-3-Clause |
 | `github.com/hschendel/stl` | `v1.0.5` | MIT |
+| `github.com/icza/bitio` | `v1.1.0` | Apache-2.0 |
 | `github.com/lucasb-eyer/go-colorful` | `v1.4.1` | MIT |
 | `github.com/makiuchi-d/gozxing` | `v0.1.1` | MIT |
 | `github.com/mattn/go-isatty` | `v0.0.24` | MIT |
+| `github.com/mewkiz/flac` | `v1.0.14` | Unlicense |
+| `github.com/mewkiz/pkg` | `v0.0.0-20250417130911-3f050ff8c56d` | Unlicense |
+| `github.com/mewpkg/term` | `v0.0.0-20241026122259-37a80af23985` | Unlicense |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.9.1` | Apache-2.0 AND MIT |
 | `github.com/ncruces/go-strftime` | `v1.1.0` | MIT |
-| `github.com/nsgo-dev/nsgo-game/pkg/launcher/launcherassets` | `v0.0.0-20261218182545-5541870b0c3f` | Apache-2.0 |
-| `github.com/nsgo-dev/nsgo-tsx` | `v0.2.0` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo-tsx` | `v0.2.1-0.20261228182024-cefc32f8b32a` | Apache-2.0 |
 | `github.com/quic-go/qpack` | `v0.6.0` | MIT |
 | `github.com/quic-go/quic-go` | `v0.66.0` | MIT |
 | `github.com/quic-go/webtransport-go` | `v0.13.0` | MIT |
@@ -52,6 +55,7 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `github.com/segmentio/asm` | `v1.2.1` | MIT-0 |
 | `github.com/segmentio/encoding` | `v0.5.4` | MIT |
 | `github.com/sergi/go-diff` | `v1.4.5` | MIT |
+| `github.com/thesyncim/gopus` | `v0.2.11` | BSD-3-Clause |
 | `github.com/tiendc/go-deepcopy` | `v1.7.2` | MIT |
 | `github.com/udhos/gwob` | `v1.1.0` | MIT |
 | `github.com/xuri/efp` | `v0.0.3-0.20260924042702-217b81952dec` | BSD-3-Clause |
@@ -68,18 +72,19 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `golang.org/x/term` | `v0.49.0` | BSD-3-Clause |
 | `golang.org/x/time` | `v0.16.0` | BSD-3-Clause |
 | `golang.org/x/xerrors` | `v0.0.0-20240903120638-7835f813f4da` | BSD-3-Clause |
+| `gopkg.in/yaml.v3` | `v3.0.1` | MIT AND Apache-2.0 |
 | `modernc.org/libc` | `v1.80.1` | BSD-3-Clause |
 | `modernc.org/mathutil` | `v1.7.1` | BSD-3-Clause |
 | `modernc.org/memory` | `v1.12.1` | BSD-3-Clause |
 | `rsc.io/qr` | `v0.2.0` | BSD-3-Clause |
 
-Notes: `go.yaml.in/yaml/v3` keeps its original MIT-licensed files alongside the Apache-2.0 remainder; `github.com/modelcontextprotocol/go-sdk` is mid-way through relicensing from MIT to Apache-2.0, so both apply; `modernc.org/sqlite` is a translation of SQLite, which is in the public domain; `modernc.org/libc` lists the third-party code it carries in its `LICENSE-3RD-PARTY.md`.
+Notes: `go.yaml.in/yaml/v3` and `gopkg.in/yaml.v3` keep their original MIT-licensed files alongside the Apache-2.0 remainder; `github.com/modelcontextprotocol/go-sdk` is mid-way through relicensing from MIT to Apache-2.0, so both apply; `modernc.org/sqlite` is a translation of SQLite, which is in the public domain; `modernc.org/libc` lists the third-party code it carries in its `LICENSE-3RD-PARTY.md`.
 
 ## CC0 1.0 Universal (public domain dedication)
 
 No attribution is required; credited as a courtesy.
 
-- Hero model and outfits (`apps/client/assets/models/aeloria_hero.glb`, `apps/client/resources/zones/lobby/wardrobe/outfit_*.glb`): derived from the Pixiv VRoid Project sample models Victoria Rubin, Vita, Darkness Shibu, Vivi, Sendagaya Shibu and Sendagaya Shino, recorded as CC0 in `apps/client/assets/models/wardrobe/PROVENANCE.md`.
+- Hero model and outfits (`apps/client/resources/zones/hero/aeloria_hero.glb`, `apps/client/resources/zones/lobby/wardrobe/outfit_*.glb`): derived from the Pixiv VRoid Project sample models Victoria Rubin, Vita, Darkness Shibu, Vivi, Sendagaya Shibu and Sendagaya Shino, recorded as CC0 in `apps/client/assets/models/wardrobe/PROVENANCE.md`.
 - Animation (`apps/client/assets/anims/vrm_mocap.bin`): retargeted from the Quaternius Universal Animation Library.
 
 ## Original to this project

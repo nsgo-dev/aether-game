@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo-game/pkg/input"
@@ -334,17 +336,45 @@ func bindDefaultKeys(actions *input.Actions) {
 		actions.Bind(fk.action, inputs...)
 	}
 	for _, kb := range rebindableKeybinds {
-		bindRebindableKey(actions, kb.action, kb.defaultKey)
+		bindRebindableKey(actions, kb.action, kb.defaultKey, false)
 	}
 }
 
-// bindRebindableKey binds action to keyboard key k (none when k is empty) plus its fixed controller buttons.
-func bindRebindableKey(actions *input.Actions, action, k string) {
+// latinKeyName returns ev's key name in lowercase, with a letter of another script, such as Cyrillic or Hebrew, replaced by the US keyboard's letter at the key's position. Bindings are saved and compared by this name.
+func latinKeyName(ev core.KeyEvent) string {
+	k := strings.ToLower(strings.TrimSpace(ev.Key))
+	if letter, ok := strings.CutPrefix(ev.Code, "Key"); ok && len(letter) == 1 && isNonLatinLetter(k) {
+		return strings.ToLower(letter)
+	}
+	return k
+}
+
+// isNonLatinLetter reports whether the key name k is what a key types on a layout of another script than Latin.
+func isNonLatinLetter(k string) bool {
+	r, _ := utf8.DecodeRuneInString(k)
+	return r >= utf8.RuneSelf && r != utf8.RuneError && !unicode.In(r, unicode.Latin, unicode.Common, unicode.Inherited)
+}
+
+// isLatinLetter reports whether the key name k is a single letter a to z.
+func isLatinLetter(k string) bool { return len(k) == 1 && k[0] >= 'a' && k[0] <= 'z' }
+
+// followKeyboardLayout binds letters by key position while the player types on a layout without Latin letters, whose keys no binding names, and by name again once a held key is a Latin letter, which AZERTY and QWERTZ place elsewhere.
+func (a *clientApp) followKeyboardLayout(held []string) {
+	nonLatin := slices.ContainsFunc(held, isNonLatinLetter)
+	if nonLatin == a.nonLatinKeys || !nonLatin && !slices.ContainsFunc(held, isLatinLetter) {
+		return
+	}
+	a.nonLatinKeys = nonLatin
+	a.applyAllKeybinds()
+}
+
+// bindRebindableKey binds action to keyboard key k (none when k is empty) plus its fixed controller buttons. With byPosition, a letter is also bound at its position on the US keyboard.
+func bindRebindableKey(actions *input.Actions, action, k string, byPosition bool) {
 	inputs := make([]input.Input, 0, 3)
 	switch {
 	case k == "":
-	case action == "mount" && k == "z":
-		inputs = append(inputs, input.KeyCode("KeyZ"), input.Key("z"))
+	case action == "mount" && k == "z", byPosition && isLatinLetter(k):
+		inputs = append(inputs, input.KeyCode("Key"+strings.ToUpper(k)), input.Key(k))
 	default:
 		inputs = append(inputs, input.Key(k))
 	}
@@ -397,7 +427,7 @@ func (a *clientApp) applyAllKeybinds() {
 		if !ok {
 			k = kb.defaultKey
 		}
-		bindRebindableKey(a.actions, kb.action, k)
+		bindRebindableKey(a.actions, kb.action, k, a.nonLatinKeys)
 	}
 }
 

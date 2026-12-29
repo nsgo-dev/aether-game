@@ -75,9 +75,9 @@ type paperdollRenderer struct {
 }
 
 var (
-	sharedVRMAvatarOnce sync.Once
-	sharedVRMAvatar     *toonchar.VRMAvatar
-	sharedVRMAvatarErr  error
+	sharedVRMAvatarMu  sync.Mutex
+	sharedVRMAvatar    *toonchar.VRMAvatar
+	sharedVRMAvatarErr error
 
 	paperdollDownscaleMu    sync.Mutex
 	paperdollDownscaleCache = make(map[downscaleKey]*image.RGBA)
@@ -156,15 +156,18 @@ func cachedDownscaledRGBA(src image.Image, maxDim int) *image.RGBA {
 	return dst
 }
 
+// cachedVRMAvatarCPU parses the hero once. It fails with errZoneAssetPending, which is not cached, until the hero zone has downloaded.
 func cachedVRMAvatarCPU() (*toonchar.VRMAvatar, error) {
-	sharedVRMAvatarOnce.Do(func() {
-		raw, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
-		if err != nil {
-			sharedVRMAvatarErr = err
-			return
-		}
-		sharedVRMAvatar, sharedVRMAvatarErr = toonchar.LoadVRMAvatarBytes(raw)
-	})
+	sharedVRMAvatarMu.Lock()
+	defer sharedVRMAvatarMu.Unlock()
+	if sharedVRMAvatar != nil || sharedVRMAvatarErr != nil {
+		return sharedVRMAvatar, sharedVRMAvatarErr
+	}
+	raw, err := readModelAsset(heroModelFile)
+	if err != nil {
+		return nil, err
+	}
+	sharedVRMAvatar, sharedVRMAvatarErr = toonchar.LoadVRMAvatarBytes(raw)
 	return sharedVRMAvatar, sharedVRMAvatarErr
 }
 

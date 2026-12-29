@@ -39,11 +39,12 @@ func realmOccupancyColor(e realmEntry) core.Color {
 func (a *clientApp) beginWorldLoading(startInHub bool) {
 	a.loadingToHub = startInHub
 	a.entryStage.Set(entryLoading)
+	zoneLoader.request(zoneHero)
 	zoneLoader.request(zoneLandscape)
 	zoneLoader.request(zoneWorld)
 }
 
-// Enter on the first update after both zones are ready, including cached and fallback assets.
+// Enter on the first update after every entry zone is ready, including cached and fallback assets.
 func (a *clientApp) finishWorldLoading() {
 	if a.entryStage.Get() != entryLoading || !worldZoneReadyToEnter() {
 		return
@@ -347,7 +348,7 @@ func (a *clientApp) serverSelectScreen() core.Node {
 
 				}
 				selected := func() bool { return a.selectedServerIdx.Get() == idx }
-				rows = append(rows, base.Button{TestID: fmt.Sprintf("server-btn-%d", idx), Selected: selected,
+				rows = append(rows, core.View{TestID: "server-row-" + e.tag, Children: []core.Node{base.Button{TestID: fmt.Sprintf("server-btn-%d", idx), Selected: selected,
 					OnPress: func(core.PressEvent) { a.selectedServerIdx.Set(idx) },
 					Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter, Padding: core.Symmetric(18, 14), Background: aeWhite.Faded(.05), BorderWidth: 1, BorderColor: aeWhite.Faded(.15), CornerRadius: 5,
 						Selected: &core.Style{Background: aeFoam.Faded(.13), BorderColor: aeFoam}, Hover: &core.Style{Background: aeWhite.Faded(.16)}},
@@ -356,7 +357,7 @@ func (a *clientApp) serverSelectScreen() core.Node {
 						core.Text{Content: e.name, Style: core.Style{Color: aePaper, FontSize: 16, FlexGrow: 1, FlexShrink: core.Shrink(1), FontWeight: core.FontWeightSemibold}},
 						core.Text{Content: summary, Style: core.Style{Color: aeSoft, FontSize: 13}},
 						core.Show{When: selected, Then: func(*core.Scope) core.Node { return aeGlyph(lucide.Check(), 17, aeFoam) }},
-					}})
+					}}}})
 			}
 			return core.View{Style: core.Style{Gap: 8}, Children: rows}
 		}),

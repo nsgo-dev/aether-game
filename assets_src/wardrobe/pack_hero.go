@@ -697,6 +697,12 @@ func main() {
 			"VRMC_vrm": map[string]any{
 				"specVersion": "1.0",
 				"humanoid":    map[string]any{"humanBones": humanBones},
+				// VRM 1.0 requires a name, an author and a license, and pkg/gltf refuses a model without them.
+				"meta": map[string]any{
+					"name":       "Aeloria Hero (derived from Victoria Rubin)",
+					"authors":    []string{"VRoid Project (pixiv Inc.)"},
+					"licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+				},
 			},
 		},
 	}

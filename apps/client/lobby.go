@@ -590,7 +590,7 @@ func (a *clientApp) rosterSheet() core.Node {
 		var list []core.Node
 		for i, e := range a.savedChars.Get().items {
 			id := fmt.Sprintf("lobby-saved-%d", i)
-			list = append(list, base.Button{TestID: id, Selected: func() bool { return e.Name == strings.TrimSpace(a.lobbyName.Get()) },
+			list = append(list, core.View{TestID: "lobby-character-" + e.Name, Children: []core.Node{base.Button{TestID: id, Selected: func() bool { return e.Name == strings.TrimSpace(a.lobbyName.Get()) },
 				OnPress: func(core.PressEvent) { a.selectSavedCharacter(e) },
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14, Padding: core.All(9), BorderWidth: 1, BorderColor: aeWhite.Faded(.13), CornerRadius: 6,
 					Hover: &core.Style{Background: aeWhite.Faded(.1)}, Selected: &core.Style{Background: aeFoam.Faded(.13), BorderColor: aeFoam}},
@@ -604,7 +604,7 @@ func (a *clientApp) rosterSheet() core.Node {
 						core.Text{TestID: id + "-class", Content: rosterClassLine(a.bundle, e.Class), Style: core.Style{Color: aeFoam, FontSize: 13}},
 						core.Text{TestID: id + "-zone", Content: rosterZoneText(e.LastZone), Style: core.Style{Color: aeSoft, FontSize: 12}},
 					}},
-				}})
+				}}}})
 		}
 		return core.View{TestID: "lobby-saved-roster", Style: core.Style{Gap: 8}, Children: list}
 	})

@@ -227,7 +227,7 @@ func (a *clientApp) friendPageList() core.Node {
 				status, statusCol = a.tr("social.friend.online", f.Zone), aeGreen700
 			}
 			rows = append(rows, core.View{
-				TestID: fmt.Sprintf("friend-page-row-%d", i),
+				TestID: "friend-page-row-" + name,
 				Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 11, Padding: core.Symmetric(7, 12), Gap: 10},
 				Children: []core.Node{
 					core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9}, Children: []core.Node{
@@ -342,7 +342,7 @@ func (a *clientApp) blockPageList() core.Node {
 				acts = a.reportActions(fmt.Sprintf("block-%d", i), name)
 			}
 			rows = append(rows, core.View{
-				TestID: fmt.Sprintf("block-page-row-%d", i),
+				TestID: "block-page-row-" + name,
 				Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 11, Padding: core.Symmetric(7, 12)},
 				Children: []core.Node{
 					core.Text{Content: zhName(name), Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
