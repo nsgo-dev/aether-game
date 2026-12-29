@@ -3557,7 +3557,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 								// Painted entry screens cover the scene. Keep the device and
 								// uploaded models ready, but skip the hidden world passes.
 								if a.entryStage.Get() != entryChars {
-									if err := a.renderer.syncHero(); err != nil {
+									if err := a.renderer.syncHero(now); err != nil {
 										a.gpuStatus.Set(fmt.Sprintf("GPU setup failed: %v", err))
 									}
 									return

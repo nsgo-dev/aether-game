@@ -297,7 +297,7 @@ func TestHeroComesFromItsZone(t *testing.T) {
 	if err := r.setup(nil, dev, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.syncHero(); err != nil || len(r.vrmParts) != 0 {
+	if err := r.syncHero(time.Now()); err != nil || len(r.vrmParts) != 0 {
 		t.Fatalf("before the download: %d hero parts, err %v", len(r.vrmParts), err)
 	}
 	snap := protocol.Snapshot{Zone: protocol.ZoneHub, Players: []protocol.PlayerSnapshot{{PeerID: 1}}}
@@ -314,5 +314,41 @@ func TestHeroComesFromItsZone(t *testing.T) {
 	}
 	if after := build(); len(r.vrmParts) == 0 || after <= before {
 		t.Fatalf("after the download: %d hero parts, %d character draws, %d before", len(r.vrmParts), after, before)
+	}
+}
+
+// The world has no retry button and the hero no fallback, so a failed hero download is tried again until it arrives.
+func TestFailedHeroIsRetried(t *testing.T) {
+	savedLoader, savedStore := zoneLoader, zoneAssets
+	t.Cleanup(func() { zoneLoader, zoneAssets = savedLoader, savedStore })
+	zoneAssets = newZoneAssetStore()
+	zoneLoader = newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	reader := &diskZoneReader{missing: map[string]bool{"zones/hero/" + heroModelFile: true}}
+	zoneLoader.attach(reader.read)
+	zoneLoader.request(zoneHero)
+	reader.flush()
+
+	uploaded := false
+	r := toonRenderer{loadHero: func() error { uploaded = true; return nil }}
+	now := time.Unix(1000, 0)
+	step := func(d time.Duration, wantReads int) {
+		t.Helper()
+		now = now.Add(d)
+		if err := r.syncHero(now); err != nil {
+			t.Fatal(err)
+		}
+		reader.flush()
+		if len(reader.urls) != wantReads {
+			t.Fatalf("%d reads, want %d", len(reader.urls), wantReads)
+		}
+	}
+	step(0, 1)
+	step(heroRetryDelay/2, 1)
+	step(heroRetryDelay/2, 2)
+	step(0, 2)
+	reader.missing = nil
+	step(heroRetryDelay, 3)
+	if step(0, 3); !uploaded {
+		t.Fatal("the hero was not uploaded after the retry succeeded")
 	}
 }

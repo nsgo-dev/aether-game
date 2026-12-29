@@ -1241,12 +1241,27 @@ func (r *toonRenderer) setupAeloriaAssets(
 	// The hero downloads in its own zone, so syncHero uploads it once it has arrived.
 	r.loadHero = func() error { return r.uploadHero(cx, dev, defaults, animeRampTex, uploadSRGB) }
 	zoneLoader.request(zoneHero)
-	return r.syncHero()
+	return r.syncHero(time.Now())
 }
 
-// syncHero uploads the hero model once its zone has downloaded. Until then characters are not drawn.
-func (r *toonRenderer) syncHero() error {
-	if r.loadHero == nil || modelAssetPending(heroModelFile) {
+// heroRetryDelay is how long a failed hero download waits before it is tried again.
+const heroRetryDelay = 3 * time.Second
+
+// syncHero uploads the hero model once its zone has downloaded. Until then characters are not drawn, and the world has no retry button, so a failed download is tried again by itself.
+func (r *toonRenderer) syncHero(now time.Time) error {
+	if r.loadHero == nil {
+		return nil
+	}
+	if modelAssetPending(heroModelFile) {
+		switch {
+		case zoneLoader.state(zoneHero).err == nil:
+			r.heroRetryAt = time.Time{}
+		case r.heroRetryAt.IsZero():
+			r.heroRetryAt = now.Add(heroRetryDelay)
+		case !now.Before(r.heroRetryAt):
+			r.heroRetryAt = time.Time{}
+			zoneLoader.retry(zoneHero)
+		}
 		return nil
 	}
 	load := r.loadHero

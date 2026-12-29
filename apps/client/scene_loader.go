@@ -920,7 +920,7 @@ func (l *zoneAssetLoader) notify() {
 	}
 }
 
-// worldZoneReadyToEnter reports whether the loading screen may enter the world: the hero, landscape and world zones each downloaded, or failed (a missing hero is not drawn until the banner's retry succeeds; the placeholder landscape colours, fallback monster and pet looks and drawn icons then stay), or there is no renderer to load them into.
+// worldZoneReadyToEnter reports whether the loading screen may enter the world: the hero, landscape and world zones each downloaded, or failed (a missing hero is not drawn until syncHero's retry succeeds; the placeholder landscape colours, fallback monster and pet looks and drawn icons then stay), or there is no renderer to load them into.
 func worldZoneReadyToEnter() bool {
 	if !zoneLoader.attached() {
 		return true

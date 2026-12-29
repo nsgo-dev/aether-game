@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -723,5 +725,67 @@ func TestWorldLoadingBarFollowsTheWorldZone(t *testing.T) {
 	}
 	if got := worldLoadingStageLabel(done); got != "正在进入世界" {
 		t.Errorf("label after the download: %q", got)
+	}
+}
+
+// startZoneBanner mounts the lobby's download banner over a loader reading through the renderer's reader, with read serving the assets.
+func startZoneBanner(t *testing.T, stage int, read func(ctx context.Context, path string, progress func(loaded, total int64)) ([]byte, error)) *nsgotest.App {
+	t.Helper()
+	savedLoader, savedStore := zoneLoader, zoneAssets
+	t.Cleanup(func() { zoneLoader, zoneAssets = savedLoader, savedStore })
+	zoneAssets = newZoneAssetStore()
+	zoneLoader = newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	return nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		a := &clientApp{inLobby: core.NewSignal(cx, true), entryStage: core.NewSignal(cx, stage)}
+		zoneLoader.request(zoneHero)
+		attachZoneReader(cx)
+		return a.zoneDownloadBanner()
+	}, nsgotest.Size(640, 360), nsgotest.NoGPU(), nsgotest.AssetReader(read))
+}
+
+// waitZone steps app until zone id has downloaded or failed.
+func waitZone(t *testing.T, app *nsgotest.App, id string) zoneLoadState {
+	t.Helper()
+	for range 200 {
+		app.Clock.Advance(16 * time.Millisecond)
+		app.Settle()
+		if st := zoneLoader.state(id); st.complete() || st.err != nil {
+			return st
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return zoneLoader.state(id)
+}
+
+// ReadAsset ends a read when the owner that asked reruns or is disposed. The banner's effect reruns on every progress change, so the outfits it asks for must not belong to it.
+func TestZoneRequestedByBannerEffectArrives(t *testing.T) {
+	app := startZoneBanner(t, entryLogin, func(context.Context, string, func(loaded, total int64)) ([]byte, error) {
+		return []byte("data"), nil
+	})
+	for _, id := range []string{zoneHero, zoneLobby} {
+		if st := waitZone(t, app, id); !st.complete() {
+			t.Errorf("%s stopped at %d/%d, err %v", id, st.filesDone, st.filesTotal, st.err)
+		}
+	}
+}
+
+// Pressing retry clears the error, which removes the button that asked for the read.
+func TestZoneRetryButtonDownloadsHero(t *testing.T) {
+	var mu sync.Mutex
+	reads := 0
+	app := startZoneBanner(t, entryLauncher, func(context.Context, string, func(loaded, total int64)) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if reads++; reads == 1 {
+			return nil, errors.New("connection reset")
+		}
+		return []byte("data"), nil
+	})
+	if st := waitZone(t, app, zoneHero); st.err == nil {
+		t.Fatalf("the first read did not fail: %d/%d", st.filesDone, st.filesTotal)
+	}
+	app.Press("id:zone-download-retry")
+	if st := waitZone(t, app, zoneHero); !st.complete() {
+		t.Fatalf("after the retry: %d/%d, err %v", st.filesDone, st.filesTotal, st.err)
 	}
 }
