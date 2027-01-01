@@ -93,9 +93,14 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 
 	// Once the store recovers the queue's next retry persists the profile, and the next flush interval clears the flag.
 	st.setSaveErr(nil)
-	waitFor(t, "retry timer armed", func() bool { return clock.armedFor(80 * time.Millisecond) })
-	clock.advance(80 * time.Millisecond)
-	waitFor(t, "retry after recovery", func() bool { failing, _ := queue.Failing("重试玩家"); return !failing })
+	// The leaderboard refresh of the steps above may still be flushing: its write can fail just before the recovery and schedule the next retry after the clock moved, so the clock moves on for every retry armed until one succeeds.
+	waitFor(t, "retry after recovery", func() bool {
+		if clock.armedFor(80 * time.Millisecond) {
+			clock.advance(80 * time.Millisecond)
+		}
+		failing, _ := queue.Failing("重试玩家")
+		return !failing
+	})
 	for range flushIntervalTicks {
 		w.Step()
 	}
