@@ -11,7 +11,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Every Linux and macOS job runs on Blacksmith's machines, fork pull requests' too, so they take none of the organization's shared hosted runners. setup-go's cache there is Blacksmith's own, which GitHub's hosted runners do not read.
+# Every job runs on Blacksmith's machines, fork pull requests' too, so they take none of the organization's shared hosted runners. setup-go's cache there is Blacksmith's own, which GitHub's hosted runners do not read.
 jobs:
   # gofmt -l must print nothing: any listed file fails the job.
   gofmt:
@@ -33,17 +33,20 @@ jobs:
             exit 1
           fi
 
+  # The tests run on each system in three suites side by side, because most of their time is spent waiting: TestSoakChurnReturnsToBaseline alone plays for three minutes. Each suite is a machine of its own, so the capacity gate of the commands measures a machine that runs nothing else.
   test-and-vet:
+    name: test-and-vet (${{ matrix.os }}, ${{ matrix.suite }})
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
-        os: [blacksmith-8vcpu-ubuntu-2404, blacksmith-6vcpu-macos-15, windows-latest]
-    # The repository variable WINDOWS_RUNNER=cirun-windows moves the Windows leg to a GCP Spot VM defined in nsgo-dev/.cirun, outside the organization's shared hosted runners; fork pull requests get no repository variables and keep windows-latest.
-    runs-on: ${{ matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER && format('{0}--{1}', vars.WINDOWS_RUNNER, github.run_id) || matrix.os }}
+        os: [blacksmith-8vcpu-ubuntu-2404, blacksmith-6vcpu-macos-15, blacksmith-4vcpu-windows-2025]
+        suite: [packages, client, commands]
+    # The repository variable WINDOWS_RUNNER=cirun-windows moves the Windows legs to GCP Spot VMs defined in nsgo-dev/.cirun; fork pull requests get no repository variables and keep Blacksmith's.
+    runs-on: ${{ startsWith(matrix.os, 'blacksmith-4vcpu-windows') && vars.WINDOWS_RUNNER && format('{0}--{1}', vars.WINDOWS_RUNNER, github.run_id) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      # go test -race needs cgo and a C compiler: GitHub's Windows image ships MinGW gcc, Cirun's Windows image (nsgo-dev/.cirun) has none, so one is installed only where gcc is missing. It runs before setup-go so that both of setup-go's cache steps see the same PATH: MinGW brings zstd, which changes the cache's compression and with it the key's version.
+      # go test -race needs cgo and a C compiler: GitHub's Windows image and Blacksmith's ship MinGW gcc, Cirun's Windows image (nsgo-dev/.cirun) has none, so one is installed only where gcc is missing. It runs before setup-go so that both of setup-go's cache steps see the same PATH: MinGW brings zstd, which changes the cache's compression and with it the key's version.
       - name: Find a C compiler
         id: cc
         if: runner.os == 'Windows'
@@ -62,29 +65,46 @@ jobs:
         run: |
           printf '%s\n' '${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin' >> "$GITHUB_PATH"
           echo CGO_ENABLED=1 >> "$GITHUB_ENV"
+      # setup-go keys its cache by the files named below and saves it once, so this file gives each suite a cache with what that suite compiles.
+      - name: Name the suite's build cache
+        shell: bash
+        run: mkdir -p bin && echo '${{ matrix.suite }}' > bin/suite
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.sum
+            bin/suite
       - name: Vet native packages
+        if: matrix.suite == 'commands'
         run: go vet ./data/... ./pkg/... ./cmd/... ./internal/... ./apps/client/...
       - name: Vet WebAssembly client & shared packages
+        if: matrix.suite == 'commands'
         shell: bash
         run: GOOS=js GOARCH=wasm go vet ./data/... ./pkg/... ./apps/client/...
       - name: Test data, simulation, protocol, server and architecture checks
+        if: matrix.suite == 'packages'
         run: go test -race ./data/... ./pkg/... ./internal/...
       # The capacity gate measures wall time. Keep the 50-client run separate from the server soak and other CLI packages.
       - name: Test CLI packages and load capacity
+        if: matrix.suite == 'commands'
         run: go test -race -p 1 ./cmd/...
       - name: Test headless NSGo client
+        if: matrix.suite == 'client'
         run: go tool nsgo test ./apps/client/...
       - name: Build dedicated server binary
+        if: matrix.suite == 'packages'
         shell: bash
         run: CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server
 
-  # Statement coverage floors (scripts/coverage-check.sh): 75% for pkg/sim, pkg/protocol, pkg/server, pkg/progression and pkg/auth, 50% for the apps/client logic files. The numbers are printed in the log and in the job summary; any package below its floor fails the job.
+  # Statement coverage floors (scripts/coverage-check.sh): 75% for pkg/sim, pkg/protocol, pkg/server, pkg/progression and pkg/auth, 50% for the apps/client logic files. The numbers are printed in the log and in the job summary; any package below its floor fails the job. The packages and the client take about four minutes each, so they run side by side.
   coverage:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [pkg, client]
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
@@ -94,6 +114,8 @@ jobs:
           cache: true
       - name: Coverage floors
         shell: bash
+        env:
+          COVERAGE_ONLY: ${{ matrix.part }}
         run: |
           set -o pipefail
           COVERAGE_DIR=coverage COVERAGE_VERBOSE=1 scripts/coverage-check.sh | tee coverage-summary.txt
@@ -102,12 +124,12 @@ jobs:
         shell: bash
         run: |
           if [ -f coverage-summary.txt ]; then
-            { echo '### Coverage'; echo '```'; cat coverage-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo '### Coverage (${{ matrix.part }})'; echo '```'; cat coverage-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: coverage-profiles
+          name: coverage-profiles-${{ matrix.part }}
           path: coverage
           if-no-files-found: ignore
 
@@ -159,9 +181,13 @@ jobs:
             go vet ./data/... ./pkg/... ./cmd/... ./internal/... ./apps/client/...
           fi
 
-  # Every pkg/protocol decoder has a native fuzz target (scripts/fuzz-protocol.sh runs them one by one): 30 s each on main, a short smoke on pull requests.
+  # Every pkg/protocol decoder has a native fuzz target (scripts/fuzz-protocol.sh runs them one by one): 30 s each on main, shared among five machines, and a short smoke on pull requests, which one machine finishes.
   protocol-fuzz:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'push' && '["1/5", "2/5", "3/5", "4/5", "5/5"]' || '["1/1"]') }}
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v4
@@ -173,12 +199,13 @@ jobs:
         shell: bash
         env:
           FUZZTIME: ${{ github.event_name == 'push' && '30s' || '3s' }}
+          SHARD: ${{ matrix.shard }}
         run: scripts/fuzz-protocol.sh
       - name: Keep the crashing input
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: protocol-fuzz-crashers
+          name: protocol-fuzz-crashers-${{ strategy.job-index }}
           path: pkg/protocol/testdata/fuzz
           if-no-files-found: ignore
 
