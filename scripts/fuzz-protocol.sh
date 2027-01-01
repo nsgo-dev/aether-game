@@ -3,10 +3,12 @@
 #
 #   scripts/fuzz-protocol.sh            # 30 s per target (CI on main)
 #   FUZZTIME=5s scripts/fuzz-protocol.sh # short smoke (CI on pull requests)
+#   SHARD=2/5 scripts/fuzz-protocol.sh  # every fifth target from the second on (each of CI's five machines on main takes a share)
 #   scripts/fuzz-protocol.sh FuzzDecodeProfile FuzzDecodeChat   # only the named targets
 set -euo pipefail
 
 FUZZTIME="${FUZZTIME:-30s}"
+SHARD="${SHARD:-1/1}"
 PKG=./pkg/protocol
 
 cd "$(dirname "$0")/.."
@@ -14,7 +16,7 @@ cd "$(dirname "$0")/.."
 if [ "$#" -gt 0 ]; then
 	targets="$*"
 else
-	targets=$(go test -list '^Fuzz' "$PKG" | grep '^Fuzz' || true)
+	targets=$(go test -list '^Fuzz' "$PKG" | grep '^Fuzz' | awk -v shard="${SHARD%/*}" -v shards="${SHARD#*/}" 'NR % shards == shard % shards' || true)
 fi
 if [ -z "$targets" ]; then
 	echo "fuzz-protocol: no fuzz targets found in $PKG" >&2
