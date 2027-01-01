@@ -11,7 +11,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Every Linux and macOS job runs on Blacksmith's machines, fork pull requests' too, so they take none of the organization's shared hosted runners. setup-go's cache there is Blacksmith's own, which GitHub's hosted runners do not read.
+# Every job runs on Blacksmith's machines, fork pull requests' too, so they take none of the organization's shared hosted runners. setup-go's cache there is Blacksmith's own, which GitHub's hosted runners do not read.
 jobs:
   # gofmt -l must print nothing: any listed file fails the job.
   gofmt:
@@ -40,13 +40,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [blacksmith-8vcpu-ubuntu-2404, blacksmith-6vcpu-macos-15, windows-latest]
+        os: [blacksmith-8vcpu-ubuntu-2404, blacksmith-6vcpu-macos-15, blacksmith-4vcpu-windows-2025]
         suite: [packages, client, commands]
-    # The repository variable WINDOWS_RUNNER=cirun-windows moves the Windows leg to a GCP Spot VM defined in nsgo-dev/.cirun, outside the organization's shared hosted runners; fork pull requests get no repository variables and keep windows-latest.
-    runs-on: ${{ matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER && format('{0}--{1}', vars.WINDOWS_RUNNER, github.run_id) || matrix.os }}
+    # The repository variable WINDOWS_RUNNER=cirun-windows moves the Windows legs to GCP Spot VMs defined in nsgo-dev/.cirun; fork pull requests get no repository variables and keep Blacksmith's.
+    runs-on: ${{ startsWith(matrix.os, 'blacksmith-4vcpu-windows') && vars.WINDOWS_RUNNER && format('{0}--{1}', vars.WINDOWS_RUNNER, github.run_id) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      # go test -race needs cgo and a C compiler: GitHub's Windows image ships MinGW gcc, Cirun's Windows image (nsgo-dev/.cirun) has none, so one is installed only where gcc is missing. It runs before setup-go so that both of setup-go's cache steps see the same PATH: MinGW brings zstd, which changes the cache's compression and with it the key's version.
+      # go test -race needs cgo and a C compiler: GitHub's Windows image and Blacksmith's ship MinGW gcc, Cirun's Windows image (nsgo-dev/.cirun) has none, so one is installed only where gcc is missing. It runs before setup-go so that both of setup-go's cache steps see the same PATH: MinGW brings zstd, which changes the cache's compression and with it the key's version.
       - name: Find a C compiler
         id: cc
         if: runner.os == 'Windows'
